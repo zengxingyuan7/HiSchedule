@@ -18,3 +18,5 @@ local.properties
 .workbuddy/
 # IDE（Android Studio 会自己重建）
 .idea/
+hi-schedule.jks
+keystore.properties

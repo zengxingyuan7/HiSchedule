@@ -4,10 +4,33 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Release 签名：keystore.properties（gitignored）里放 keystore 路径与密码，
+// 没有该文件时（CI / 别人 clone）release 构建退回未签名，不影响 debug。
+val keystoreProps: Map<String, String> = rootProject.file("keystore.properties")
+    .takeIf { it.exists() }
+    ?.readLines()
+    ?.mapNotNull { line ->
+        val idx = line.indexOf('=')
+        if (idx > 0) line.substring(0, idx).trim() to line.substring(idx + 1).trim() else null
+    }
+    ?.toMap()
+    ?: emptyMap()
+
 android {
     namespace = "com.gdou.schedule"
     compileSdk {
         version = release(37)
+    }
+
+    signingConfigs {
+        if (keystoreProps.isNotEmpty()) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getValue("storeFile"))
+                storePassword = keystoreProps.getValue("storePassword")
+                keyAlias = keystoreProps.getValue("keyAlias")
+                keyPassword = keystoreProps.getValue("keyPassword")
+            }
+        }
     }
 
     defaultConfig {
@@ -25,6 +48,9 @@ android {
 
     buildTypes {
         release {
+            if (keystoreProps.isNotEmpty()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
