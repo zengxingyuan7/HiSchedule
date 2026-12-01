@@ -51,10 +51,13 @@ android {
             if (keystoreProps.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            // 不要开 R8 optimization：beta02 实测 release 包一启动就
-            // java.lang.IllegalAccessError: Class kotlin.sequences.d extended by class yh1
-            // is inaccessible（Compose 字体初始化触发），debug 包不受影响。
-            // 这是 AGP 新版 optimization DSL 与当前依赖组合的兼容问题，关掉即恢复。
+            // R8 优化：packageScope 里不能带 kotlin.**——beta02 实测带上后 release
+            // 一启动就 IllegalAccessError（kotlin.sequences.d 被改了可见性，
+            // Compose 字体初始化时子类访问不到）。只优化 androidx/kotlinx 即可。
+            optimization {
+                enable = true
+                packageScope = setOf("androidx.**", "kotlinx.**")
+            }
         }
     }
     compileOptions {
