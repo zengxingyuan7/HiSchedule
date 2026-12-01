@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.WifiOff
@@ -69,14 +70,17 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 /**
- * 教务系统课表页地址（已是最终地址）。
- * 未登录时打开会被教务重定向到登录页，登录后再点一次即可。
+ * WebVPN 版移动端课表页地址（已是最终地址）。
+ * 走 WebVPN 校外可直连，不再要求校园网；未登录时会被重定向到统一身份认证。
+ * 注意：这是移动端课表，课程数据不在 DOM 里，而是页面异步 POST 的 JSON
+ * （见 recognize 的移动端通路），DOM 解析只作兜底。
  */
 private const val JW_SCHEDULE_URL =
-    "https://jw.gdou.edu.cn/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
+    "https://webvpn.gdou.edu.cn/https/77726476706e69737468656265737421fae00f9b233f7d1e7b0c9ce29b5b/kbcx/xskbcxMobile_cxXskbcxIndex.html?hasHeader=true"
 
-/** 教务入口，未登录会被 CAS 重定向到这里登录。 */
-private const val JW_LOGIN_URL = "https://jw.gdou.edu.cn"
+/** WebVPN 的统一身份认证登录页，未登录会被重定向到这里。 */
+private const val JW_LOGIN_URL =
+    "https://webvpn.gdou.edu.cn/https/77726476706e69737468656265737421f1e2559434357a467b1ac7ab9c5a367b4be103167901/authserver/login?skip=skip&service=http%3A%2F%2Fauthserver.gdou.edu.cn%2Fauthserver%2Flogin%3Fservice%3Dhttps%253A%252F%252Fwebvpn.gdou.edu.cn%252Flogin%253Fcas_login%253Dtrue"
 
 /** 读取登录页当前输入框的内容。 */
 private const val JS_READ_CREDENTIALS = """
@@ -118,6 +122,169 @@ private fun fillCredentialsJs(user: String, password: String): String = """
   return n;
 })()
 """
+
+/**
+ * 移动端课表抓取第一步：读页面隐藏域里的学年学期（xnm_hide/xqm_hide），
+ * 按页面自己的方式 POST 拿课表 JSON，结果写进 window.__kb* 全局变量。
+ * evaluateJavascript 不会等 Promise，所以分两步：先启动，Kotlin 侧再轮询状态。
+ * 只抓学期课表接口（cxXsKb，body 仅 xnm&xqm、不带 kblx）——它返回整学期的课
+ * （含实验课等）。带 kblx 会退成当前周视图，数据必然偏少，没有导入价值；
+ * 抓不到就置 error 直接失败，不拿残缺数据凑数。
+ */
+private const val MOBILE_CAPTURE_START_JS = """
+(function(){
+  window.__kbState = 'running';
+  var xnmEl = document.getElementById('xnm_hide');
+  var xqmEl = document.getElementById('xqm_hide');
+  if (!xnmEl || !xqmEl || !xnmEl.value || !xqmEl.value) { window.__kbState = 'error'; return; }
+  function kbCount(t) {
+    try { var m = JSON.parse(t); return (m.kbList || []).length; } catch (e) { return 0; }
+  }
+  fetch('xskbcxMobile_cxXsKb.html?sf_request_type=ajax', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: 'xnm=' + encodeURIComponent(xnmEl.value) + '&xqm=' + encodeURIComponent(xqmEl.value)
+  }).then(function(r){ return r.text(); }).then(function(t) {
+    if (kbCount(t) <= 0) { window.__kbState = 'error'; return; }
+    window.__kbBody = t;
+    window.__kbXnm = xnmEl.value;
+    window.__kbXqm = xqmEl.value;
+    window.__kbState = 'done';
+  }).catch(function(){ window.__kbState = 'error'; });
+})()
+"""
+
+/** 轮询抓取状态：running / done / error / ''。 */
+private const val MOBILE_CAPTURE_STATE_JS = "String(window.__kbState || '')"
+
+/**
+ * 学期课表数据探测：在页面内按识别用的同一方式请求学期课表接口（body 仅 xnm&xqm），
+ * 拿到 kbList 才置位。提示条以此为准——学期课表数据拿得到，识别就一定能走通。
+ * evaluateJavascript 不等 Promise，所以先注入探测、再由 Kotlin 轮询状态。
+ */
+private const val MOBILE_SEM_PROBE_JS = """
+(function(){
+  window.__kbSemReady = '';
+  var xnmEl = document.getElementById('xnm_hide');
+  var xqmEl = document.getElementById('xqm_hide');
+  if (!xnmEl || !xqmEl || !xnmEl.value || !xqmEl.value) { window.__kbSemReady = '0'; return; }
+  fetch('xskbcxMobile_cxXsKb.html?sf_request_type=ajax', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: 'xnm=' + encodeURIComponent(xnmEl.value) + '&xqm=' + encodeURIComponent(xqmEl.value)
+  }).then(function(r){ return r.text(); }).then(function(t) {
+    try { window.__kbSemReady = JSON.parse(t).kbList.length > 0 ? '1' : '0'; }
+    catch (e) { window.__kbSemReady = '0'; }
+  }).catch(function(){ window.__kbSemReady = '0'; });
+})()
+"""
+
+/** 学期课表探测状态：'1' 数据可获取 / '0' 拿不到 / '' 请求还在路上。 */
+private const val MOBILE_SEM_STATE_JS = "String(window.__kbSemReady || '')"
+
+/** 抓取完成：取回学年学期与 JSON 正文。 */
+private const val MOBILE_CAPTURE_RESULT_JS =
+    "JSON.stringify({xnm: String(window.__kbXnm || ''), xqm: String(window.__kbXqm || ''), " +
+        "body: String(window.__kbBody || '')})"
+
+/**
+ * WebVPN 裸路径问题的修复用 JS：页面在 /https/<hash>/... 包裹路径下时，
+ * 页面 JS 用 contextPath/serverPrefix（如 /authserver、http://authserver...）拼出的
+ * 请求和跳转都会落到网关裸路径上，校外被网关 302 踢回登录。这里把
+ * contextPath/serverPrefix 指回包裹地址，并拦下 jQuery.ajax / XMLHttpRequest，
+ * 把裸路径改写成包裹路径（POST 带请求体也一起修好）。
+ */
+private const val WEBVPN_AJAX_PATCH_JS = """
+(function(){
+  var m = location.pathname.match(/^\/(https?)\/([0-9a-f]{16,})/);
+  if (!m) return;
+  var base = location.origin + '/' + m[1] + '/' + m[2];
+  function fix(u){
+    if (typeof u !== 'string') return u;
+    if (u.charAt(0) === '/' && u.indexOf('/https') !== 0) return base + u;
+    return u.replace(/^https?:\/\/authserver\.gdou\.edu\.cn/, base);
+  }
+  if (window.jQuery && !window.__ajaxPatched) {
+    window.__ajaxPatched = true;
+    var orig = jQuery.ajax;
+    jQuery.ajax = function(url, settings){
+      if (typeof url === 'string') return orig(fix(url), settings);
+      if (url && typeof url === 'object' && url.url) url.url = fix(url.url);
+      return orig(url, settings);
+    };
+  }
+  if (!window.__xhrPatched) {
+    window.__xhrPatched = true;
+    var op = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(){
+      if (typeof arguments[1] === 'string') arguments[1] = fix(arguments[1]);
+      return op.apply(this, arguments);
+    };
+  }
+  if (window.contextPath) window.contextPath = base + '/authserver';
+  if (window.serverPrefix) window.serverPrefix = base + '/authserver';
+  // 这套 WebView 里 100vh 会被解析成 0（Chromium 渲染 bug，innerHeight 却正常），
+  // 统一认证的多因子认证页整页高度靠 calc(-44px + 100vh) 撑，结果整页塌缩空白。
+  // 用 innerHeight 换算成像素值打补丁。
+  var box = document.querySelector('.mobile-page-center-box');
+  if (box) {
+    var vh = Math.max(window.innerHeight - 44, 300);
+    var s = document.createElement('style');
+    s.textContent = '.mobile-page-center-box{height:' + vh + 'px !important}' +
+      '.mobile-page-content-box{max-height:' + vh + 'px !important}';
+    document.head.appendChild(s);
+  }
+  // 部分教务页面（如移动端课表）的 html/body 高度被解析成 0，配 overflow:hidden
+  // 直接裁掉全部内容。只在真的塌缩时才用 innerHeight 显式撑起来，别动正常页面。
+  var de = document.documentElement;
+  var bd = document.body;
+  if (de && bd && de.getBoundingClientRect().height < 5 &&
+      bd.getBoundingClientRect().height < 5) {
+    var full = Math.max(window.innerHeight, 300) + 'px';
+    de.style.setProperty('height', full, 'important');
+    bd.style.setProperty('height', full, 'important');
+  }
+})()
+"""
+
+/** WebVPN 包裹路径的特征：/http(s)/<60 位左右的 hex>/<应用路径>。 */
+private val WEBVPN_WRAPPED_RE = Regex("/(https?)/([0-9a-f]{16,})(/[^?&#]+)?")
+
+/**
+ * 把 WebVPN 域名下的裸路径 URL 重写成包裹地址。
+ * 例：https://webvpn.gdou.edu.cn/authserver/a.css（网关 302 踢回登录，校外加载不到）
+ *  → https://webvpn.gdou.edu.cn/https/<hash>/authserver/a.css（200 正常）。
+ * hash 和应用前缀都取自引用页（Referer 或当前页面 URL），前缀对不上（网关自己的
+ * /login、/portal 之类）就不动，避免误改坏网关页面。
+ */
+internal fun fixWebvpnBarePath(refUrl: String, targetUrl: String): String? {
+    val ref = WEBVPN_WRAPPED_RE.find(refUrl) ?: return null
+    val target = android.net.Uri.parse(targetUrl)
+    if (target.host != "webvpn.gdou.edu.cn") return null
+    val path = target.path.orEmpty()
+    if (path.startsWith("/https/") || path.startsWith("/http/")) return null
+    val innerPrefix = "/" + ref.groupValues[3].orEmpty().trimStart('/').substringBefore('/')
+    if (innerPrefix == "/" || !path.startsWith(innerPrefix)) return null
+    val query = target.encodedQuery
+    return "https://webvpn.gdou.edu.cn/${ref.groupValues[1]}/${ref.groupValues[2]}$path" +
+        (query?.let { "?$it" } ?: "")
+}
+
+/** 无 Content-Type 时的兜底 MIME 推断（按扩展名）。 */
+private fun guessWebvpnMime(url: String): String = when {
+    url.endsWith(".css") -> "text/css"
+    url.endsWith(".js") -> "application/javascript"
+    url.endsWith(".json") -> "application/json"
+    url.endsWith(".png") -> "image/png"
+    url.endsWith(".jpg") || url.endsWith(".jpeg") -> "image/jpeg"
+    url.endsWith(".gif") -> "image/gif"
+    url.endsWith(".svg") -> "image/svg+xml"
+    url.endsWith(".woff") -> "font/woff"
+    url.endsWith(".woff2") -> "font/woff2"
+    else -> "text/html"
+}
 
 /** 已进入课表页的粗略判断，避免重复跳转。 */
 private fun looksLikeSchedulePage(url: String): Boolean {
@@ -184,21 +351,6 @@ private fun readCredentials(raw: String): Pair<String, String>? = runCatching {
     obj.optString("u") to obj.optString("p")
 }.getOrNull()
 
-/**
- * 课表是否已经真正渲染出来（不是「结构存在」）。
- *
- * 教务页面进来时只有表格框架，课程块要点「查询」才异步拉下来，
- * 所以只看 `kbcontent` 会拿到一张空表。这里要求能看到真实课程块或列表视图单元格。
- */
-private fun appearsSchedulePage(html: String): Boolean =
-    html.contains("timetable_con", ignoreCase = true) ||
-        html.contains("id=\"jc_", ignoreCase = true)
-
-/** 页面是课表页，但课程还没被拉下来。 */
-private fun scheduleNotEmpty(html: String): Boolean =
-    html.contains("class=\"timetable_con", ignoreCase = true) ||
-        html.contains("u class=\"title", ignoreCase = true)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImportScreen(
@@ -211,6 +363,13 @@ fun ImportScreen(
     var parsing by remember { mutableStateOf(false) }
     // WebView 内部还能不能后退：教务系统里点错链接时，要让用户回得去。
     var webCanGoBack by remember { mutableStateOf(false) }
+    // 当前页面是否可识别（已在课表页且页面数据已到位）：顶部据此显示「可识别」提示。
+    var pageRecognizable by remember { mutableStateOf(false) }
+    // 数据探测轮询的代次：页面一有新加载就 +1，旧轮询自动作废，防止旧页面误亮提示。
+    var readyCheckGen by remember { mutableStateOf(0) }
+    // 上一站是不是登录页：登录成功落地非课表页时据此自动跳转课表（只跳一次，
+    // 之后用户在教务里自由浏览不再打扰）。
+    var wasOnLoginPage by remember { mutableStateOf(true) }
     // 「保持登录」开关：开了才持久化登录 Cookie，掉线时还会用记住的账号密码自动填回；默认关。
     var keepLoginEnabled by remember { mutableStateOf(JwCredentialStore.isEnabled(context)) }
     // 主框架加载失败时的提示文案；非空即认为「网页没打开」，盖一层检查网络的卡片。
@@ -245,6 +404,86 @@ fun ImportScreen(
         toast("已退出登录")
     }
 
+    /** 学期课表抓取失败：明确告知，不做任何降级抓取。 */
+    fun mobileCaptureFailed() {
+        parsing = false
+        toast("学期课表抓取失败：请确认页面正在显示课表，稍后重试")
+    }
+
+    /**
+     * 学期课表数据探测：注入探测请求后轮询结果，拿到 kbList 才亮「可识别」提示条。
+     * '0'（接口明确返回空/结构不对）直接收手——这页抓不到就是抓不到；
+     * ''（请求还在路上）继续等，上限约 14 秒（20 次 × 700ms）。
+     * 期间页面一旦有新加载（gen 变了）自动作废。
+     */
+    fun pollScheduleReady(page: WebView, gen: Int, attempt: Int) {
+        if (gen != readyCheckGen) return
+        if (attempt == 0) page.evaluateJavascript(MOBILE_SEM_PROBE_JS, null)
+        page.evaluateJavascript(MOBILE_SEM_STATE_JS) { r ->
+            if (gen != readyCheckGen) return@evaluateJavascript
+            val state = runCatching { JSONTokener(r).nextValue() as? String }.getOrNull().orEmpty()
+            when (state) {
+                "1" -> pageRecognizable = true
+                "0" -> { /* 这页拿不到学期课表：提示条保持收起 */ }
+                else -> if (attempt < 20) {
+                    page.postDelayed({ pollScheduleReady(page, gen, attempt + 1) }, 700)
+                }
+            }
+        }
+    }
+
+    /** 移动端 JSON 拿到后的处理：学期与课程都能解析才走导入，否则明确失败。 */
+    fun onMobileResult(page: WebView, raw: String) {
+        val payload = runCatching { JSONTokener(raw).nextValue() as String }.getOrDefault(raw)
+        val obj = runCatching { JSONObject(payload) }.getOrNull()
+        val xnm = obj?.optString("xnm").orEmpty()
+        val xqm = obj?.optString("xqm").orEmpty()
+        val body = obj?.optString("body").orEmpty()
+        val term = JwParser.mobileSemester(xnm, xqm)
+        val courses = if (term != null) JwParser.parseMobileKbList(body, term) else emptyList()
+        if (term == null || courses.isEmpty()) {
+            // 学期代码认不出 / 接口没返回课程：明确失败，不拿残缺数据凑数。
+            parsing = false
+            val info = "bodyLen=${body.length}"
+            android.util.Log.w("JWTMP", "mobile parse empty: xnm=$xnm xqm=$xqm $info")
+            val path = if (isDebuggable(context)) saveDump(context, body) else null
+            toast(
+                if (path != null) "学期课表没解析出课程，接口返回已存到 $path"
+                else "学期课表没解析出课程，请重新进入课表页后再试"
+            )
+            return
+        }
+        // 调试包留一份接口快照：解析规则要对着真实返回改。
+        if (isDebuggable(context)) saveDump(context, body)
+        vm.importFromJw(term, courses) { ok ->
+            parsing = false
+            if (ok) onImported()
+        }
+    }
+
+    /**
+     * 移动端通路：注入 JS 在页面内重发学期课表请求（与页面同源、自动带 Cookie），
+     * 然后轮询 window.__kbState。evaluateJavascript 不会等 Promise，只能这样分步。
+     * 整体上限 12 秒（24 次 × 500ms）。学期课表接口抓不到就直接失败：
+     * 周课表数据残缺，退回去抓没有意义。
+     */
+    fun tryMobileCapture(page: WebView, attempt: Int) {
+        if (attempt == 0) page.evaluateJavascript(MOBILE_CAPTURE_START_JS, null)
+        page.evaluateJavascript(MOBILE_CAPTURE_STATE_JS) { state ->
+            val phase = runCatching { JSONTokener(state).nextValue() as? String }
+                .getOrNull().orEmpty()
+            when {
+                phase == "done" ->
+                    page.evaluateJavascript(MOBILE_CAPTURE_RESULT_JS) { raw ->
+                        onMobileResult(page, raw)
+                    }
+                phase == "error" -> mobileCaptureFailed()
+                attempt >= 24 -> mobileCaptureFailed()
+                else -> page.postDelayed({ tryMobileCapture(page, attempt + 1) }, 500)
+            }
+        }
+    }
+
     /** 识别后直接覆盖对应学期并返回周课表，不再经过识别结果校对页。 */
     fun recognize() {
         if (parsing) return
@@ -258,47 +497,15 @@ fun ImportScreen(
             return
         }
         parsing = true
-        page.evaluateJavascript(JwParser.CAPTURE_JS) { raw ->
-            val html = runCatching { JSONTokener(raw).nextValue() as String }.getOrDefault(raw)
-            // 课表还没把课程拉下来：把选择权交给用户，不替他点「查询」。
-            // 他要哪一学期、要不要点查询，都在教务页面上自己定。
-            if (!scheduleNotEmpty(html)) {
-                parsing = false
-                if (appearsSchedulePage(html)) {
-                    toast("课表还是空的：请在上方点「查询」把课程加载出来，再识别")
-                } else {
-                    toast("还没进入课表页，请先登录教务系统")
-                }
-                return@evaluateJavascript
-            }
-            val term = JwParser.parseSemester(html)
-            if (term == null) {
-                parsing = false
-                toast("没识别到学年学期，请在教务页面选好学期")
-                return@evaluateJavascript
-            }
-            val result = JwParser.parse(html, term)
-            // 调试包在成功识别时也留一份快照：解析规则要对着真实页面改，没有样本改不动。
-            if (isDebuggable(context)) saveDump(context, html)
-            if (result.isEmpty()) {
-                parsing = false
-                val info = runCatching { JwParser.describe(html) }.getOrDefault("")
-                android.util.Log.w("JWTMP", "parse empty: $info")
-                val path = saveDump(context, html)
-                toast(
-                    if (path != null) "没识别到课程，页面快照已存到 $path"
-                    else "没有识别到课程，请确认教务页面已显示课表"
-                )
-                return@evaluateJavascript
-            }
-            vm.importFromJw(term, result) { ok ->
-                parsing = false
-                if (ok) onImported()
-            }
-        }
+        // 课表数据在学期课表 JSON 接口里，抓不到就明确失败（周课表数据残缺，不做降级）。
+        tryMobileCapture(page, 0)
     }
 
-    /** 掉线回到登录页时，用记住的账号密码自动填表提交（只在开着「保持登录」时生效）。 */
+    /**
+     * 掉线回到登录页时，用记住的账号密码自动填表提交（只在开着「保持登录」时生效）。
+     * 页面上有验证码/滑块时不自动提交：自动提交只会白送一次失败记录，失败次数越多风控越紧，
+     * 让用户填好的人画验证码自己点登录。
+     */
     fun autoLoginIfPossible(wv: WebView) {
         if (autoLoginTried) return
         if (!keepLoginEnabled) return
@@ -311,18 +518,34 @@ fun ImportScreen(
         val js = """
         (function(){
           ${fillCredentialsJs(user, pass)}
-          var btn = document.querySelector('#login_submit') ||
+          var cap = document.querySelector(
+            '#captchaResponse, input[name=captchaResponse], input[name^=captcha], ' +
+            '[id*="captcha"], [class*="captcha"], iframe[src*="captcha"], .geetest, #slider'
+          );
+          if (cap && cap.offsetParent !== null) return 'captcha';
+          var btn = document.querySelector('#idcheckloginbtn') ||
+                    document.querySelector('#login_submit') ||
                     document.querySelector('button[type=submit]') ||
                     document.querySelector('input[type=submit]') ||
                     document.querySelector('.login-btn') ||
                     document.querySelector('#submit');
-          if (btn) { btn.click(); return 'clicked'; }
+          if (btn) {
+            // 稍等一下再提交：页面加载完毫秒级提交是典型机器人特征，会被风控盯上。
+            setTimeout(function(){ btn.click(); }, 800);
+            return 'clicked';
+          }
           var form = document.forms && document.forms[0];
           if (form) { form.submit(); return 'submitted'; }
           return 'none';
         })()
         """
-        wv.evaluateJavascript(js, null)
+        wv.evaluateJavascript(js) { raw ->
+            val r = runCatching { JSONTokener(raw).nextValue() as? String }
+                .getOrNull().orEmpty()
+            if (r == "captcha") {
+                toast("登录页有安全验证，账号密码已帮你填好，请完成验证后自己点登录")
+            }
+        }
     }
 
 
@@ -402,7 +625,34 @@ fun ImportScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             // app 统一的二级页顶栏：左返回、居中标题，不再用 Material TopAppBar。
-            PageTopBar(title = "导入课表", onBack = onBack)
+            Column {
+                PageTopBar(title = "导入课表", onBack = onBack)
+                // 已在课表页（未停在登录页）时提示可识别，让用户知道现在点「识别导课」就能导入。
+                if (pageRecognizable) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "当前页面可识别 · 点底部「识别导课」即可导入学期课表",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+            }
         },
         bottomBar = {
             ImportBottomBar(
@@ -439,6 +689,9 @@ fun ImportScreen(
                                         favicon: android.graphics.Bitmap?
                                     ) {
                                         loadError = null
+                                        // 新页面开始加载：收起提示条，作废旧的数据探测轮询。
+                                        readyCheckGen++
+                                        pageRecognizable = false
                                     }
 
                                     // 连不上、DNS 解析失败、证书问题等都走这里。只认主框架，
@@ -473,6 +726,13 @@ fun ImportScreen(
                                     ) {
                                         webCanGoBack = view?.canGoBack() == true
                                         val target = url.orEmpty()
+                                        // 离开课表页/停在登录页就收起提示条；是否点亮
+                                        // 由 pollScheduleReady 探测到数据到位后决定。
+                                        if (!looksLikeSchedulePage(target) || looksLikeLoginPage(target)) {
+                                            pageRecognizable = false
+                                        }
+                                        // 站在登录页记下来：落地到非课表页时触发一次自动跳转。
+                                        if (looksLikeLoginPage(target)) wasOnLoginPage = true
                                         // 登录成功后，把刚才读到的账号密码落盘（仅开着「保持登录」时）
                                         if (keepLoginEnabled && pendingPass.isNotBlank() &&
                                             !looksLikeLoginPage(target)
@@ -483,7 +743,51 @@ fun ImportScreen(
                                         }
                                     }
 
+                                    // WebVPN 裸路径的 CSS/JS 会被网关 302 踢回登录（校外加载不到，
+                                    // 多因子认证页因此整页空白）。这里把 GET 资源重写到包裹地址取回。
+                                    // POST 带请求体没法从这里转发（拿不到 body），交给注入的 JS 补丁。
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): android.webkit.WebResourceResponse? {
+                                        val req = request ?: return null
+                                        if (req.method != "GET") return null
+                                        // 只能用请求自带的 Referer 推断 hash：这个回调在后台线程跑，
+                                        // 调 WebView.getUrl() 之类的主线程方法会直接崩溃。
+                                        val ref = req.requestHeaders["Referer"] ?: return null
+                                        val fixed = fixWebvpnBarePath(ref, req.url.toString())
+                                            ?: return null
+                                        return try {
+                                            val conn = java.net.URL(fixed).openConnection()
+                                                as java.net.HttpURLConnection
+                                            conn.connectTimeout = 10_000
+                                            conn.readTimeout = 15_000
+                                            CookieManager.getInstance().getCookie(fixed)?.let {
+                                                conn.setRequestProperty("Cookie", it)
+                                            }
+                                            val code = conn.responseCode
+                                            if (code !in 200..299) {
+                                                conn.disconnect()
+                                                return null
+                                            }
+                                            val mime = conn.contentType.orEmpty()
+                                                .ifBlank { guessWebvpnMime(fixed) }
+                                            val charset = mime.substringAfter("charset=", "")
+                                                .trim().takeIf { it.isNotEmpty() }
+                                            android.webkit.WebResourceResponse(
+                                                mime.substringBefore(";").trim(),
+                                                charset,
+                                                conn.inputStream,
+                                            )
+                                        } catch (e: Exception) {
+                                            null
+                                        }
+                                    }
+
                                     override fun onPageFinished(view: WebView?, url: String?) {
+                                        // 修 WebVPN 裸路径：页面 JS 拼的请求/跳转地址改回包裹路径。
+                                        // 必须在事件触发前（页面加载完）打上，验证码发送/提交才走得通。
+                                        view?.evaluateJavascript(WEBVPN_AJAX_PATCH_JS, null)
                                         // 只有开着「保持登录」才落盘 Cookie，否则登录态只活在本页。
                                         if (keepLoginEnabled) {
                                             runCatching {
@@ -503,9 +807,21 @@ fun ImportScreen(
                                             looksLikeLoginPage(target) -> {
                                                 autoLoginIfPossible(view ?: return)
                                             }
-                                            // 到这里不再自动识别：教务页面上要先手动选好学期
-                                            // （包括以前学期的课表），自动识别会把当前显示的那个学期直接写库，
-                                            // 用户就没机会选了。识别一律由用户点底部按钮触发。
+                                            // 登录会话还活着、直接落到了课表页：无需跳转，复位标记。
+                                            looksLikeSchedulePage(target) -> {
+                                                wasOnLoginPage = false
+                                            }
+                                            // 登录成功但落在了门户/其它页（不是课表页）：
+                                            // 自动跳到课表页，省得用户在教务里再点一遍。
+                                            // 只跳一次，之后用户自由浏览不再打扰。
+                                            else -> if (wasOnLoginPage) {
+                                                wasOnLoginPage = false
+                                                view?.loadUrl(JW_SCHEDULE_URL)
+                                            }
+                                        }
+                                        // 已在课表页：开始探测页面数据是否到位，到位才亮提示条。
+                                        if (looksLikeSchedulePage(target) && !looksLikeLoginPage(target)) {
+                                            pollScheduleReady(view ?: return, readyCheckGen, 0)
                                         }
                                     }
 
@@ -514,6 +830,14 @@ fun ImportScreen(
                                         request: WebResourceRequest?
                                     ): Boolean {
                                         val target = request?.url?.toString().orEmpty()
+                                        // 页面 JS 用 contextPath 拼的裸路径跳转（如多因子认证提交后
+                                        // 的 /authserver/login）补上包裹前缀，否则网关 302 踢回登录。
+                                        view?.url?.orEmpty()?.let { ref ->
+                                            fixWebvpnBarePath(ref, target)?.let {
+                                                view.loadUrl(it)
+                                                return true
+                                            }
+                                        }
                                         return openExternal(ctx, target)
                                     }
                                 }
@@ -522,7 +846,15 @@ fun ImportScreen(
                                 settings.databaseEnabled = true
                                 settings.cacheMode = WebSettings.LOAD_DEFAULT
                                 settings.allowFileAccess = false
+                                // WebView 默认 UA 带「; wv」标记，CAS/WebVPN 的风控把它当内嵌客户端，
+                                // 登录时容易被弹验证码；抹掉 wv 标记，和普通浏览器同一副面孔。
+                                settings.userAgentString =
+                                    WebSettings.getDefaultUserAgent(context).replace("; wv)", ")")
                                 CookieManager.getInstance().setAcceptCookie(true)
+                                // debug 包开 WebView 远程调试：空白页/风控页这类问题要靠 DevTools 协议看真实 URL 和 DOM。
+                                val dbg = (context.applicationInfo.flags and
+                                    android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                                if (dbg) WebView.setWebContentsDebuggingEnabled(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 if (keepLoginEnabled) {
                                     // 开着「保持登录」才恢复上次落盘的 Cookie：登录态还在就直接进课表页，

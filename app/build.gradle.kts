@@ -40,8 +40,8 @@ android {
         // versionCode 只增不减：每装一次新的都要能盖住旧的，退回一个小号会让用户装不上。
         // 阶段约定：alpha = 内测（功能还在改），beta = 公测（功能冻结、开始收反馈），
         // 正式发版去掉后缀并接着往下排（1.0.0 → 1.0.1 …），versionCode 永远只加 1。
-        versionCode = 3
-        versionName = "1.0.0-beta01"
+        versionCode = 4
+        versionName = "1.0.0-beta02"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -86,6 +86,8 @@ dependencies {
     implementation(libs.kyant.shapes)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation(libs.junit)
+    // android.jar 里的 org.json 是 Stub，JVM 单测里会直接抛异常；引入真实实现供测试用。
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

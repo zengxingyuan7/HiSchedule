@@ -3,6 +3,8 @@ package com.gdou.schedule.scraper
 import com.gdou.schedule.domain.Course
 import com.gdou.schedule.domain.Semester
 import com.gdou.schedule.ui.theme.courseColor
+import org.json.JSONObject
+import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -80,6 +82,9 @@ object JwParser {
 
     /** 课程名尾部的 * / $ 是教务系统给必修、实验课打的记号。 */
     private val NAME_TAIL_RE = Regex("""[\s*＄$#★☆·•※]+$""")
+
+    /** 移动端 JSON 里的节次片段：「1-2」「3」「1-2,5-6」。 */
+    private val PERIOD_SEG_RE = Regex("""(\d{1,2})\s*(?:[-~—至]\s*(\d{1,2}))?""")
 
     /**
      * 教务给调课、停课打的方括号标记：【调】【停】【补】。
@@ -184,6 +189,72 @@ object JwParser {
         val startDate = if (term == 1) LocalDate.of(startYear, 9, 1) else LocalDate.of(endYear, 2, 1)
         val name = "$startYear-$endYear 第${term}学期"
         return Semester(id = "$startDate-$name", name = name, startDate = startDate, totalWeeks = 20)
+    }
+
+    // ---------------------------------------------------------------- 移动端 JSON 接口
+
+    /**
+     * WebVPN 版移动端课表（xskbcxMobile_cxXskbcxIndex）的课程不在页面 DOM 里，
+     * 而是页面自己 POST xskbcxMobile_cxXsKb.html（学期课表，数据最全）拿 JSON 后再渲染出来。
+     * kbList 单条记录的字段：kcmc=课程名、xqj=星期几(1-7)、jc=节次(如 1-2)、
+     * zcd=周次串(如 5-7周(单),8-13周)、xm=教师、cdmc=地点；
+     * 学年学期在页面隐藏域 xnm_hide / xqm_hide 里。
+     */
+
+    /** 正方移动端 xqm 学期代码：3=第1学期、12=第2学期、16=第3学期；其它部署直接用数字。 */
+    fun mobileTermIndex(xqm: String): Int? = when (xqm.trim()) {
+        "3" -> 1
+        "12" -> 2
+        "16" -> 3
+        else -> xqm.trim().toIntOrNull()?.takeIf { it in 1..3 }
+    }
+
+    /** 由 xnm（学年起始年）与 xqm（移动端学期代码）构造学期，命名与桌面版解析完全一致。 */
+    fun mobileSemester(xnm: String, xqm: String): Semester? {
+        val startYear = xnm.trim().toIntOrNull() ?: return null
+        val term = mobileTermIndex(xqm) ?: return null
+        return buildSemester(startYear.toString(), (startYear + 1).toString(), term.toString())
+    }
+
+    /** 解析移动端课表接口返回的 JSON（body 含 kbList 数组），失败或为空时返回空列表。 */
+    fun parseMobileKbList(json: String, semester: Semester): List<Course> {
+        val root = runCatching { JSONTokener(json).nextValue() as? JSONObject }.getOrNull()
+            ?: return emptyList()
+        val arr = root.optJSONArray("kbList") ?: return emptyList()
+        val out = mutableListOf<Course>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val name = cleanName(item.optString("kcmc").trim())
+            if (name.isBlank() || isNoTimeBrief(name)) continue
+            val day = item.optString("xqj").trim().toIntOrNull()?.takeIf { it in 1..7 } ?: continue
+            val teacher = normalizeTeachers(item.optString("xm").trim())
+            // cdmc 已是完整地点（如「湖光校区 明德楼A1201」），tidyLocation 只负责统一「(多)」标记
+            val location = tidyLocation(item.optString("cdmc").trim())
+            val weeksExpr = extractWeeks(item.optString("zcd")).ifBlank {
+                item.optString("zcd").trim().replace('（', '(').replace('）', ')')
+            }
+            // 同一条记录可能带多段节次（连堂跨大节），逐段成课
+            val periods = item.optString("jc").ifBlank { item.optString("jcs") }
+            periodSegments(periods).forEach { (start, end) ->
+                out += buildCourse(name, weeksExpr, location, teacher, day, start, end, semester)
+            }
+        }
+        return mergeSameSlots(
+            out.distinctBy {
+                listOf(it.name, it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeksExpr)
+            },
+        )
+    }
+
+    /** 「1-2」「3」「1-2,5-6」→ 起止节次列表。 */
+    private fun periodSegments(raw: String): List<Pair<Int, Int>> {
+        val out = mutableListOf<Pair<Int, Int>>()
+        PERIOD_SEG_RE.findAll(raw.replace("节", "")).forEach { m ->
+            val start = m.groupValues[1].toIntOrNull()?.coerceIn(1, 12) ?: return@forEach
+            val end = (m.groupValues[2].toIntOrNull() ?: start).coerceIn(start, 12)
+            out += start to end
+        }
+        return out
     }
 
     /** 竖排/压缩后的地点：湖光校区 + 明德楼B2502。 */

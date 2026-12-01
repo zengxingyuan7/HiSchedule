@@ -31,9 +31,9 @@ import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +85,7 @@ import com.gdou.schedule.ui.settings.StartDateScreen
 import com.gdou.schedule.ui.theme.AppBackground
 import com.gdou.schedule.ui.theme.DockIdleIcon
 import com.gdou.schedule.ui.theme.DockInk
+import com.gdou.schedule.ui.theme.TextPrimary
 import com.gdou.schedule.ui.week.WeekScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -214,21 +215,41 @@ fun AppRoot(vm: ScheduleViewModel) {
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarState,
-                    // Tab 页要躲开底部 dock；全屏二级页没有 dock，贴着底边留一点即可。
-                    modifier = Modifier.padding(bottom = if (hasSubPage) 20.dp else 104.dp),
+                    // Tab 页要躲开底部 dock；二级页要躲开悬浮操作按钮——课表管理页底部
+                    // 是「创建新学期」黑胶囊，删除学期后的「已删除…」提示原来贴着底边，
+                    // 正好把它盖住。二级页用 navigationBarsPadding 对齐按钮的基准线，
+                    // 再留 76dp（按钮高约 50dp + 下边距 14dp）把提示抬到按钮上方。
+                    modifier = Modifier
+                        .then(
+                            if (hasSubPage) Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = 76.dp)
+                            else Modifier.padding(bottom = 104.dp)
+                        ),
                 ) { data ->
-                    // 默认 Snackbar 是深色反色块 + 4dp 小圆角，和 App 里其它浮层完全是两套语气。
-                    // 这里跟弹窗对齐：同一档浅底（surfaceContainerHigh）、同样的 28dp 大圆角、
-                    // 正文用 onSurface、动作文字用 primary —— 提示和弹窗看起来是同一个系统里的东西。
-                    Snackbar(
-                        snackbarData = data,
-                        shape = RoundedCornerShape(28.dp),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        actionColor = MaterialTheme.colorScheme.primary,
-                        actionContentColor = MaterialTheme.colorScheme.primary,
-                        dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // 提示条和 PromptCard（开学日提醒、空课表提示）是同一套浮层语言：
+                    // 纯白底、22dp 圆角、3dp 轻阴影。Material 默认 Snackbar 的灰蓝色 tonal
+                    // 底和这套全白卡片系统完全对不上，所以不直接用 Snackbar 组件，
+                    // 自己用 Surface 拼一张同款小卡片。消息都没有动作按钮，只画正文即可。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color.White,
+                            shadowElevation = 3.dp,
+                        ) {
+                            Text(
+                                text = data.visuals.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                            )
+                        }
+                    }
                 }
             },
         ) { _ ->
