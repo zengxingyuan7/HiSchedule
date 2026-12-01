@@ -1,0 +1,323 @@
+package com.gdou.schedule.ui.settings
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import com.gdou.schedule.ui.components.AppSwitch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gdou.schedule.R
+import com.gdou.schedule.update.Updater
+import com.gdou.schedule.update.UpdateAvailableDialog
+import com.gdou.schedule.update.openUrl
+import com.gdou.schedule.ui.ScheduleViewModel
+import com.gdou.schedule.ui.components.PageTopBar
+import com.gdou.schedule.ui.theme.AppSurface
+import com.gdou.schedule.ui.theme.InteractionInk
+import com.gdou.schedule.ui.theme.TextPrimary
+import com.gdou.schedule.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+
+/** 组间灰缝宽度，与「消息与提醒」一致。 */
+private val GROUP_GAP = 16.dp
+
+/**
+ * 关于页：与「消息与提醒」同一套版式——PageTopBar + 通栏白底分组 + 组内细分割线。
+ *
+ * 顶部居中放图标和名字，下面两张白底分组：第一组是版本号 + 自动检测更新开关；
+ * GitHub 项目地址单独一组，点击直达仓库主页。
+ * 「检查更新」按钮保留在顶部：真实请求 GitHub Releases，弹更新卡片。
+ */
+@Composable
+fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings by vm.settings.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    val version = remember(context) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifEmpty { "1.0.0" }
+    }
+    // 版本号里的渠道后缀统一用英文（Alpha / Beta / RC），和 gradle 里的写法对齐。
+    val versionLabel = remember(version) { displayVersion(version) }
+
+    // 手动检查更新的三态：检查中 / 已最新（Toast）/ 有更新（弹卡片）。
+    var checking by remember { mutableStateOf(false) }
+    var newRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
+
+    fun onCheckUpdate() {
+        if (checking) return
+        checking = true
+        scope.launch {
+            val latest = Updater.fetchLatestRelease()
+            checking = false
+            when {
+                latest == null -> Toast.makeText(context, "检查失败，请检查网络后重试", Toast.LENGTH_SHORT).show()
+                Updater.isNewer(latest.versionName, version) -> newRelease = latest
+                else -> Toast.makeText(context, "当前已是最新版本 v$versionLabel", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        PageTopBar(title = "关于 Hi 课表", onBack = onBack)
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = GROUP_GAP),
+            verticalArrangement = Arrangement.spacedBy(GROUP_GAP),
+        ) {
+            item { HeroBlock(versionLabel, checking) { onCheckUpdate() } }
+
+            item {
+                Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        PlainRow(title = "版本", value = "v$versionLabel")
+                        SwitchRow(
+                            title = "自动检测更新",
+                            checked = settings.autoCheckUpdate,
+                            onCheckedChange = { vm.setAutoCheckUpdate(it) },
+                        )
+                    }
+                }
+            }
+
+            // GitHub 项目地址：点击直达仓库主页，看源码 / 提 Issue / 下载 Release。
+            item {
+                Surface(
+                    color = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openUrl(context, Updater.REPO_URL) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "GitHub 项目地址",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color(0xFFB8BEC7),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    newRelease?.let { release ->
+        UpdateAvailableDialog(release = release, onDismiss = { newRelease = null })
+    }
+}
+
+/** 顶部居中的图标 + 名字 + 检查更新按钮；不再放版本与「本地优先」胶囊。 */
+@Composable
+private fun HeroBlock(version: String, checking: Boolean, onCheckUpdate: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 桌面图标的同一张前景图：透明底，系统裁形那套在这里用不上，
+        // 所以自己给一层白色圆角底，再放大让 Hi 的字面尺寸和参考图一致。
+        Box(
+            modifier = Modifier
+                .size(84.dp)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = RoundedCornerShape(22.dp),
+                    ambientColor = Color(0x0F000000),
+                    spotColor = Color(0x14000000),
+                )
+                .clip(RoundedCornerShape(22.dp))
+                .background(AppSurface),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_foreground),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                // 前景是 108dp 视口的矢量。桌面 launcher 显示自适应图标时，是把画布
+                // 中间 72dp 的可视区放大铺满整个图标（108/72 = 1.5 倍裁边显示），
+                // 所以这里同样放大 1.5 倍，Hi 的字面占比才和桌面图标一致。
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.5f
+                        scaleY = 1.5f
+                    },
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Hi 课表",
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
+            color = TextPrimary,
+        )
+
+        Spacer(Modifier.height(14.dp))
+        Surface(
+            onClick = onCheckUpdate,
+            shape = CircleShape,
+            color = AppSurface,
+            shadowElevation = 1.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    tint = TextPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = if (checking) "检查中…" else "检查更新",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                )
+            }
+        }
+    }
+}
+
+/** 只读行：左标题右灰值，不带图标——和「消息与提醒」的 ValueRow 同款。 */
+@Composable
+private fun PlainRow(title: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+        )
+    }
+}
+
+/** 开关行：单行规格与 PlainRow 完全一致（56dp 高、左右 20dp），只多一个右侧开关。 */
+@Composable
+private fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        AppSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * 把 versionName 的渠道后缀整理成统一写法：
+ * `1.0.0-alpha01` → `1.0.0 Alpha1`，`1.0.0-beta02` → `1.0.0 Beta2`，
+ * 正式版（没有后缀）原样返回。全部保持英文，和 gradle 里的命名一致。
+ */
+internal fun displayVersion(raw: String): String {
+    val dash = raw.indexOf('-')
+    if (dash <= 0) return raw
+    val base = raw.substring(0, dash)
+    val tail = raw.substring(dash + 1)
+    val (channel, label) = when {
+        tail.startsWith("alpha") -> "alpha" to "Alpha"
+        tail.startsWith("beta") -> "beta" to "Beta"
+        tail.startsWith("rc") -> "rc" to "RC"
+        else -> return raw
+    }
+    val number = tail.removePrefix(channel).trimStart('.', '-', '_', '0')
+    return "$base $label$number"
+}

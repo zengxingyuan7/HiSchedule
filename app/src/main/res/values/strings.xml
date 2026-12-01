@@ -1,0 +1,4 @@
+<resources>
+    <!-- 应用名：桌面图标与首页标题共用这一处。中英文之间留细空格，符合中英混排规范。 -->
+    <string name="app_name">Hi 课表</string>
+</resources>

@@ -1,0 +1,313 @@
+package com.gdou.schedule.ui.settings
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import com.gdou.schedule.ui.components.AppSwitch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.gdou.schedule.domain.DEFAULT_TEMPLATE_NAME
+import com.gdou.schedule.ui.ScheduleViewModel
+
+/** 分组之间的留白。分组本身是通栏白底，留白处露出页面浅灰背景，形成「分块」。 */
+private val GROUP_GAP = 14.dp
+private val ROW_HEIGHT = 54.dp
+private val ICON_SIZE = 21.dp
+private val CHEVRON = Color(0xFFB8BEC7)
+/** 设置行按下时的底色：比白底沉一档，和 iPhone 列表的按压灰同一感觉。 */
+private val ROW_PRESSED = Color(0xFFEFF0F2)
+
+/**
+ * 设置页：模仿主流课表 App 的通栏分组列表。
+ *
+ * 不用「圆角卡片 + 蓝色分组标题」那一套，改成：白底通栏分组、组间留一条浅灰缝、
+ * 每行是「图标 + 标题 + 右侧灰字/开关 + 细箭头」，行与行之间不画分隔线。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    vm: ScheduleViewModel,
+    onOpenSemester: () -> Unit = {},
+    onOpenStartDate: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+) {
+    val settings by vm.settings.collectAsState()
+    val semester by vm.currentSemester.collectAsState(initial = null)
+    val templates by vm.templates.collectAsState()
+
+    // 时间表设置右侧显示当前在用的那套名字；取不到就退回默认的「广海时间表」。
+    val activeTemplateName = remember(settings.activeTemplateId, templates) {
+        templates.firstOrNull { it.id == settings.activeTemplateId }?.name ?: DEFAULT_TEMPLATE_NAME
+    }
+
+    // 通知入口右侧摘要：哪些提醒开着就显示哪几项，全关时只显示「已关闭」。
+    val notificationSummary = buildList {
+        if (settings.dailyReminderEnabled) add("每日")
+        if (settings.notificationsEnabled) add("课前")
+    }.joinToString(" · ").ifEmpty { "已关闭" }
+
+    // 开关用乐观更新：先本地翻转、写盘在后台追上。
+    // 原来 checked 直接绑 settings，要等 DataStore 写完回流几十毫秒开关才动，
+    // 手感就是「卡」；本地先行后开关当帧就翻，写盘完成后自动对齐（多半同值）。
+    var showOtherOptimistic by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(settings.showOtherWeekCourses) { showOtherOptimistic = null }
+    val showOtherChecked = showOtherOptimistic ?: settings.showOtherWeekCourses
+    val toggleShowOther = {
+        val next = !(showOtherOptimistic ?: settings.showOtherWeekCourses)
+        showOtherOptimistic = next
+        vm.setShowOtherWeekCourses(next)
+        Unit
+    }
+
+    // 震动反馈开关同样乐观更新，默认关闭。
+    var hapticsOptimistic by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(settings.hapticsEnabled) { hapticsOptimistic = null }
+    val hapticsChecked = hapticsOptimistic ?: settings.hapticsEnabled
+    val toggleHaptics = {
+        val next = !(hapticsOptimistic ?: settings.hapticsEnabled)
+        hapticsOptimistic = next
+        vm.setHapticsEnabled(next)
+        Unit
+    }
+
+    // 顶上留一句「设置」大标题：列表第一行原来紧贴状态栏，手指要够到最边缘才好点，
+    // 现在标题把列表整体下推，同时页面也有了层级。
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(GROUP_GAP),
+    ) {
+        item {
+            Text(
+                text = "设置",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 8.dp),
+            )
+        }
+
+        item {
+            SettingsGroup {
+                SettingsRow(
+                    icon = Icons.Outlined.DateRange,
+                    // 入口名与学期页顶栏保持一字不差：外面叫什么，进去还是什么。
+                    title = "课表管理",
+                    value = semester?.name,
+                    onClick = { onOpenSemester() },
+                )
+                // 开学日从「课表管理」里独立出来：它决定整个课表是哪一周，
+                // 属于跨学期都要看一眼的设置项，放在设置页一步可达。
+                SettingsRow(
+                    // 用旗子而不是日历：上面「课表管理」已经是日历图标，两枚日历挨在一起分不清。
+                    icon = Icons.Outlined.Flag,
+                    title = "开学日期",
+                    value = semester?.startDate?.toString() ?: "未设置",
+                    onClick = { onOpenStartDate() },
+                )
+                SettingsRow(
+                    icon = Icons.Outlined.Schedule,
+                    title = "时间表设置",
+                    value = activeTemplateName,
+                    onClick = { onOpenTemplates() },
+                )
+                // 课表显示：开关本身说明一切，右侧就放一枚开关，不再挂箭头。
+                // 只有点开关才切换：行本身不挂 onClick，点文字不会误触。
+                SettingsRow(
+                    icon = Icons.Outlined.Visibility,
+                    title = "显示非本周课程",
+                    showChevron = false,
+                    trailing = {
+                        AppSwitch(
+                            checked = showOtherChecked,
+                            onCheckedChange = { toggleShowOther() },
+                        )
+                    },
+                )
+            }
+        }
+
+        // 震动反馈独立成块（与「消息与提醒」同级）：它控制的是全局的触感体验，
+        // 不是课表显示类的小偏好，单独一块更符合它的分量。
+        // 无论开还是关，开关本身那一下都要有咔哒——不然「打开震动」是无声的。
+        item {
+            SettingsGroup {
+                SettingsRow(
+                    icon = Icons.Outlined.Vibration,
+                    title = "震动反馈",
+                    showChevron = false,
+                    trailing = {
+                        AppSwitch(
+                            checked = hapticsChecked,
+                            onCheckedChange = { toggleHaptics() },
+                            hapticAlways = true,
+                        )
+                    },
+                )
+            }
+        }
+
+        item {
+            SettingsGroup {
+                SettingsRow(
+                    icon = Icons.Outlined.NotificationsActive,
+                    title = "消息与提醒",
+                    value = notificationSummary,
+                    onClick = { onOpenNotifications() },
+                )
+            }
+        }
+
+        item {
+            SettingsGroup {
+                SettingsRow(
+                    icon = Icons.Outlined.Info,
+                    title = "关于 Hi 课表",
+                    onClick = { onOpenAbout() },
+                )
+            }
+        }
+
+    }
+}
+
+/** 通栏白色分组。 */
+@Composable
+private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+        Column(content = content)
+    }
+}
+
+/**
+ * 一行设置项。左侧图标、中间标题、右侧可选灰字与开关，最右一枚细箭头。
+ * 不可点的行（如「数据只存在本机」）不显示箭头，也不做点击反馈。
+ */
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    value: String? = null,
+    valueColor: Color? = null,
+    showChevron: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    // 按下状态驱动一层底色：放开后用稍慢的淡出，按下去要立刻亮，手感才跟手。
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressedColor by animateColorAsState(
+        targetValue = if (pressed && onClick != null) ROW_PRESSED else Color.Transparent,
+        animationSpec = tween(if (pressed) 70 else 200),
+        label = "settingsRowPress",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 按压反馈自己画一层浅灰底，不再用系统 ripple：ripple 在这页第一次组合出来时
+            // 经常不绘制（要等页面被重新组合一次才回来），改由交互状态直接驱动底色，
+            // 任何一次按下都一定能看到，且各机型表现一致。
+            .background(pressedColor)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .height(ROW_HEIGHT)
+            .padding(start = 20.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+            modifier = Modifier.size(ICON_SIZE),
+        )
+        Spacer(Modifier.width(14.dp))
+        // 标题吃掉剩余宽度：右侧数值再长也只会挤标题，不会把标题压成「学期与…」。
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (value != null) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = valueColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // 学期名可能很长，给个上限，别把标题挤没。
+                modifier = Modifier.widthIn(max = 170.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        if (trailing != null) {
+            trailing()
+            Spacer(Modifier.width(4.dp))
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = CHEVRON,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}

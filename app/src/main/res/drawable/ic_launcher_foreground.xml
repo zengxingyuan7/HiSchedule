@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  图标前景：手写体「Hi」（纯矢量描边，任意密度都锐利，不再用位图）。
+  字形按原始位图逐行描摹中心线重建（原图已删，从会话图片缓存找回描摹）：
+  H 两竖自然左倾、横笔微微右上扬、i 竖笔底部向右上勾出小尾巴、实心圆点。
+  相对原图：笔画加粗约 25%（4.2/108 视口）、整体放大 8%、去掉底部下划线。
+  字形块中心落在 (54,54)，内容在自适应图标安全圆内。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- H 左竖 -->
+    <path
+        android:pathData="M36.3,41.7 C36.2,42.2 36.1,43.0 35.9,44.4 C35.7,45.8 35.3,48.2 35.1,49.8 C34.9,51.4 34.8,52.5 34.6,53.9 C34.4,55.2 34.2,56.3 34.0,57.9 C33.8,59.5 33.3,61.3 33.1,63.3 C32.9,65.3 32.8,68.7 32.8,69.8"
+        android:strokeColor="#17191D"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- H 右竖 -->
+    <path
+        android:pathData="M56.2,38.5 C56.1,39.5 55.8,42.5 55.5,44.4 C55.2,46.3 55.0,47.5 54.7,49.8 C54.4,52.0 53.9,55.6 53.6,57.9 C53.4,60.1 53.4,61.3 53.2,63.3 C53.0,65.3 52.6,68.7 52.5,69.8"
+        android:strokeColor="#17191D"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- H 横：微微右上扬 -->
+    <path
+        android:pathData="M36.0,56.2 C36.5,56.2 38.0,56.0 39.0,55.9 C40.0,55.8 41.2,55.9 42.3,55.8 C43.4,55.7 44.4,55.6 45.5,55.5 C46.6,55.4 47.7,55.3 48.7,55.2 C49.7,55.1 51.0,55.1 51.4,55.1"
+        android:strokeColor="#17191D"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- i：竖笔连着底部向右上勾的尾巴，一笔写成 -->
+    <path
+        android:pathData="M65.5,51.4 C65.4,51.9 65.1,53.2 64.9,54.1 C64.7,55.0 64.6,55.9 64.4,56.8 C64.2,57.7 64.1,58.6 64.0,59.5 C63.9,60.4 63.7,61.4 63.7,62.2 C63.7,63.0 63.8,63.7 64.0,64.4 C64.2,65.1 64.5,65.7 64.9,66.3 C65.3,66.9 66.0,67.5 66.6,67.9 C67.2,68.3 67.9,68.8 68.7,68.7 C69.5,68.7 70.5,68.2 71.4,67.6 C72.3,67.0 73.3,66.0 74.1,65.2 C74.9,64.4 75.9,63.2 76.3,62.8"
+        android:strokeColor="#17191D"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- i 点 -->
+    <path
+        android:fillColor="#17191D"
+        android:pathData="M68.5,40.56 a2.64,2.64 0 1 0 0.01,0 z" />
+</vector>

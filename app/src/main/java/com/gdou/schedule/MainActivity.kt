@@ -1,0 +1,150 @@
+package com.gdou.schedule
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.gdou.schedule.data.ScheduleRepository
+import com.gdou.schedule.domain.UserSettings
+import com.gdou.schedule.glass.GlassHaptics
+import com.gdou.schedule.notification.CourseReminder
+import com.gdou.schedule.update.UpdateAvailableDialog
+import com.gdou.schedule.update.Updater
+import com.gdou.schedule.ui.AppRoot
+import com.gdou.schedule.ui.ScheduleViewModel
+import com.gdou.schedule.ui.theme.GdouScheduleTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    /**
+     * App 文案全部为中文，这里把应用内语言固定为简体中文，
+     * 让 Material 3 官方组件（日期/时间选择器等）的系统文案与界面保持一致。
+     */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        config.setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        CourseReminder.createChannel(this)
+
+        // 崩溃感知：读上一次是否异常退出（首页问候语会用它道歉并请用户反馈），
+        // 再挂上本进程的兜底异常处理器，崩溃现场先写标记再交给系统默认处理。
+        CrashMarker.consume(this)
+        // 首次启动感知：首页问候语会用它决定要不要说「Hi，初次见面」。
+        FirstRunMarker.consume(this)
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            CrashMarker.mark(applicationContext)
+            previousHandler?.uncaughtException(thread, error)
+        }
+
+        setContent {
+            GdouScheduleTheme {
+                val context = LocalContext.current
+                val vm: ScheduleViewModel = viewModel {
+                    ScheduleViewModel(ScheduleRepository.get(context.applicationContext))
+                }
+
+                // 通知权限不再开机就申请：默认关闭课前提醒，等用户在「消息与提醒」里
+                // 手动打开开关时再申请，没权限就不排闹钟（见 CourseReminder.schedule）。
+
+                AppRoot(vm)
+                // 重排闹钟的订阅必须隔离在这个小 composable 里：
+                // 周课表每翻一周都会写「上次浏览的周次」，settings 会跟着重新发射；
+                // 如果在顶层读 settings，AppRoot(vm) 因为 vm 非 stable 无法跳过，
+                // 每次翻周都会把整棵 UI 树重录一遍（真机实测单帧 50–80ms 的尖峰）。
+                ReminderRescheduleEffect(context.applicationContext, vm)
+                // 震动总开关同理隔离：settings 一变就把值同步给 GlassHaptics 的全局静态门，
+                // 玻璃/按钮/开关/回弹的所有触感调用点零成本生效。
+                HapticsGateEffect(vm)
+                // 自动检测更新（开启应用时检查一次）：只在「有新版本」时弹卡片，
+                // 已最新 / 网络失败都保持安静——启动时不该被无意义的打扰。
+                AutoUpdateCheckEffect(context.applicationContext, vm)
+            }
+        }
+    }
+}
+
+/** 把设置页的震动开关同步到 GlassHaptics 的全局静态门。只重组自己，不波及 AppRoot。 */
+@Composable
+private fun HapticsGateEffect(vm: ScheduleViewModel) {
+    LaunchedEffect(vm) {
+        vm.settings.collect { settings ->
+            GlassHaptics.appHapticsEnabled = settings.hapticsEnabled
+        }
+    }
+}
+
+/**
+ * 开启应用时自动检测更新：开关打开后每次冷启动检查一次 GitHub Releases。
+ * 只在有新版本时弹卡片；检测失败、已是最新都静默。只重组自己，不波及 AppRoot。
+ */
+@Composable
+private fun AutoUpdateCheckEffect(appContext: android.content.Context, vm: ScheduleViewModel) {
+    var pendingRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
+    // 上一次看到开关时的状态：只在「关 → 开」的翻转后检查一次，settings 的其他
+    // 变化（翻周写盘等）不会引发重复请求。
+    var lastCheckedState by remember { mutableStateOf<Boolean?>(null) }
+
+    LaunchedEffect(vm) {
+        vm.settings.collect { settings ->
+            if (settings.autoCheckUpdate && lastCheckedState != true) {
+                val current = Updater.currentVersionName(appContext)
+                val latest = Updater.fetchLatestRelease()
+                if (latest != null && Updater.isNewer(latest.versionName, current)) {
+                    pendingRelease = latest
+                }
+            }
+            lastCheckedState = settings.autoCheckUpdate
+        }
+    }
+
+    pendingRelease?.let { release ->
+        UpdateAvailableDialog(release = release, onDismiss = { pendingRelease = null })
+    }
+}
+
+/** settings / 课程 / 学期任一变化后重排课前闹钟。只重组自己，不波及 AppRoot。 */
+@Composable
+private fun ReminderRescheduleEffect(appContext: android.content.Context, vm: ScheduleViewModel) {
+    val courses by vm.courses.collectAsState()
+    val semester by vm.currentSemester.collectAsState(initial = null)
+    LaunchedEffect(vm, courses, semester) {
+        var last: UserSettings? = null
+        vm.settings.collect { settings ->
+            // 只有影响闹钟的字段变了才重排：周课表每翻一周都会写「上次浏览的周次」，
+            // 不挡的话每次翻周都会取消并重排几十个闹钟（主线程几十 ms 的尖峰）。
+            val prev = last
+            if (prev != null &&
+                prev.notificationsEnabled == settings.notificationsEnabled &&
+                prev.classReminderMinutes == settings.classReminderMinutes &&
+                prev.dailyReminderEnabled == settings.dailyReminderEnabled &&
+                prev.dailyReminderDaysBefore == settings.dailyReminderDaysBefore &&
+                prev.dailyReminderTime == settings.dailyReminderTime &&
+                prev.periodTimes == settings.periodTimes
+            ) {
+                return@collect
+            }
+            last = settings
+            // 取消/重排是几十次 binder 往返 + 逐课解析周次表达式，别占主线程。
+            withContext(Dispatchers.Default) {
+                CourseReminder.schedule(appContext, semester, settings, courses)
+            }
+        }
+    }
+}
