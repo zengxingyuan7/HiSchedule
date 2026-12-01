@@ -16,7 +16,7 @@ import kotlin.math.max
 object Updater {
 
     const val REPO_OWNER = "zengxingyuan7"
-    const val REPO_NAME = "GdouSchedule"
+    const val REPO_NAME = "HiSchedule"
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
     private const val LATEST_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
 

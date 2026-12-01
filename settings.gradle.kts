@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "GdouSchedule"
+rootProject.name = "HiSchedule"
 include(":app")

@@ -1,4 +1,4 @@
-# 海大课表（GDOU Schedule）
+# Hi 课表（HiSchedule）
 
 广东海洋大学课表 App，**仅 Android 原生**：Kotlin + Jetpack Compose（Material 3）。
 中性白底 + 浅蓝点缀（全部冷白系，不含米黄）；UI 主体遵循 Material 3 官方组件，底部导航用 Backdrop 液态玻璃，内容区保持扁平。
