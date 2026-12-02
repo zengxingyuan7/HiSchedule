@@ -40,8 +40,8 @@ android {
         // versionCode 只增不减：每装一次新的都要能盖住旧的，退回一个小号会让用户装不上。
         // 阶段约定：alpha = 内测（功能还在改），beta = 公测（功能冻结、开始收反馈），
         // 正式发版去掉后缀并接着往下排（1.0.0 → 1.0.1 …），versionCode 永远只加 1。
-        versionCode = 4
-        versionName = "1.0.0-beta02"
+        versionCode = 6
+        versionName = "1.0.0-beta03"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,13 +51,18 @@ android {
             if (keystoreProps.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            // R8 优化：packageScope 里不能带 kotlin.**——beta02 实测带上后 release
-            // 一启动就 IllegalAccessError（kotlin.sequences.d 被改了可见性，
-            // Compose 字体初始化时子类访问不到）。只优化 androidx/kotlinx 即可。
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlinx.**")
-            }
+            // 不用 AGP 的 optimization.packageScope 实验性全程序优化：
+            // - beta02 带 kotlin.**  → 启动 IllegalAccessError（kotlin.sequences.d 可见性）
+            // - beta03 带 kotlinx/**/androidx.** → 识别导课读写 DataStore 时
+            //   "Field value_ for ... not found"（R8 把 PreferencesProto$Value.value_
+            //   重命名成 f，protobuf 靠反射按原字段名访问，找不到）。
+            // 该 DSL 不读 proguard-rules.pro、绕过库自带 consumer rules，反射冲突防不住。
+            // 改用标准 R8（isMinifyEnabled），它会遵守 DataStore 的 consumer keep 规则。
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
     compileOptions {

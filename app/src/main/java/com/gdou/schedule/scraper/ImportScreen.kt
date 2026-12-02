@@ -70,17 +70,11 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 /**
- * WebVPN 版移动端课表页地址（已是最终地址）。
- * 走 WebVPN 校外可直连，不再要求校园网；未登录时会被重定向到统一身份认证。
- * 注意：这是移动端课表，课程数据不在 DOM 里，而是页面异步 POST 的 JSON
- * （见 recognize 的移动端通路），DOM 解析只作兜底。
+ * 导入页初始地址：WebVPN 的统一登录入口。
+ * 打开导入页先停在这里让用户自己登录；登录成功后不再自动跳课表，
+ * 用户自己在教务里进到课表页，再点底部「识别导课」。
  */
-private const val JW_SCHEDULE_URL =
-    "https://webvpn.gdou.edu.cn/https/77726476706e69737468656265737421fae00f9b233f7d1e7b0c9ce29b5b/kbcx/xskbcxMobile_cxXskbcxIndex.html?hasHeader=true"
-
-/** WebVPN 的统一身份认证登录页，未登录会被重定向到这里。 */
-private const val JW_LOGIN_URL =
-    "https://webvpn.gdou.edu.cn/https/77726476706e69737468656265737421f1e2559434357a467b1ac7ab9c5a367b4be103167901/authserver/login?skip=skip&service=http%3A%2F%2Fauthserver.gdou.edu.cn%2Fauthserver%2Flogin%3Fservice%3Dhttps%253A%252F%252Fwebvpn.gdou.edu.cn%252Flogin%253Fcas_login%253Dtrue"
+private const val JW_LOGIN_URL = "https://webvpn.gdou.edu.cn/login"
 
 /** 读取登录页当前输入框的内容。 */
 private const val JS_READ_CREDENTIALS = """
@@ -286,12 +280,6 @@ private fun guessWebvpnMime(url: String): String = when {
     else -> "text/html"
 }
 
-/** 已进入课表页的粗略判断，避免重复跳转。 */
-private fun looksLikeSchedulePage(url: String): Boolean {
-    val u = url.lowercase()
-    return u.contains("xskbcx") || u.contains("kbcx") || u.contains("kbxx")
-}
-
 /** 还在统一认证 / 登录页。 */
 private fun looksLikeLoginPage(url: String): Boolean {
     val u = url.lowercase()
@@ -367,9 +355,6 @@ fun ImportScreen(
     var pageRecognizable by remember { mutableStateOf(false) }
     // 数据探测轮询的代次：页面一有新加载就 +1，旧轮询自动作废，防止旧页面误亮提示。
     var readyCheckGen by remember { mutableStateOf(0) }
-    // 上一站是不是登录页：登录成功落地非课表页时据此自动跳转课表（只跳一次，
-    // 之后用户在教务里自由浏览不再打扰）。
-    var wasOnLoginPage by remember { mutableStateOf(true) }
     // 「保持登录」开关：开了才持久化登录 Cookie，掉线时还会用记住的账号密码自动填回；默认关。
     var keepLoginEnabled by remember { mutableStateOf(JwCredentialStore.isEnabled(context)) }
     // 主框架加载失败时的提示文案；非空即认为「网页没打开」，盖一层检查网络的卡片。
@@ -492,7 +477,7 @@ fun ImportScreen(
             toast("网页还没加载好，稍等一下再试")
             return
         }
-        if (!looksLikeSchedulePage(page.url.orEmpty()) && looksLikeLoginPage(page.url.orEmpty())) {
+        if (looksLikeLoginPage(page.url.orEmpty())) {
             toast("还没登录：请先登录教务系统")
             return
         }
@@ -514,7 +499,7 @@ fun ImportScreen(
         if (user.isBlank() || pass.isBlank()) return
         autoLoginTried = true
         // 先填值并派发 input/change（fillCredentialsJs 已内置），让登录页自己的校验状态也跟上，
-        // 再点提交。表单提交后 onPageFinished 会落到课表页，那里再接力自动识别。
+        // 再点提交。登录成功后由用户自己进课表页再点识别，这里不自动跳转。
         val js = """
         (function(){
           ${fillCredentialsJs(user, pass)}
@@ -726,13 +711,11 @@ fun ImportScreen(
                                     ) {
                                         webCanGoBack = view?.canGoBack() == true
                                         val target = url.orEmpty()
-                                        // 离开课表页/停在登录页就收起提示条；是否点亮
-                                        // 由 pollScheduleReady 探测到数据到位后决定。
-                                        if (!looksLikeSchedulePage(target) || looksLikeLoginPage(target)) {
+                                        // 回到登录页就收起提示条；其它页面（含用户手动进的课表页）
+                                        // 是否点亮完全由 pollScheduleReady 的接口数据决定，不按 URL 猜。
+                                        if (looksLikeLoginPage(target)) {
                                             pageRecognizable = false
                                         }
-                                        // 站在登录页记下来：落地到非课表页时触发一次自动跳转。
-                                        if (looksLikeLoginPage(target)) wasOnLoginPage = true
                                         // 登录成功后，把刚才读到的账号密码落盘（仅开着「保持登录」时）
                                         if (keepLoginEnabled && pendingPass.isNotBlank() &&
                                             !looksLikeLoginPage(target)
@@ -802,25 +785,15 @@ fun ImportScreen(
                                             mfaHinted = true
                                             toast("教务要求二次认证：请按页面提示用企业微信动态码完成")
                                         }
-                                        when {
-                                            // 掉回登录页：有记住的账号密码就自动登录，没有才让用户手输。
-                                            looksLikeLoginPage(target) -> {
-                                                autoLoginIfPossible(view ?: return)
-                                            }
-                                            // 登录会话还活着、直接落到了课表页：无需跳转，复位标记。
-                                            looksLikeSchedulePage(target) -> {
-                                                wasOnLoginPage = false
-                                            }
-                                            // 登录成功但落在了门户/其它页（不是课表页）：
-                                            // 自动跳到课表页，省得用户在教务里再点一遍。
-                                            // 只跳一次，之后用户自由浏览不再打扰。
-                                            else -> if (wasOnLoginPage) {
-                                                wasOnLoginPage = false
-                                                view?.loadUrl(JW_SCHEDULE_URL)
-                                            }
+                                        // 掉回登录页：有记住的账号密码就自动登录，没有才让用户手输。
+                                        // 登录成功后落在门户/其它页不再自动跳课表——由用户自己导航。
+                                        if (looksLikeLoginPage(target)) {
+                                            autoLoginIfPossible(view ?: return)
                                         }
-                                        // 已在课表页：开始探测页面数据是否到位，到位才亮提示条。
-                                        if (looksLikeSchedulePage(target) && !looksLikeLoginPage(target)) {
+                                        // 探测页面数据是否到位：不看 URL 长什么样（各人的课表地址不同），
+                                        // 只要页面能吐出学期课表 kbList 就亮提示条——即「用户手动进了课表页
+                                        // 且确实有课表数据传来」。非课表页探测拿不到数据，提示条保持收起。
+                                        if (!looksLikeLoginPage(target)) {
                                             pollScheduleReady(view ?: return, readyCheckGen, 0)
                                         }
                                     }
@@ -857,14 +830,14 @@ fun ImportScreen(
                                 if (dbg) WebView.setWebContentsDebuggingEnabled(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 if (keepLoginEnabled) {
-                                    // 开着「保持登录」才恢复上次落盘的 Cookie：登录态还在就直接进课表页，
-                                    // 失效会被 CAS 重定向到登录页，那里再用记住的账号密码自动填回。
+                                    // 开着「保持登录」才恢复上次落盘的 Cookie：登录态还在就免登录，
+                                    // 失效则停在 WebVPN 登录页，再用记住的账号密码自动填回。
                                     JwSessionStore.restore(ctx, CookieManager.getInstance())
                                 } else {
                                     // 关着就保证干净：以前存过的 Cookie 一并清掉，从登录页开始。
                                     JwSessionStore.clear(ctx)
                                 }
-                                loadUrl(JW_SCHEDULE_URL)
+                                loadUrl(JW_LOGIN_URL)
                                 webView = this
                             }
                         },

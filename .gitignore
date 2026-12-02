@@ -14,6 +14,9 @@
 .cxx
 local.properties
 
+# 本地发布包备份（不入库）
+/release-backup/
+
 # 工作区本地数据
 .workbuddy/
 # IDE（Android Studio 会自己重建）
