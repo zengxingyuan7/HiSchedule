@@ -4,12 +4,23 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
+/**
+ * 新建学期的默认教学周数。
+ *
+ * 20 周是广海课表的常态；确实排到 21-25 周（集中实践、重修、考试）的学期，
+ * 在「课表管理 → 管理」里单独往上调，不用所有学期都背着多余的周次。
+ */
+const val DEFAULT_SEMESTER_WEEKS = 20
+
+/** 教学周数上限：周次选择器、学期设置滚轮都按这个封顶，数据库写入也照此收口。 */
+const val MAX_SEMESTER_WEEKS = 25
+
 /** 学期：顶层容器，课程按学期隔离。 */
 data class Semester(
     val id: String,
     val name: String,
     val startDate: LocalDate,
-    val totalWeeks: Int = 20,
+    val totalWeeks: Int = DEFAULT_SEMESTER_WEEKS,
 )
 
 /** 课程：属于某一学期，周次用表达式保存，支持同一门课不同周次不同教室。 */
@@ -50,6 +61,25 @@ data class ScheduleTemplate(
     val periodTimes: List<PeriodTime> = DEFAULT_PERIOD_TIMES,
 )
 
+/**
+ * 更新通道：决定「检查更新」时把哪一类 Release 当作候选。
+ *
+ * - [STABLE] 只认正式版（tag 不带 alpha/beta/rc 后缀），更稳，但新功能来得晚；
+ * - [PRE_RELEASE] 连 Beta / RC 一起收，更新快，代价是可能有半成品改动。
+ *
+ * 预发布通道也接受正式版：正式版比同基号的 beta 更新，Beta 用户应当能升过去。
+ */
+enum class UpdateChannel {
+    STABLE,
+    PRE_RELEASE;
+
+    companion object {
+        /** DataStore 里存的字面值；读到不认识的就退回预发布（项目当前全是 beta）。 */
+        fun fromKey(raw: String?): UpdateChannel =
+            entries.firstOrNull { it.name == raw } ?: PRE_RELEASE
+    }
+}
+
 data class UserSettings(
     val currentSemesterId: String? = null,
     /** 课前提醒总开关（DataStore 仍用旧 key notifications_enabled，避免迁移）。默认关闭。 */
@@ -58,9 +88,12 @@ data class UserSettings(
     val classReminderMinutes: Int = 10,
     /** 每日课程汇总提醒开关。 */
     val dailyReminderEnabled: Boolean = false,
-    /** 每日提醒提前几天：1＝提醒明天的课，默认前 1 天。 */
-    val dailyReminderDaysBefore: Int = 1,
-    /** 每日提醒的推送时刻，默认 20:30。 */
+    /**
+     * 每日提醒的推送时刻，默认 20:30。
+     *
+     * 汇总的永远是「第二天」的课，提前天数不可调：这门课表以周为单位排，
+     * 提前两三天看课最容易和临时调课/请假撞车，只提醒明天最实用。
+     */
     val dailyReminderTime: LocalTime = LocalTime.of(20, 30),
     /** 正在使用的时间表；为空表示用内置默认作息。 */
     val activeTemplateId: String? = null,
@@ -76,6 +109,11 @@ data class UserSettings(
     val showOtherWeekCourses: Boolean = false,
     /** 关于页的「自动检测更新」开关：打开后进设置页时自动检查新版本。默认关闭。 */
     val autoCheckUpdate: Boolean = false,
+    /**
+     * 更新通道。默认预发布：项目目前的发布全是 beta，默认正式版会让所有人都
+     * 查不到更新；等发了第一个正式版，用户可以自己在关于页切过去。
+     */
+    val releaseChannel: UpdateChannel = UpdateChannel.PRE_RELEASE,
     /** 应用内震动反馈总开关（玻璃/按钮/开关/回弹的所有触感）。默认关闭。 */
     val hapticsEnabled: Boolean = false,
 )

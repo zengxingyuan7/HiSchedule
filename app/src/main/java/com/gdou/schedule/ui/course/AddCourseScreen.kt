@@ -29,7 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
@@ -66,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.gdou.schedule.domain.Course
+import com.gdou.schedule.domain.DEFAULT_SEMESTER_WEEKS
 import com.gdou.schedule.domain.CourseConflict
 import com.gdou.schedule.domain.WeekExpression
 import com.gdou.schedule.domain.findCourseConflicts
@@ -146,7 +146,7 @@ fun AddCourseScreen(
         keyboard?.hide()
         focusManager.clearFocus(force = true)
     }
-    val totalWeeks = semester?.totalWeeks ?: 20
+    val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
     // 节次上限跟着当前作息表走：换了一套 12 节的作息，滚轮也能选到第 12 节。
     val periodCount = settings.periodTimes.size.coerceAtLeast(1)
 
@@ -164,14 +164,26 @@ fun AddCourseScreen(
         }.orEmpty()
     }
 
+    // 从详情卡进来时只编辑点中的那一段：其他时段不进表单，但保存时要原样带回，
+    // 少带一段就等于静默删掉（saveCourseSlots 会清掉不在保留名单里的同名行）。
+    val focusIndex = remember(editingRows, editingId) {
+        editingRows.indexOfFirst { it.id == editingId }
+    }
+    val hiddenRows = remember(editingRows, focusIndex) {
+        editingRows.filterIndexed { index, _ -> index != focusIndex }
+    }
+
     var name by remember(editingId) { mutableStateOf(editingCourse?.name.orEmpty()) }
     // 每个时段自带周次 / 节数 / 教室 / 老师；默认只有一个时段，点底部横幅增加。
-    val slots = remember(editingId) {
+    val slots = remember(editingId, editingRows) {
         mutableStateListOf<TimeSlot>().apply {
-            if (editingRows.isEmpty()) {
-                add(TimeSlot())
-            } else {
-                editingRows.forEach {
+            val focus = editingRows.getOrNull(focusIndex)
+            when {
+                focus != null -> add(
+                    TimeSlot(focus.dayOfWeek, focus.startPeriod, focus.endPeriod, focus.weeksExpr, focus.location, focus.teacher),
+                )
+                editingRows.isEmpty() -> add(TimeSlot())
+                else -> editingRows.forEach {
                     add(TimeSlot(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeksExpr, it.location, it.teacher))
                 }
             }
@@ -179,16 +191,34 @@ fun AddCourseScreen(
     }
     // 每个时段对应的数据库行 id：null 表示这轮新加的时段，保存时按插入处理。
     // 与 [slots] 同步增删，索引一一对应。
-    val slotIds = remember(editingId) {
+    val slotIds = remember(editingId, editingRows) {
         mutableStateListOf<Long?>().apply {
-            editingRows.forEach { add(it.id) }
-            if (isEmpty()) add(null)
+            val focus = editingRows.getOrNull(focusIndex)
+            when {
+                focus != null -> add(focus.id)
+                editingRows.isEmpty() -> add(null)
+                else -> editingRows.forEach { add(it.id) }
+            }
+        }
+    }
+    // 时段号按「整门课的第几段」算，不按页面里的第几个块：
+    // 只展示点中的那一段时，标题仍然要说出它在整门课里的位置。
+    val slotNumbers = remember(editingId, editingRows) {
+        mutableStateListOf<Int>().apply {
+            val focus = editingRows.getOrNull(focusIndex)
+            when {
+                focus != null -> add(focusIndex + 1)
+                editingRows.isEmpty() -> add(1)
+                else -> editingRows.indices.forEach { add(it + 1) }
+            }
         }
     }
     // 删除整门课要走确认：所有时段一次清空，别让手滑直接删没。
     var confirmDeleteCourse by remember { mutableStateOf(false) }
     // 删除单个时段同样先确认：记下要删的时段下标，确认后才从列表里移除。
     var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
+    // 保存前撞课确认：有冲突时不直接落库，先弹一张卡问一句。
+    var pendingConflictSave by remember { mutableStateOf(false) }
 
     // 课表里已经用过的地点 / 老师：出现次数多的排前面。点候选直接填进输入框，不用每次手打。
     // 候选只来自当前学期的课程：删掉某门课，它的地点和老师也就跟着消失。
@@ -205,8 +235,9 @@ fun AddCourseScreen(
     var pickWeeksFor by remember { mutableStateOf<Int?>(null) }
     var pickSlotFor by remember { mutableStateOf<Int?>(null) }
 
-    // 与已有课程时间冲突：同一天 + 节次相交 + 周次有交集。只提醒，不拦保存——
-    // 教务排课本来就允许重叠（比如重修插班），把保存锁死反而让人没法录。
+    // 与已有课程时间冲突：同一天 + 节次相交 + 周次有交集。表单里不再常驻提示，
+    // 只在点保存时弹一次确认——录课过程中反复弹出反而吵。
+    // 教务排课本来就允许重叠（比如重修插班），所以只确认、不拦死。
     // 修改模式下同一门课的全部时段都从对比里排除：自己和自己不算冲突。
     val conflictSlots = slots.toList()
     val editedIds = slotIds.filterNotNull().toSet()
@@ -245,12 +276,11 @@ fun AddCourseScreen(
     val canSave = name.isNotBlank() && slots.isNotEmpty() &&
         slots.all { !it.isUnset && it.weeksExpr.isNotBlank() }
 
-    fun save() {
+    fun saveNow() {
         if (editingCourse != null) {
-            // 修改模式：整门课的全部时段一起保存。每段都是 editingCourse 的一份拷贝
-            // （备注、性质这些表单里没有的字段原样带回），具体行 id 交给 ViewModel 对齐：
-            // 有 id 的更新原行，没 id 的新插入，被删掉的时段由 ViewModel 清掉。
-            val saved = slots.map { s ->
+            // 修改模式：表单里只有被点中的那一段（或用户新加的段）。
+            // 其他时段不展示、也不能丢：从库里原样带回，一起交给 ViewModel 对齐。
+            val edited = slots.map { s ->
                 editingCourse.copy(
                     name = name.trim(),
                     teacher = s.teacher.trim(),
@@ -262,10 +292,11 @@ fun AddCourseScreen(
                     endPeriod = s.end,
                 )
             }
+            val untouched = hiddenRows.filter { row -> slotIds.none { it == row.id } }
             vm.saveCourseSlots(
                 originalName = editingCourse.name,
-                originalIds = slotIds.toList(),
-                courses = saved,
+                originalIds = slotIds.toList() + untouched.map { it.id },
+                courses = edited + untouched,
             ) { onBack() }
             return
         }
@@ -285,6 +316,16 @@ fun AddCourseScreen(
             )
         })
         onBack()
+    }
+
+    // 撞课时不直接落库：先弹一张确认卡把冲突摆到眼前，用户点「仍然保存」才真写进去。
+    // 只靠表单里那行暖色提示不够——它在时段卡下方，手指在右上角点保存时很容易整条错过。
+    fun save() {
+        if (conflicts.isNotEmpty()) {
+            pendingConflictSave = true
+        } else {
+            saveNow()
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -344,39 +385,48 @@ fun AddCourseScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                        // 时段头高度定死：删除胶囊比文字行高，只有一段时又没胶囊。
+                        // 不定死的话，第二个时段一出现，时段1 的标题行会被撑高 2dp，
+                        // 整块跟着往下挪——看起来像「加时段把时段1 挤变形了」。
+                        .heightIn(min = SLOT_HEADER_HEIGHT),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "时段${index + 1}",
+                        text = "时段${slotNumbers.getOrElse(index) { index + 1 }}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = TextSecondary,
                     )
+                    // 这门课其实有好几段，这里只放一段：把总数说出来，
+                    // 免得以为其他时段被删了。
+                    if (hiddenRows.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "共${hiddenRows.size + slots.size}段",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            color = TextSecondary.copy(alpha = 0.7f),
+                        )
+                    }
                     Spacer(Modifier.weight(1f))
                     // 至少要留一个时段：只剩一段时不显示删除入口。
-                    // 按钮不加垂直内边距：任何额外高度都会把时段标题行撑高，
-                    // 否则第二个时段一出现，「删除时段」会把时段1 的标题行撑高，
-                    // 看起来像整块被往下拉伸。
-                    if (slots.size > 1) {
-                        // 红色减号：无底色纯符号，只是可点击文字。
-                        // 总高必须压在标题文字行高（约 20dp）以内，否则时段2 一出现
-                        // 就会把时段1 的标题行撑高——看起来像整块被拉伸。
-                        // 水平方向多留热区（好点），垂直方向只给 2dp。
-                        Icon(
-                            imageVector = Icons.Filled.Remove,
-                            contentDescription = "删除时段",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
+                    // 但右端这块位置无论有没有胶囊都先占好（宽高固定），
+                    // 这样加时段前后，时段1 的标题行尺寸、右边的留白完全一样，
+                    // 不会因为多出一个胶囊就把整行挤窄或撑高。
+                    Box(
+                        modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        if (slots.size > 1) {
+                            SlotDeletePill(
+                                onClick = {
                                     closeIme()
                                     // 先确认再删：删除不可顺手就来。
                                     pendingDeleteSlot = index
-                                }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                .size(16.dp),
-                        )
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -391,7 +441,7 @@ fun AddCourseScreen(
                         text = if (slot.weeksExpr.isBlank()) "请选择课程周期"
                         else WeekExpression.display(slot.weeksExpr, totalWeeks),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (slot.weeksExpr.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else TextPrimary,
+                        color = if (slot.weeksExpr.isBlank()) TextSecondary else TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
@@ -406,7 +456,7 @@ fun AddCourseScreen(
                     Text(
                         text = if (slot.isUnset) "请选择课程节数" else slot.label(),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (slot.isUnset) MaterialTheme.colorScheme.onSurfaceVariant else TextPrimary,
+                        color = if (slot.isUnset) TextSecondary else TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
@@ -464,21 +514,13 @@ fun AddCourseScreen(
                 }
             }
 
-            if (conflicts.isNotEmpty()) {
-                ConflictNotice(
-                    conflicts = conflicts,
-                    slots = conflictSlots,
-                    totalWeeks = totalWeeks,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-            }
-
             // 修改模式也能加时段：一门课的多个上课时间在保存时一次性对齐落库。
             AddSlotBanner(onClick = {
                 closeIme()
                 slots.add(TimeSlot())
                 slotIds.add(null)
+                // 新段的序号接在整门课最后一段之后，不会和没展示的段撞号。
+                slotNumbers.add(maxOf(slotNumbers.maxOrNull() ?: 0, editingRows.size) + 1)
             })
 
             if (editingCourse != null) {
@@ -592,8 +634,101 @@ fun AddCourseScreen(
                             pendingDeleteSlot = null
                             slots.removeAt(index)
                             slotIds.removeAt(index)
+                            slotNumbers.removeAt(index)
                         },
                     )
+                }
+            }
+        }
+    }
+
+    if (pendingConflictSave && conflicts.isNotEmpty()) {
+        // 保存前的撞课确认：把撞上的课一条条摆出来，别让「保存成功」变成一次静默的事故。
+        // 表单里那行提示照旧保留，但真正拦住手快的是这张卡。
+        Dialog(onDismissRequest = { pendingConflictSave = false }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = TextPrimary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Warning,
+                            contentDescription = null,
+                            tint = WarnInk,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "时间与已有课程冲突",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    conflicts.take(3).forEach { (index, conflict) ->
+                        val slot = conflictSlots.getOrNull(index)
+                        val time = slot?.label().orEmpty()
+                        val weeks = WeekExpression.format(conflict.weeks, totalWeeks)
+                        Text(
+                            text = "「${conflict.course.name}」$time" +
+                                if (weeks.isNotBlank()) " · $weeks" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                    if (conflicts.size > 3) {
+                        Text(
+                            text = "还有 ${conflicts.size - 3} 门课也在这个时间",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "保存后课表同一格里只显示一门课，右下角标出这格共有几门，点开可以分别查看。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            onClick = { pendingConflictSave = false },
+                            shape = RoundedCornerShape(percent = 50),
+                            color = Color.Transparent,
+                            contentColor = TextSecondary,
+                            border = BorderStroke(1.dp, Divider),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = "取消",
+                                style = MaterialTheme.typography.labelLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                pendingConflictSave = false
+                                saveNow()
+                            },
+                            shape = RoundedCornerShape(percent = 50),
+                            color = InteractionInk,
+                            contentColor = Color.White,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = "仍然保存",
+                                style = MaterialTheme.typography.labelLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -636,38 +771,77 @@ private fun ConfirmButtons(onCancel: () -> Unit, onDelete: () -> Unit) {
     }
 }
 
+/**
+ * 时段头的固定高度：删除胶囊按它来排，只剩一段时也留同样高的空位，
+ * 加时段前后时段1 的标题行高度不变。
+ */
+private val SLOT_HEADER_HEIGHT = 24.dp
+
+/** 时段头右端删除胶囊的固定宽度：胶囊出不出现都占这么宽，行宽不会变。 */
+private val SLOT_DELETE_WIDTH = 44.dp
+
+/** 危险操作的浅红底 / 红字：时段删除胶囊与「删除课程」共用同一套。 */
+private val DangerSoftBg = Color(0xFFFDECEC)
+private val DangerSoftInk = Color(0xFFB3402F)
+
+/**
+ * 删除这一段：浅红底 + 红字胶囊，和「删除课程」同一套颜色，只是写成两个字。
+ *
+ * 宽高写死不跟文字走——它是时段头右端的一块固定占位，加时段时不能靠它改变行宽行高。
+ * 点击热区由 clickable 自己往四周扩，不占布局。
+ */
+@Composable
+private fun SlotDeletePill(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT - 2.dp)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(DangerSoftBg)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "删除",
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
+            letterSpacing = 0.sp,
+            color = DangerSoftInk,
+        )
+    }
+}
+
 /** 「删除课程」：浅红底红字幽灵胶囊，整门课（含全部时段）的删除入口，先确认再动手。 */
 @Composable
 private fun DeleteCourseButton(onClick: () -> Unit) {
-    val deleteBg = Color(0xFFFDECEC)
-    val deleteInk = Color(0xFFB3402F)
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(percent = 50),
-        color = deleteBg,
-        contentColor = deleteInk,
+    // 只包住内容、整行居中：满宽的红色长条太抢眼，危险操作该低调。
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(percent = 50),
+            color = DangerSoftBg,
+            contentColor = DangerSoftInk,
         ) {
-            Icon(
-                imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "删除课程",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "删除课程",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 }
@@ -698,75 +872,6 @@ private fun AddSlotBanner(onClick: () -> Unit) {
                     modifier = Modifier.size(24.dp),
                 )
             }
-        }
-    }
-}
-
-/**
- * 冲突提醒：暖色浅底，列出撞上的课名、时间段和真正重叠的周次。
- *
- * 只提醒不拦截——保存按钮照常可点，末尾那行小字把「会发生什么」讲清楚。
- * 同一门课多段都撞上时只留一条（[conflicts] 已按 id 去重），最多展开展示三条。
- */
-@Composable
-private fun ConflictNotice(
-    conflicts: List<Pair<Int, CourseConflict>>,
-    slots: List<TimeSlot>,
-    totalWeeks: Int,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = WarnBg,
-        contentColor = WarnInk,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Warning,
-                    contentDescription = null,
-                    tint = WarnInk,
-                    modifier = Modifier.size(14.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "与已排课程时间冲突",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Spacer(Modifier.height(5.dp))
-            conflicts.take(3).forEach { (index, conflict) ->
-                val slot = slots.getOrNull(index)
-                val time = slot?.label().orEmpty()
-                val weeks = WeekExpression.format(conflict.weeks, totalWeeks)
-                Text(
-                    text = "「${conflict.course.name}」$time" + if (weeks.isNotBlank()) " · $weeks" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = WarnInk,
-                )
-            }
-            if (conflicts.size > 3) {
-                Text(
-                    text = "还有 ${conflicts.size - 3} 门课也在这个时间",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = WarnInk.copy(alpha = 0.75f),
-                )
-            }
-            Spacer(Modifier.height(5.dp))
-            Text(
-                text = "仍然可以保存，重叠的课程会在课表格子里叠在一起",
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.5.sp,
-                lineHeight = 15.sp,
-                color = WarnInk.copy(alpha = 0.62f),
-            )
         }
     }
 }

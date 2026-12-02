@@ -105,9 +105,12 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context, vm: Sched
         vm.settings.collect { settings ->
             if (settings.autoCheckUpdate && lastCheckedState != true) {
                 val current = Updater.currentVersionName(appContext)
-                val latest = Updater.fetchLatestRelease()
-                if (latest != null && Updater.isNewer(latest.versionName, current)) {
-                    pendingRelease = latest
+                // 走用户在关于页选的通道：只想要正式版的人不该被 beta 弹窗打扰。
+                val latest = Updater.fetchLatestRelease(settings.releaseChannel)
+                if (latest is Updater.FetchResult.Found &&
+                    Updater.isNewer(latest.release.versionName, current)
+                ) {
+                    pendingRelease = latest.release
                 }
             }
             lastCheckedState = settings.autoCheckUpdate
@@ -134,7 +137,6 @@ private fun ReminderRescheduleEffect(appContext: android.content.Context, vm: Sc
                 prev.notificationsEnabled == settings.notificationsEnabled &&
                 prev.classReminderMinutes == settings.classReminderMinutes &&
                 prev.dailyReminderEnabled == settings.dailyReminderEnabled &&
-                prev.dailyReminderDaysBefore == settings.dailyReminderDaysBefore &&
                 prev.dailyReminderTime == settings.dailyReminderTime &&
                 prev.periodTimes == settings.periodTimes
             ) {

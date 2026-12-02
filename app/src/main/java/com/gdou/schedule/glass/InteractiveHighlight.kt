@@ -77,9 +77,12 @@ half4 main(float2 coord) {
                     shader.apply {
                         val position = position(size, positionAnimation.value)
                         setFloatUniform("size", size.width, size.height)
-                        setColorUniform("color", glowColor.copy(alpha = 0.30f * progress))
-                        // 半径别铺满整条 dock，否则等于整体变亮，看不出「跟着手指」
-                        setFloatUniform("radius", size.minDimension * 1.1f)
+                        setColorUniform("color", glowColor.copy(alpha = 0.28f * progress))
+                        // 半径 minDimension*0.85：0.55 时被水滴本体盖住大半、只剩薄薄一圈
+                        // 弱光等于看不见（用户反馈）；1.1 时亮核太大、按在两图标中间把
+                        // 两边各洗白一半。0.85 折中——光斑露出一圈可感知的亮，衰减到相邻
+                        // 图标处已比较弱。
+                        setFloatUniform("radius", size.minDimension * 0.85f)
                         setFloatUniform(
                             "position",
                             position.x.fastCoerceIn(0f, size.width),

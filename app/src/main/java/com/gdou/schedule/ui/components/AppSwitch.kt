@@ -20,14 +20,16 @@ import com.gdou.schedule.ui.theme.InteractionInk
  * 开启态也从默认主题色收成黑（InteractionInk），和选中胶囊同一套强调色。
  *
  * 切换时给一次干脆的确认震感：开关是有明确状态的动作，用「咔哒」而不是轻拨。
- * [hapticAlways] 给震动总开关自己用：无论开还是关，那一下都要响——
- * 不然「打开震动」的动作本身是无声的，用户感知不到开关已经生效。
+ * 这个震感跟随应用内震动总开关（关着就静音）。
+ * [haptic] = false 供震动开关自己用：它不能走通用路径——打开时总开关还是关的，
+ * 通用路径会被静音；关闭时总开关还是开的，通用路径又会多响一下。
+ * 所以那个开关的震感由调用方在状态切换处自己处理（见 SettingsScreen.toggleHaptics）。
  */
 @Composable
 fun AppSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
-    hapticAlways: Boolean = false,
+    haptic: Boolean = true,
 ) {
     val glassHaptics = rememberGlassHaptics()
     Switch(
@@ -35,7 +37,7 @@ fun AppSwitch(
         // 只在用户真实操作（点击或拖动到头）时触发，外部状态变化不会走这里。
         onCheckedChange = onCheckedChange?.let { callback ->
             { value ->
-                glassHaptics.confirm(bypassGate = hapticAlways)
+                if (haptic) glassHaptics.confirm()
                 callback(value)
             }
         },

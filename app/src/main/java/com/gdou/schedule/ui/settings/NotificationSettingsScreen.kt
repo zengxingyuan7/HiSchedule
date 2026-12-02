@@ -5,7 +5,6 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import com.gdou.schedule.ui.components.AppSwitch
+import com.gdou.schedule.ui.components.FeatureBadge
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -52,8 +51,6 @@ import com.gdou.schedule.ui.components.PageTopBar
 import com.gdou.schedule.ui.components.SheetHeader
 import com.gdou.schedule.ui.components.WheelColumn
 import com.gdou.schedule.ui.components.WheelFrame
-import com.gdou.schedule.ui.theme.Divider
-import com.gdou.schedule.ui.theme.InteractionInk
 import com.gdou.schedule.ui.theme.TextPrimary
 import com.gdou.schedule.ui.theme.TextSecondary
 import java.time.LocalTime
@@ -65,7 +62,6 @@ private val GROUP_GAP = 16.dp
 
 /** 「课前提醒时间」的可选提前分钟数。 */
 private val CLASS_MINUTE_OPTIONS = listOf(5, 10, 15, 20, 30)
-private val DAILY_DAY_OPTIONS = listOf(0, 1, 2, 3)
 
 /**
  * 消息与提醒：上课提醒从这里统一配置。
@@ -128,6 +124,22 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 .padding(top = 16.dp),
             verticalArrangement = Arrangement.spacedBy(GROUP_GAP),
         ) {
+            // 这一整块还在打磨：进页面先给个明确标记，别让人以为是稳定功能。
+            item {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FeatureBadge()
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "提醒与通知仍在完善，可能不稳定",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextSecondary,
+                    )
+                }
+            }
+
             item {
                 Text(
                     text = "课程消息设置",
@@ -142,7 +154,7 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                     Column {
                         SwitchRow(
                             title = "每日提醒",
-                            subtitle = "开启后，可提前收到每日课程的提醒",
+                            subtitle = "每天固定时刻，提醒第二天的课程",
                             checked = settings.dailyReminderEnabled,
                             onCheckedChange = { on ->
                                 if (on) enableReminder("daily") else vm.setDailyReminder(false)
@@ -150,7 +162,7 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                         )
                         ValueRow(
                             title = "提醒时间",
-                            value = dailyTimeLabel(settings.dailyReminderDaysBefore, settings.dailyReminderTime),
+                            value = dailyTimeLabel(settings.dailyReminderTime),
                             onClick = { dailyTimeSheet = true },
                         )
                     }
@@ -179,14 +191,13 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
         }
     }
 
-    // 每日提醒：提前天数（快捷胶囊）+ 提醒时刻（时 / 分滚轮），一个面板改完。
+    // 每日提醒：只调提醒时刻（时 / 分滚轮）——汇总的永远是第二天的课，提前天数不可调。
     if (dailyTimeSheet) {
         DailyReminderSheet(
-            daysBefore = settings.dailyReminderDaysBefore,
             time = settings.dailyReminderTime,
             onDismiss = { dailyTimeSheet = false },
-            onConfirm = { days, picked ->
-                vm.setDailyReminderTime(days, picked)
+            onConfirm = { picked ->
+                vm.setDailyReminderTime(picked)
                 dailyTimeSheet = false
             },
         )
@@ -207,10 +218,8 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     }
 }
 
-private fun dailyTimeLabel(daysBefore: Int, time: LocalTime): String {
-    val prefix = if (daysBefore == 0) "当天" else "前${daysBefore}天"
-    return "$prefix ${time.format(TIME_FORMAT)}"
-}
+/** 每日提醒的当前值：只显示时刻，语义固定是「提醒明天」。 */
+private fun dailyTimeLabel(time: LocalTime): String = "每天 ${time.format(TIME_FORMAT)}"
 
 @Composable
 private fun SwitchRow(
@@ -277,19 +286,17 @@ private fun ValueRow(title: String, value: String, onClick: () -> Unit) {
 }
 
 /**
- * 每日提醒时间面板：顶部「提前天数」给一行快捷胶囊（当天 / 前1-3天），
- * 下面「提醒时刻」是时 / 分两列滚轮——原来这里是 Material 弹窗 + 时钟盘 + FilterChip。
+ * 每日提醒时间面板：只有「提醒时刻」的时 / 分两列滚轮。
+ * 提前天数固定为 1 天（提醒明天的课），不再给选项——这里选的只是推送时刻。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DailyReminderSheet(
-    daysBefore: Int,
     time: LocalTime,
     onDismiss: () -> Unit,
-    onConfirm: (Int, LocalTime) -> Unit,
+    onConfirm: (LocalTime) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var days by remember { mutableIntStateOf(daysBefore) }
     var hour by remember { mutableIntStateOf(time.hour) }
     var minute by remember { mutableIntStateOf(time.minute) }
 
@@ -308,29 +315,10 @@ private fun DailyReminderSheet(
             SheetHeader(
                 title = "每日提醒时间",
                 onCancel = onDismiss,
-                onConfirm = { onConfirm(days, LocalTime.of(hour, minute)) },
+                onConfirm = { onConfirm(LocalTime.of(hour, minute)) },
             )
 
             Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = "提前天数",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondary,
-                modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DAILY_DAY_OPTIONS.forEach { option ->
-                    PresetChip(
-                        text = if (option == 0) "当天" else "前${option}天",
-                        active = days == option,
-                        onClick = { days = option },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
 
             Text(
                 text = "提醒时刻",
@@ -358,30 +346,5 @@ private fun DailyReminderSheet(
                 )
             }
         }
-    }
-}
-
-/** 快捷项胶囊：选中黑底白字，与周次面板、添加课程页同一语言。 */
-@Composable
-private fun PresetChip(
-    text: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(percent = 50),
-        color = if (active) InteractionInk else Color.Transparent,
-        contentColor = if (active) Color.White else TextSecondary,
-        border = if (active) null else BorderStroke(1.dp, Divider),
-        modifier = modifier,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-        )
     }
 }

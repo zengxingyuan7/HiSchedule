@@ -29,6 +29,7 @@ import com.gdou.schedule.ui.theme.TextPrimary
  *
  * 空课表提示和导入后的开学日提醒都走这张卡，两处的圆角、留白、按钮排布不会再各自漂移。
  * 卡片与按钮都用 Surface / PillButton 拼，不再有 Material 的 Card 与 Button。
+ * 次按钮可缺省：只有一个主入口时（如空课表的「创建新课表」）按钮行就不排第二枚。
  */
 @Composable
 fun PromptCard(
@@ -36,9 +37,9 @@ fun PromptCard(
     title: String,
     primaryLabel: String,
     onPrimary: () -> Unit,
-    secondaryLabel: String,
-    onSecondary: () -> Unit,
     modifier: Modifier = Modifier,
+    secondaryLabel: String? = null,
+    onSecondary: () -> Unit = {},
     message: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -62,20 +63,30 @@ fun PromptCard(
             Spacer(Modifier.height(4.dp))
             message()
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (secondaryLabel != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton(
+                        text = primaryLabel,
+                        container = InteractionInk,
+                        content = Color.White,
+                        border = null,
+                        onClick = onPrimary,
+                    )
+                    PillButton(
+                        text = secondaryLabel,
+                        container = Color.Transparent,
+                        content = TextPrimary,
+                        border = BorderStroke(1.dp, Divider),
+                        onClick = onSecondary,
+                    )
+                }
+            } else {
                 PillButton(
                     text = primaryLabel,
                     container = InteractionInk,
                     content = Color.White,
                     border = null,
                     onClick = onPrimary,
-                )
-                PillButton(
-                    text = secondaryLabel,
-                    container = Color.Transparent,
-                    content = TextPrimary,
-                    border = BorderStroke(1.dp, Divider),
-                    onClick = onSecondary,
                 )
             }
         }

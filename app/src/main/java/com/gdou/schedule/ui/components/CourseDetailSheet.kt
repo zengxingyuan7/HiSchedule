@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.gdou.schedule.domain.Course
+import com.gdou.schedule.domain.DEFAULT_SEMESTER_WEEKS
 import com.gdou.schedule.domain.DEFAULT_PERIOD_TIMES
 import com.gdou.schedule.domain.PeriodTime
 import com.gdou.schedule.domain.Semester
@@ -65,7 +67,7 @@ private val ConflictTagInk = Color(0xFF8A5B12)
 /**
  * 课程详情卡。
  *
- * 版式：首行「（非本周标签）课名 + 修改」→ 性质 → 三个信息块（星期节次 / 周次 / 钟点）
+ * 版式：首行「（非本周标签）课名 + 修改」→ 性质 → 周次 → 时段（可多行）
  * → 分隔线 → 教室、老师、备注三行带图标的明细。
  *
  * 这里只看不删：删除整门课、删某个时段都在「课程详情」页里做（参考添加课程界面的
@@ -78,8 +80,14 @@ private val ConflictTagInk = Color(0xFF8A5B12)
  * 次要信息（图标 / 标签 / 提示）用中灰压下去。不取这门课的课程色——
  * 课程色只留给课表格子，详情卡保持中性，长文字读起来更稳。
  *
- * [courses] 是「同一格里的课」：课时撞在一起时课表里两块叠着，点一下只能点到上面那块，
- * 所以把整叠都传进来，一门课一张卡，谁都不藏着。
+ * [courses] 只能是「点中的那一个时段」的行：可能混着同一门课的多行（单周一条、双周一条，
+ * 或导入时同一格重复的两条），同名就合到一张卡里，周次取并集，时段写这一格的那一段。
+ * 课名不同的才算「同一时间的另一门课」，各占一张卡。
+ * 同一门课在别的星期、别的节次的段由调用方另行处理，不在这里摊开。
+ *
+ * 周次和时段讲的是「这一格整学期的样子」，教室 / 老师 / 备注讲的是「这一周」：
+ * 只取 [currentWeekIds] 里的行。按周次换教室、换老师的课（第10周线上、第13周换楼）
+ * 不会在本周的卡片上列出别的周次的地点。
  */
 @Composable
 fun CourseDetailSheet(
@@ -88,18 +96,35 @@ fun CourseDetailSheet(
     periodTimes: List<PeriodTime> = DEFAULT_PERIOD_TIMES,
     // 点到的这叠课是否都是「非本周」的灰块。
     isOtherWeek: Boolean = false,
+    // 当前这一周真正在上的行 id（就是课表上画出来的那些）。
+    // 教室 / 老师 / 备注只认这些行：同一门课同一格按周次换教室、换老师时，
+    // 别的周次的地点不该出现在本周的卡片里。
+    // 为空（或点的本来就是非本周灰块）时退回用整组行。
+    currentWeekIds: Set<Long> = emptySet(),
     // 右上角「修改」：把当前这门课交给上层去开课程详情页。
     onEdit: (Course) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     if (courses.isEmpty()) return
-    val totalWeeks = semester?.totalWeeks ?: 20
-    val multiple = courses.size > 1
+    val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
 
-    // 卡片排序：周次早的排上面；周次相同的按起始节次先后。
-    val sortedCourses = remember(courses, totalWeeks) {
-        sortCoursesForDetail(courses, totalWeeks)
+    // 按课名分组：同名课就是同一门课，一张卡说清全部；不同名才各自成卡。
+    // 组序沿用传入顺序，点中的那门天然排第一。
+    val groups = remember(courses, totalWeeks) {
+        val byName = LinkedHashMap<String, MutableList<Course>>()
+        courses.forEach { byName.getOrPut(it.name) { mutableListOf() }.add(it) }
+        byName.values.map { rows ->
+            CourseGroup(
+                name = rows.first().name,
+                // 点中的那段排第一，其余按时段先后。
+                courses = rows.take(1) + sortCoursesForDetail(rows.drop(1), totalWeeks),
+            )
+        }
     }
+    val multiple = groups.size > 1
+
+    // 高度按屏幕比例给：三门课撞一起时整叠能滚到底，不再被切在半空。
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.84f).dp
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -107,21 +132,22 @@ fun CourseDetailSheet(
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 28.dp, vertical = 24.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
                 .widthIn(max = 360.dp)
                 .fillMaxWidth()
-                // 两张卡加起来会超一屏，整叠一起滚，不各自滚。
-                .heightIn(max = 560.dp)
+                // 整叠一起滚，不各自滚。
+                .heightIn(max = maxHeight)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            sortedCourses.forEachIndexed { index, course ->
+            groups.forEachIndexed { index, group ->
                 CourseDetailCard(
-                    course = course,
+                    group = group,
                     totalWeeks = totalWeeks,
                     periodTimes = periodTimes,
                     isOtherWeek = isOtherWeek,
-                    // 第一张是点中的那门课，从第二张起挂个暖色小标，点明「同时间还有一门」。
+                    currentWeekIds = currentWeekIds,
+                    // 第一张是点中的那门课，从第二张起挂个暖色小标，点明「同时间还有别的课」。
                     tag = if (multiple && index > 0) "同一时间的另一门课" else null,
                     onEdit = onEdit,
                 )
@@ -130,36 +156,71 @@ fun CourseDetailSheet(
     }
 }
 
+/** 一张卡对应的「一门课」：同名课程的全部行，点中的那段排第一。 */
+private class CourseGroup(
+    val name: String,
+    val courses: List<Course>,
+)
+
 /** 单张课程卡：课名与「修改」同一行，非本周课时课名前挂黑底白字小标。 */
 @Composable
 private fun CourseDetailCard(
-    course: Course,
+    group: CourseGroup,
     totalWeeks: Int,
     periodTimes: List<PeriodTime>,
     isOtherWeek: Boolean,
+    currentWeekIds: Set<Long>,
     tag: String?,
     onEdit: (Course) -> Unit,
 ) {
-    val weeks = WeekExpression.display(course.weeksExpr, totalWeeks)
-    val weekday = WEEKDAYS_FULL.getOrElse(course.dayOfWeek - 1) { "—" }
-    val period = if (course.startPeriod == course.endPeriod) {
-        "第${course.startPeriod}节"
+    // 点中的那段代表这张卡：修改、性质、备注都取它。
+    val primary = group.courses.first()
+    // 这一周真上的行：教室里写三个地点，多半就是这门课按周次换教室
+    // （第10周线上、第13周换楼），那不是「本周有三个教室」。
+    // 非本周灰块没有本周行，退回整组，卡片上已有「非本周」小标说明情况。
+    val detailRows = if (isOtherWeek || currentWeekIds.isEmpty()) {
+        group.courses
     } else {
-        "第${course.startPeriod}-${course.endPeriod}节"
+        group.courses.filter { it.id in currentWeekIds }.ifEmpty { group.courses }
     }
-    // 上下课钟点来自当前作息表；作息里没有这两节时就不显示这段。
-    val clock = run {
-        val start = periodTimes.firstOrNull { it.period == course.startPeriod }?.start
-        val end = periodTimes.firstOrNull { it.period == course.endPeriod }?.end
-        if (start == null || end == null) null
-        else "${start.toString().take(5)}–${end.toString().take(5)}"
+    // 某一列在本周这几行里全空（导进来的数据缺列，比如换楼那一段没写老师），
+    // 才退回整组取同样的字段：宁可显示这门课的老师，也别写「未填写」——
+    // 那看起来像把这门课的老师删了。教室同理。
+    fun pick(field: (Course) -> String): String {
+        val own = joinedValues(detailRows.map(field))
+        return if (own == "未填写") joinedValues(group.courses.map(field)) else own
     }
-    // 时间行：星期｜节次｜钟点，缺哪段就少写哪段。
-    val timeLine = listOfNotNull(
-        weekday,
-        period,
-        clock,
-    ).joinToString("｜")
+    // 整门课的周次 = 所有时段并起来。这才是「这门课哪些周上」，
+    // 单周 / 双周两条记录并完正好是连续区间。
+    val allWeeks = group.courses
+        .flatMap { WeekExpression.parse(it.weeksExpr, totalWeeks) }
+        .toSet()
+    val weeksShown = WeekExpression.format(allWeeks, totalWeeks)
+    // 时段行：星期｜节次｜钟点。同一段（同一天、同样的节次和钟点）的多行先合并成一行——
+    // 单周一条、双周一条本来就是同一段，分开写会变成两行一模一样的时间。
+    // 一段时周次已在上面写全，行尾不补；多段时每段一行，这一段自己的周次和整门课不一样
+    // 才在行尾补上（典型就是单周 / 双周），不然并集会把差异盖掉。
+    val timeRows = group.courses
+        .map { course ->
+            course to listOfNotNull(
+                WEEKDAYS_FULL.getOrElse(course.dayOfWeek - 1) { "—" },
+                periodText(course),
+                clockText(course, periodTimes),
+            ).joinToString("｜")
+        }
+        .distinctBy { it.second }
+    val singleSlot = timeRows.size == 1
+    val timeLines = timeRows.map { (course, line) ->
+        val own = WeekExpression.format(
+            WeekExpression.parse(course.weeksExpr, totalWeeks),
+            totalWeeks,
+        )
+        if (!singleSlot && own.isNotBlank() && own != weeksShown) {
+            "$line · ${weeksText(own)}"
+        } else {
+            line
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -196,7 +257,7 @@ private fun CourseDetailCard(
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(
-                    text = course.name,
+                    text = group.name,
                     style = MaterialTheme.typography.titleMedium,
                     fontSize = 17.sp,
                     letterSpacing = 0.sp,
@@ -208,9 +269,11 @@ private fun CourseDetailCard(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(10.dp))
-                EditPill(onClick = { onEdit(course) })
+                EditPill(onClick = { onEdit(primary) })
             }
-            if (course.nature.isNotBlank()) {
+            val nature = (detailRows + group.courses)
+                .firstNotNullOfOrNull { it.nature.takeIf(String::isNotBlank) }
+            if (nature != null) {
                 Spacer(Modifier.height(7.dp))
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -218,7 +281,7 @@ private fun CourseDetailCard(
                     contentColor = TextSecondary,
                 ) {
                     Text(
-                        text = course.nature,
+                        text = nature,
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         letterSpacing = 0.sp,
@@ -228,56 +291,59 @@ private fun CourseDetailCard(
             }
 
             // 周次独立成行：课名下面深色一行，写成「第3-5周｜第7-9周」，
-            // 不再和星期节次、钟点挤成一排灰胶囊。
-            if (weeks.isNotBlank()) {
+            // 不再和星期节次、钟点挤成一排灰胶囊。多段课的这里是全部周次的并集。
+            if (weeksShown.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = weeksText(weeks),
+                    text = weeksText(weeksShown),
                     style = MaterialTheme.typography.bodyMedium,
                     fontSize = 14.sp,
                     letterSpacing = 0.sp,
+                    lineHeight = 19.sp,
                     fontWeight = FontWeight.Medium,
                     color = TextPrimary,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            Spacer(Modifier.height(7.dp))
-            Text(
-                text = timeLine,
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.5.sp,
-                letterSpacing = 0.sp,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            timeLines.forEach { line ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 13.5.sp,
+                    letterSpacing = 0.sp,
+                    lineHeight = 19.sp,
+                    color = TextSecondary,
+                )
+            }
 
             Spacer(Modifier.height(14.dp))
 
             DetailLine(
                 icon = Icons.Outlined.Place,
                 label = "教室",
-                value = course.location.ifBlank { "未填写" },
+                value = pick { it.location },
             )
             Spacer(Modifier.height(10.dp))
             DetailLine(
                 icon = Icons.Outlined.Person,
                 label = "老师",
-                value = course.teacher.ifBlank { "未填写" },
+                value = pick { it.teacher },
             )
 
-            if (course.note.isNotBlank()) {
+            val note = detailRows.firstNotNullOfOrNull { it.note.takeIf(String::isNotBlank) }
+            if (note != null) {
                 Spacer(Modifier.height(10.dp))
                 DetailLine(
                     icon = Icons.Outlined.StickyNote2,
                     label = "备注",
-                    value = course.note,
+                    value = note,
                 )
             }
 
-            course.confirmationHint()?.let { hint ->
+            detailRows.firstNotNullOfOrNull { it.confirmationHint() }?.let { hint ->
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = hint,
@@ -291,6 +357,28 @@ private fun CourseDetailCard(
         }
     }
 }
+
+/** 星期节次：一节写「第3节」，连堂写「第3-4节」。 */
+private fun periodText(course: Course): String =
+    if (course.startPeriod == course.endPeriod) {
+        "第${course.startPeriod}节"
+    } else {
+        "第${course.startPeriod}-${course.endPeriod}节"
+    }
+
+/** 上下课钟点，取自当前作息表；作息里没有这两节时返回 null。 */
+private fun clockText(course: Course, periodTimes: List<PeriodTime>): String? {
+    val start = periodTimes.firstOrNull { it.period == course.startPeriod }?.start
+    val end = periodTimes.firstOrNull { it.period == course.endPeriod }?.end
+    return if (start == null || end == null) null
+    else "${start.toString().take(5)}–${end.toString().take(5)}"
+}
+
+/** 多段课的教室 / 老师可能不一样：去重后并成一串，别只显示第一段。 */
+private fun joinedValues(values: List<String>): String =
+    values.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        .joinToString(" / ")
+        .ifBlank { "未填写" }
 
 /** 「非本周」小标：黑底白字胶囊，与「修改」同一套黑，提示这门课本周不上。 */
 @Composable

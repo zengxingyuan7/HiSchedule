@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.gdou.schedule.domain.DEFAULT_PERIOD_TIMES
 import com.gdou.schedule.domain.PeriodTime
+import com.gdou.schedule.domain.UpdateChannel
 import com.gdou.schedule.domain.UserSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -25,13 +26,13 @@ class SettingsDataStore(private val context: Context) {
         val NOTIFY = booleanPreferencesKey("notifications_enabled")
         val CLASS_REMINDER_MINUTES = intPreferencesKey("class_reminder_minutes")
         val DAILY_REMINDER = booleanPreferencesKey("daily_reminder_enabled")
-        val DAILY_DAYS_BEFORE = intPreferencesKey("daily_reminder_days_before")
         val DAILY_TIME = stringPreferencesKey("daily_reminder_time")
         val ACTIVE_TEMPLATE = stringPreferencesKey("active_template_id")
         val PERIODS = stringPreferencesKey("period_times")
         val LAST_WEEK = intPreferencesKey("last_viewed_week")
         val SHOW_OTHER_WEEK_COURSES = booleanPreferencesKey("show_other_week_courses")
         val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
+        val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
     }
 
@@ -42,7 +43,6 @@ class SettingsDataStore(private val context: Context) {
             notificationsEnabled = prefs[Keys.NOTIFY] == true,
             classReminderMinutes = prefs[Keys.CLASS_REMINDER_MINUTES]?.takeIf { it in 1..60 } ?: 10,
             dailyReminderEnabled = prefs[Keys.DAILY_REMINDER] == true,
-            dailyReminderDaysBefore = prefs[Keys.DAILY_DAYS_BEFORE]?.takeIf { it in 0..7 } ?: 1,
             dailyReminderTime = prefs[Keys.DAILY_TIME]?.let(::parseTime) ?: LocalTime.of(20, 30),
             activeTemplateId = prefs[Keys.ACTIVE_TEMPLATE],
             periodTimes = prefs[Keys.PERIODS]?.let(::decodePeriods) ?: DEFAULT_PERIOD_TIMES,
@@ -50,6 +50,8 @@ class SettingsDataStore(private val context: Context) {
             // 没写过这个 key 时是「关闭」：默认只看本周，非本周灰块要用户自己打开。
             showOtherWeekCourses = prefs[Keys.SHOW_OTHER_WEEK_COURSES] ?: false,
             autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] == true,
+            // 没写过这个 key 时是「预发布」：项目当前只发 beta，默认正式版会查不到任何更新。
+            releaseChannel = UpdateChannel.fromKey(prefs[Keys.RELEASE_CHANNEL]),
             // 没写过这个 key 时是「关闭」：触感是偏好不是默认体验。
             hapticsEnabled = prefs[Keys.HAPTICS] == true,
         )
@@ -69,8 +71,7 @@ class SettingsDataStore(private val context: Context) {
         it[Keys.DAILY_REMINDER] = enabled
     }
 
-    suspend fun setDailyReminderTime(daysBefore: Int, time: LocalTime) = context.dataStore.edit {
-        it[Keys.DAILY_DAYS_BEFORE] = daysBefore.coerceIn(0, 7)
+    suspend fun setDailyReminderTime(time: LocalTime) = context.dataStore.edit {
         it[Keys.DAILY_TIME] = time.format(TIME_KEY_FORMAT)
     }
 
@@ -85,6 +86,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setAutoCheckUpdate(enabled: Boolean) = context.dataStore.edit {
         it[Keys.AUTO_CHECK_UPDATE] = enabled
+    }
+
+    suspend fun setReleaseChannel(channel: UpdateChannel) = context.dataStore.edit {
+        it[Keys.RELEASE_CHANNEL] = channel.name
     }
 
     suspend fun setHapticsEnabled(enabled: Boolean) = context.dataStore.edit {

@@ -29,12 +29,15 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import com.gdou.schedule.glass.rememberGlassHaptics
 import com.gdou.schedule.ui.components.AppSwitch
+import com.gdou.schedule.ui.components.FeatureBadge
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +76,7 @@ fun SettingsScreen(
     vm: ScheduleViewModel,
     onOpenSemester: () -> Unit = {},
     onOpenStartDate: () -> Unit = {},
+    onOpenWeeks: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenTemplates: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
@@ -109,9 +113,14 @@ fun SettingsScreen(
     var hapticsOptimistic by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(settings.hapticsEnabled) { hapticsOptimistic = null }
     val hapticsChecked = hapticsOptimistic ?: settings.hapticsEnabled
+    val glassHaptics = rememberGlassHaptics()
     val toggleHaptics = {
         val next = !(hapticsOptimistic ?: settings.hapticsEnabled)
         hapticsOptimistic = next
+        // 开启那一下必须响，且要绕过总开关（此刻 appHapticsEnabled 还是 false）：
+        // 这是用户唯一能当场验证「马达可用、强度合适」的机会，无声等于没生效。
+        // 关闭那一下保持安静——用户刚说「别震了」，再震一次会被当成没关掉。
+        if (next) glassHaptics.confirm(bypassGate = true)
         vm.setHapticsEnabled(next)
         Unit
     }
@@ -152,6 +161,14 @@ fun SettingsScreen(
                     value = semester?.startDate?.toString() ?: "未设置",
                     onClick = { onOpenStartDate() },
                 )
+                // 周数和开学日一起决定「今天是第几周」：一个定起点，一个定全长。
+                // 挨着放，改完日期顺手就能调周数，不用绕去课表管理的弹窗里。
+                SettingsRow(
+                    icon = Icons.Outlined.ViewWeek,
+                    title = "教学周数",
+                    value = semester?.let { "共 ${it.totalWeeks} 周" } ?: "未设置",
+                    onClick = { onOpenWeeks() },
+                )
                 SettingsRow(
                     icon = Icons.Outlined.Schedule,
                     title = "时间表设置",
@@ -176,7 +193,7 @@ fun SettingsScreen(
 
         // 震动反馈独立成块（与「消息与提醒」同级）：它控制的是全局的触感体验，
         // 不是课表显示类的小偏好，单独一块更符合它的分量。
-        // 无论开还是关，开关本身那一下都要有咔哒——不然「打开震动」是无声的。
+        // 震感由 toggleHaptics 自己给（开启响、关闭静音），开关这里不再走通用路径。
         item {
             SettingsGroup {
                 SettingsRow(
@@ -187,7 +204,7 @@ fun SettingsScreen(
                         AppSwitch(
                             checked = hapticsChecked,
                             onCheckedChange = { toggleHaptics() },
-                            hapticAlways = true,
+                            haptic = false,
                         )
                     },
                 )
@@ -199,6 +216,7 @@ fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Outlined.NotificationsActive,
                     title = "消息与提醒",
+                    badge = "测试功能",
                     value = notificationSummary,
                     onClick = { onOpenNotifications() },
                 )
@@ -236,6 +254,8 @@ private fun SettingsRow(
     title: String,
     value: String? = null,
     valueColor: Color? = null,
+    /** 标题后面的小胶囊，用来标「测试功能」这类状态。 */
+    badge: String? = null,
     showChevron: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
@@ -278,13 +298,23 @@ private fun SettingsRow(
         )
         Spacer(Modifier.width(14.dp))
         // 标题吃掉剩余宽度：右侧数值再长也只会挤标题，不会把标题压成「学期与…」。
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        // 徽章要贴着标题，所以标题自己不再占满整行，改成「标题 + 徽章」一起吃掉剩余宽度。
+        Row(
             modifier = Modifier.weight(1f),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (badge != null) {
+                Spacer(Modifier.width(6.dp))
+                FeatureBadge(badge)
+            }
+        }
         if (value != null) {
             Text(
                 text = value,

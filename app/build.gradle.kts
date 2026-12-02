@@ -40,8 +40,8 @@ android {
         // versionCode 只增不减：每装一次新的都要能盖住旧的，退回一个小号会让用户装不上。
         // 阶段约定：alpha = 内测（功能还在改），beta = 公测（功能冻结、开始收反馈），
         // 正式发版去掉后缀并接着往下排（1.0.0 → 1.0.1 …），versionCode 永远只加 1。
-        versionCode = 6
-        versionName = "1.0.0-beta03"
+        versionCode = 7
+        versionName = "1.0.0-beta04"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

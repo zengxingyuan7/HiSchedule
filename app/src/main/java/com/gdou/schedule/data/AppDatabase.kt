@@ -100,6 +100,9 @@ interface ScheduleDao {
     @Query("UPDATE semesters SET startDate = :date WHERE id = :id")
     suspend fun setSemesterStartDate(id: String, date: String)
 
+    @Query("UPDATE semesters SET totalWeeks = :weeks WHERE id = :id")
+    suspend fun setSemesterWeeks(id: String, weeks: Int)
+
     @Upsert
     suspend fun upsertCourses(courses: List<CourseEntity>)
 
@@ -119,7 +122,7 @@ interface ScheduleDao {
 
 @Database(
     entities = [SemesterEntity::class, CourseEntity::class, ScheduleTemplateEntity::class],
-    version = 4,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -165,9 +168,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v4 → v6：结构与数据都不变，只是把默认周数改回 20（表结构没动，空迁移即可）。 */
+        private val MIGRATION_4_6 = object : Migration(4, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) = Unit
+        }
+
+        /**
+         * v5 → v6：撤销上一版「默认 20 → 25」的自动放大。
+         *
+         * 25 周当时是硬塞给所有仍是默认值的学期的，现在默认回到 20，
+         * 需要按需在「课表管理 → 管理」里单独上调。这里只回退「正好等于 25」的，
+         * 用户自己设成别的周数的学期不动。
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE semesters SET totalWeeks = 20 WHERE totalWeeks = 25")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "gdou-schedule.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_6, MIGRATION_5_6)
                 .build()
                 .also { instance = it }
         }

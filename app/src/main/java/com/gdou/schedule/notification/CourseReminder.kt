@@ -8,7 +8,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -21,9 +27,14 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.flow.first
 
 object CourseReminder {
-    private const val CHANNEL_ID = "course_reminder"
+    private const val TAG = "CourseReminder"
+    // v2：旧渠道建的时候没开震动，而 Android 不允许事后修改渠道的震动行为，只能换 ID 重建。
+    private const val CHANNEL_ID = "course_reminder_v2"
+    private const val LEGACY_CHANNEL_ID = "course_reminder"
+    private val VIBRATION_PATTERN = longArrayOf(0, 400)
     private const val ACTION_REMIND = "com.gdou.schedule.REMIND"
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY = "body"
@@ -34,12 +45,24 @@ object CourseReminder {
     private const val DAILY_CODE_FROM = 3000
     private const val DAILY_CODE_TO = 3060
 
+    /** 每天凌晨补排一次的维护闹钟：只排 7 天，靠它续上，用户不打开 App 也不会断。 */
+    private const val REFRESH_CODE = 9000
+    const val ACTION_REFRESH = "com.gdou.schedule.REFRESH"
+
+    /** 闹钟时钟「点一下闹钟图标」要打开的界面，所有提醒共用一个 PendingIntent。 */
+    private const val SHOW_CODE = 9100
+
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            // 旧渠道没开震动、且渠道行为无法原地修改，删掉换成 v2（不删会在设置里留两个同名渠道）。
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
             val channel = NotificationChannel(CHANNEL_ID, "课程提醒", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "课前提醒与每日课程汇总"
+                enableVibration(true)
+                vibrationPattern = VIBRATION_PATTERN
             }
-            (context.getSystemService(NotificationManager::class.java)).createNotificationChannel(channel)
+            manager.createNotificationChannel(channel)
         }
     }
 
@@ -57,10 +80,19 @@ object CourseReminder {
         createChannel(context)
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
         cancelAll(context, manager)
-        if (semester == null || !canNotify(context)) return
+        if (semester == null || !canNotify(context)) {
+            Log.i(
+                TAG,
+                "skip: semester=${semester != null} canNotify=${canNotify(context)} " +
+                    "class=${settings.notificationsEnabled} daily=${settings.dailyReminderEnabled}",
+            )
+            return
+        }
 
         val now = LocalDateTime.now()
         val today = LocalDate.now()
+        var classScheduled = 0
+        var dailyScheduled = 0
 
         if (settings.notificationsEnabled) {
             var code = CLASS_CODE_FROM
@@ -70,7 +102,8 @@ object CourseReminder {
                 courses.filter {
                     it.dayOfWeek == date.dayOfWeek.value && week in WeekExpression.parse(it.weeksExpr, semester.totalWeeks)
                 }.forEach { course ->
-                    val start = settings.periodTimes.find { it.period == course.startPeriod }?.start ?: return@forEach
+                    val start = settings.periodTimes.find { it.period == course.startPeriod }?.start
+                        ?: return@forEach
                     val minutes = settings.classReminderMinutes.coerceIn(1, 60)
                     val remindAt = LocalDateTime.of(date, start).minusMinutes(minutes.toLong())
                     if (!remindAt.isAfter(now)) return@forEach
@@ -79,7 +112,10 @@ object CourseReminder {
                         putExtra(EXTRA_TITLE, course.name)
                         putExtra(EXTRA_BODY, "$minutes 分钟后上课 · ${course.location}")
                     }
-                    if (code < CLASS_CODE_TO) scheduleOne(context, manager, code++, remindAt, intent)
+                    if (code < CLASS_CODE_TO) {
+                        scheduleOne(context, manager, code++, remindAt, intent)
+                        classScheduled++
+                    }
                 }
             }
         }
@@ -90,27 +126,39 @@ object CourseReminder {
                 val remindDate = today.plusDays(offset.toLong())
                 val remindAt = LocalDateTime.of(remindDate, settings.dailyReminderTime)
                 if (!remindAt.isAfter(now)) return@repeat
-                val targetDate = remindDate.plusDays(settings.dailyReminderDaysBefore.toLong())
+                // 汇总的永远是第二天：提前天数固定 1 天，不做可调项。
+                val targetDate = remindDate.plusDays(1)
                 val names = courseNamesOn(semester, courses, targetDate)
-                val title = when (settings.dailyReminderDaysBefore) {
-                    0 -> "今日课程提醒"
-                    1 -> "明日课程提醒"
-                    2 -> "后日课程提醒"
-                    else -> "${settings.dailyReminderDaysBefore} 天后课程提醒"
-                }
                 val body = if (names.isEmpty()) {
-                    "当天没有课，好好休息～"
+                    "明天没有课，好好休息～"
                 } else {
                     val shown = names.take(4).joinToString("、")
                     "共 ${names.size} 门：$shown${if (names.size > 4) " 等" else ""}"
                 }
                 val intent = Intent(context, ReminderReceiver::class.java).apply {
                     action = ACTION_REMIND
-                    putExtra(EXTRA_TITLE, title)
+                    putExtra(EXTRA_TITLE, "明日课程提醒")
                     putExtra(EXTRA_BODY, body)
                 }
-                if (code < DAILY_CODE_TO) scheduleOne(context, manager, code++, remindAt, intent)
+                if (code < DAILY_CODE_TO) {
+                    scheduleOne(context, manager, code++, remindAt, intent)
+                    dailyScheduled++
+                }
             }
+        }
+
+        Log.i(
+            TAG,
+            "scheduled: class=${settings.notificationsEnabled} daily=${settings.dailyReminderEnabled} " +
+                "courses=${courses.size} -> classAlarms=$classScheduled dailyAlarms=$dailyScheduled",
+        )
+
+        // 只排了未来 7 天，补一个「明天凌晨 3 点」的维护闹钟来续排：
+        // 否则用户一周不开 App，课前提醒就会在他毫不知情的情况下停掉。
+        if (settings.notificationsEnabled || settings.dailyReminderEnabled) {
+            val next = LocalDate.now().plusDays(1).atTime(3, 0)
+            val intent = Intent(context, ReminderReceiver::class.java).apply { action = ACTION_REFRESH }
+            scheduleOne(context, manager, REFRESH_CODE, next, intent)
         }
     }
 
@@ -127,6 +175,11 @@ object CourseReminder {
         }.map { it.name }.distinct()
     }
 
+    /** 闹钟时钟被点开时进入的界面（桌面图标同样的入口）。 */
+    private fun launchIntent(context: Context): Intent =
+        context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent(context, com.gdou.schedule.MainActivity::class.java)
+
     private fun scheduleOne(
         context: Context,
         manager: AlarmManager,
@@ -141,12 +194,22 @@ object CourseReminder {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val triggerAt = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        // Android 12+ 精确闹钟需要 SCHEDULE_EXACT_ALARM 授权，未授权时降级为非精确闹钟，避免崩溃。
+        // 用「闹钟时钟」闹钟而不是普通精确闹钟：
+        // ColorOS 等国行 ROM 会把 setExact* 的闹钟重排成 1 小时窗口，
+        // 甚至对受限应用做 adjustment（实测被推迟到 3 天后）；而闹钟时钟（系统时钟 App 用的 API）
+        // 属于用户可见的闹钟，不会被省电策略改写，能准点唤醒。
         runCatching {
             val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()
             if (exactAllowed) {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                val showIntent = PendingIntent.getActivity(
+                    context,
+                    SHOW_CODE,
+                    launchIntent(context),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                manager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showIntent), pi)
             } else {
+                Log.w(TAG, "exact alarm NOT allowed, falling back to inexact: $at")
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
             }
         }
@@ -162,6 +225,23 @@ object CourseReminder {
         for (code in DAILY_CODE_FROM until DAILY_CODE_TO) {
             PendingIntent.getBroadcast(context, code, base, flags)?.let { manager.cancel(it) }
         }
+        val refresh = Intent(context, ReminderReceiver::class.java).apply { action = ACTION_REFRESH }
+        PendingIntent.getBroadcast(context, REFRESH_CODE, refresh, flags)?.let { manager.cancel(it) }
+    }
+
+    /**
+     * 从数据库读当前学期与课程，重排一次闹钟。
+     *
+     * 供「凌晨补排」和开机两个入口复用：闹钟只排未来 7 天，没有这一步的话，
+     * 用户一周不开 App 课提醒就静默停了——开关还亮着，却再也不会响。
+     */
+    suspend fun rescheduleFromStore(context: Context) {
+        val repo = com.gdou.schedule.data.ScheduleRepository.get(context)
+        val settings = repo.userSettings.first()
+        val semesters = repo.semesters.first()
+        val semester = semesters.find { it.id == settings.currentSemesterId } ?: semesters.firstOrNull()
+        val courses = semester?.let { repo.courses(it.id).first() }.orEmpty()
+        schedule(context, semester, settings, courses)
     }
 
     fun show(context: Context, title: String, body: String) {
@@ -179,7 +259,39 @@ object CourseReminder {
             .setContentText(body)
             .setAutoCancel(true)
             .setContentIntent(pi)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // 渠道里已经开了震动，但 ColorOS 只看通知自带的 vibrate 字段来决定震不震，
+            // 不填就一直是「静默通知」，所以这里再显式写一遍。
+            .setVibrate(VIBRATION_PATTERN)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(title.hashCode(), notification) }
+        vibrate(context)
+    }
+
+    /**
+     * 自己震一下。
+     *
+     * 渠道的震动在国内 ROM 上不可靠：ColorOS 实测通知能弹、声音有，但系统就是不给震动
+     * （渠道 mVibrationEnabled=true、通知 isNoisy=true 依然如此）。所以这里直接调 Vibrator，
+     * 保证和别的 App 一样有一下明显的震动；静音模式不震，跟着用户铃声设置走。
+     */
+    private fun vibrate(context: Context) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        if (audio?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        runCatching {
+            val effect = VibrationEffect.createWaveform(VIBRATION_PATTERN, -1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator?.vibrate(effect, attrs)
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Vibrator::class.java)?.vibrate(effect, attrs)
+            }
+        }.onFailure { Log.w(TAG, "vibrate failed: ${it.message}") }
     }
 }

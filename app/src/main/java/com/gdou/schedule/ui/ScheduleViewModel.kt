@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gdou.schedule.data.ScheduleRepository
 import com.gdou.schedule.domain.Course
+import com.gdou.schedule.domain.DEFAULT_SEMESTER_WEEKS
 import com.gdou.schedule.domain.DEFAULT_TEMPLATE_ID
+import com.gdou.schedule.domain.MAX_SEMESTER_WEEKS
 import com.gdou.schedule.domain.ScheduleTemplate
 import com.gdou.schedule.domain.Semester
 import com.gdou.schedule.domain.UserSettings
+import com.gdou.schedule.domain.WeekExpression
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,7 +49,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val messages = _messages.asSharedFlow()
 
-    fun addSemester(name: String, startDate: LocalDate, totalWeeks: Int = 20) {
+    fun addSemester(name: String, startDate: LocalDate, totalWeeks: Int = DEFAULT_SEMESTER_WEEKS) {
         viewModelScope.launch {
             val id = "$startDate-$name"
             repo.ensureSemester(Semester(id, name, startDate, totalWeeks))
@@ -60,7 +63,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 同名学期已存在时先删掉旧学期（课程一并删除）再建空白学期并切换，
      * 保证结果一定是空课表；不存在时行为与 [addSemester] 一致。
      */
-    fun recreateSemester(name: String, startDate: LocalDate, totalWeeks: Int = 20) {
+    fun recreateSemester(name: String, startDate: LocalDate, totalWeeks: Int = DEFAULT_SEMESTER_WEEKS) {
         viewModelScope.launch {
             val existing = repo.semesters.first().firstOrNull { it.name == name }
             val replaced = existing != null
@@ -71,6 +74,31 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             _messages.tryEmit(
                 if (replaced) "已删除「$name」原课表，已重建空白学期"
                 else "已创建并切换到 $name",
+            )
+        }
+    }
+
+    /** 改某个学期的教学周数（课表管理 → 管理）：只在设置里改，不动课程。 */
+    fun setSemesterWeeks(id: String, weeks: Int) {
+        viewModelScope.launch {
+            repo.setSemesterWeeks(id, weeks)
+            val name = semesters.value.firstOrNull { it.id == id }?.name ?: "该学期"
+            _messages.tryEmit("「$name」已设为 $weeks 周")
+        }
+    }
+
+    /**
+     * 改某个学期的开学日期 + 教学周数（课表管理 → 卡片右上角设置）。
+     * 两项一起写、只发一条提示：用户是在同一张卡里一次改完的，不该弹两条 toast。
+     * 改开学日会连带改变「今天是第几周」，提醒调度由监听学期数据的 effect 自己重排。
+     */
+    fun updateSemesterSettings(id: String, startDate: LocalDate, weeks: Int) {
+        viewModelScope.launch {
+            val name = semesters.value.firstOrNull { it.id == id }?.name ?: "该学期"
+            repo.setStartDate(id, startDate)
+            repo.setSemesterWeeks(id, weeks)
+            _messages.tryEmit(
+                "「$name」已改为 ${startDate.monthValue}月${startDate.dayOfMonth}日开学，共 $weeks 周",
             )
         }
     }
@@ -115,13 +143,20 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch {
             runCatching {
                 val existing = repo.semesters.first().firstOrNull { sameTerm(it, semester) }
-                val target = existing ?: semester
+                // 默认 20 周；导入的课排到 21-25 周（集中实践、重修、考试）时把学期周数跟着撑开，
+                // 否则这些课会因为超出范围被裁掉，看起来像「导入漏课」。
+                val wasWeeks = existing?.totalWeeks ?: semester.totalWeeks
+                val needWeeks = maxOf(wasWeeks, weeksCovering(list)).coerceIn(1, MAX_SEMESTER_WEEKS)
+                val target = (existing ?: semester).copy(totalWeeks = needWeeks)
                 repo.ensureSemester(target)
                 repo.replaceCourses(target.id, list.map { it.copy(semesterId = target.id) })
                 repo.setCurrentSemester(target.id)
-                target.name
-            }.onSuccess { name ->
-                _messages.tryEmit("已导入 ${list.size} 门课程到「$name」")
+                Triple(target.name, needWeeks, needWeeks > wasWeeks)
+            }.onSuccess { (name, weeks, widened) ->
+                _messages.tryEmit(
+                    if (widened) "已导入 ${list.size} 门课程到「$name」，教学周数扩到 $weeks 周"
+                    else "已导入 ${list.size} 门课程到「$name」",
+                )
                 onDone(true)
             }.onFailure { error ->
                 _messages.tryEmit("导入失败：${error.message ?: "未知错误"}")
@@ -129,6 +164,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             }
         }
     }
+
+    /** 导入数据里排到的最晚教学周；周次为空（= 全周）的课不参与，免得把学期顶到上限。 */
+    private fun weeksCovering(courses: List<Course>): Int =
+        courses
+            .filter { !it.weeksExpr.isNullOrBlank() }
+            .mapNotNull { WeekExpression.parse(it.weeksExpr, MAX_SEMESTER_WEEKS).maxOrNull() }
+            .maxOrNull() ?: 0
 
     private val termKeyRe = Regex("""(20\d{2})\s*[-–—]\s*(20\d{2}).*?([一二两12])\s*学期""")
 
@@ -183,7 +225,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             ?.let { return it }
         repo.semesters.first().firstOrNull()?.let { return it }
         val monday = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val semester = Semester(id = "$monday-我的课表", name = "我的课表", startDate = monday, totalWeeks = 20)
+        val semester = Semester(id = "$monday-我的课表", name = "我的课表", startDate = monday)
         repo.ensureSemester(semester)
         repo.setCurrentSemester(semester.id)
         _messages.tryEmit("已创建学期「我的课表」（开学日默认本周周一，可在设置里调整）")
@@ -263,8 +305,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch { repo.setDailyReminder(enabled) }
     }
 
-    fun setDailyReminderTime(daysBefore: Int, time: LocalTime) {
-        viewModelScope.launch { repo.setDailyReminderTime(daysBefore, time) }
+    fun setDailyReminderTime(time: LocalTime) {
+        viewModelScope.launch { repo.setDailyReminderTime(time) }
     }
 
     fun setLastViewedWeek(week: Int) {
@@ -277,6 +319,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
 
     fun setAutoCheckUpdate(enabled: Boolean) {
         viewModelScope.launch { repo.setAutoCheckUpdate(enabled) }
+    }
+
+    fun setReleaseChannel(channel: com.gdou.schedule.domain.UpdateChannel) {
+        viewModelScope.launch { repo.setReleaseChannel(channel) }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
@@ -301,11 +347,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     }
 
     fun useTemplate(id: String) {
-        viewModelScope.launch { repo.useTemplate(id) }
-    }
-
-    fun clearActiveTemplate() {
-        viewModelScope.launch { repo.clearActiveTemplate() }
+        viewModelScope.launch {
+            repo.useTemplate(id)
+            val name = templates.value.firstOrNull { it.id == id }?.name ?: "该时间表"
+            _messages.tryEmit("已使用「$name」")
+        }
     }
 
     fun deleteTemplate(id: String) {
@@ -326,6 +372,24 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             } else {
                 // 成功就不打扰：页面点确认即返回，周数在课表页一眼可见。
                 repo.setStartDate(id, date)
+            }
+        }
+    }
+
+    /**
+     * 改当前学期的教学周数（设置页 → 教学周数）。
+     *
+     * 只改学期本身的总周数：课程的周次表达式按新范围重新求值，
+     * 排到范围外的课会被裁掉，所以下限必须 ≥ 1、上限走 [MAX_SEMESTER_WEEKS]。
+     */
+    fun setTotalWeeks(weeks: Int) {
+        viewModelScope.launch {
+            val id = repo.userSettings.first().currentSemesterId
+                ?: repo.semesters.first().firstOrNull()?.id
+            if (id == null) {
+                _messages.tryEmit("还没有学期，请先到「课表管理」导入或创建")
+            } else {
+                repo.setSemesterWeeks(id, weeks)
             }
         }
     }

@@ -5,6 +5,7 @@ import com.gdou.schedule.domain.Course
 import com.gdou.schedule.domain.DEFAULT_PERIOD_TIMES
 import com.gdou.schedule.domain.DEFAULT_TEMPLATE_ID
 import com.gdou.schedule.domain.DEFAULT_TEMPLATE_NAME
+import com.gdou.schedule.domain.MAX_SEMESTER_WEEKS
 import com.gdou.schedule.domain.PeriodTime
 import com.gdou.schedule.domain.ScheduleTemplate
 import com.gdou.schedule.domain.Semester
@@ -103,7 +104,6 @@ class ScheduleRepository(
         applyTemplate(entity.toDomain())
     }
 
-    suspend fun clearActiveTemplate() = settings.setActiveTemplate(null)
 
     /** 删一套时间表；删掉的正好在用，就回落到默认的「广海时间表」，不留「没有在用的时间表」这种状态。 */
     suspend fun deleteTemplate(id: String) {
@@ -122,14 +122,24 @@ class ScheduleRepository(
     suspend fun setNotifications(enabled: Boolean) = settings.setNotifications(enabled)
     suspend fun setClassReminderMinutes(minutes: Int) = settings.setClassReminderMinutes(minutes)
     suspend fun setDailyReminder(enabled: Boolean) = settings.setDailyReminder(enabled)
-    suspend fun setDailyReminderTime(daysBefore: Int, time: java.time.LocalTime) =
-        settings.setDailyReminderTime(daysBefore, time)
+    suspend fun setDailyReminderTime(time: java.time.LocalTime) =
+        settings.setDailyReminderTime(time)
     suspend fun setStartDate(semesterId: String, date: LocalDate) =
         dao.setSemesterStartDate(semesterId, date.toString())
+
+    /**
+     * 改某个学期的教学周数：课表管理里逐学期设，上限 [MAX_SEMESTER_WEEKS]。
+     * 下限 1 周——0 周的学期连「第1周」都没有，周次选择器会空掉。
+     */
+    suspend fun setSemesterWeeks(semesterId: String, weeks: Int) =
+        dao.setSemesterWeeks(semesterId, weeks.coerceIn(1, MAX_SEMESTER_WEEKS))
     suspend fun setLastViewedWeek(week: Int) = settings.setLastViewedWeek(week)
     suspend fun setShowOtherWeekCourses(enabled: Boolean) = settings.setShowOtherWeekCourses(enabled)
 
     suspend fun setAutoCheckUpdate(enabled: Boolean) = settings.setAutoCheckUpdate(enabled)
+
+    suspend fun setReleaseChannel(channel: com.gdou.schedule.domain.UpdateChannel) =
+        settings.setReleaseChannel(channel)
 
     suspend fun setHapticsEnabled(enabled: Boolean) = settings.setHapticsEnabled(enabled)
     suspend fun setPeriodTime(period: Int, start: java.time.LocalTime, end: java.time.LocalTime) =

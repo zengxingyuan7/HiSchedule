@@ -134,7 +134,9 @@ fun LiquidBottomTabs(
                 valueRange = 0f..(tabsCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
-                pressedScale = 78f / 56f,
+                // 按压增幅从 78/56≈1.39 降到 70/56=1.25：原值水滴按下时显得过大（用户反馈），
+                // 同时保留「按下去有东西被压扁」的水感。速度拉伸公式不变，仍叠加在这上面。
+                pressedScale = 70f / 56f,
                 onDragStarted = {
                     // 指尖按下玻璃：厂商预置的轻触波形，像水滴表面被按出一个小坑。
                     glassHaptics.press()
@@ -197,14 +199,22 @@ fun LiquidBottomTabs(
                 }
         }
 
-        val interactiveHighlight = remember(animationScope, glowColor) {
+        // 水滴布局原点带 4dp 水平 padding，光斑中心必须同样加上，否则光斑整体比
+        // 水滴中心偏左 4dp（RTL 偏右）——水滴会多盖住光斑的一侧，露出的另一侧
+        // 看起来范围更大（用户反馈「光斑左边范围比右边大」）。
+        val dropInset = with(density) { 4f.dp.toPx() }
+        val interactiveHighlight = remember(animationScope, glowColor, dropInset) {
             InteractiveHighlight(
                 animationScope = animationScope,
                 glowColor = glowColor,
                 position = { size, offset ->
                     Offset(
-                        if (isLtr) (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset
-                        else size.width - (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset,
+                        if (isLtr) {
+                            dropInset + (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset
+                        } else {
+                            size.width - dropInset -
+                                (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset
+                        },
                         size.height / 2f
                     )
                 }
@@ -217,7 +227,9 @@ fun LiquidBottomTabs(
                 // 把 scale 写在它的 layerBlock 里，按下时状态变了却不会触发重绘 —— 表现就是「玻璃不动」。
                 .drawWithContent {
                     val progress = dampedDragAnimation.pressProgress
-                    val scaleFactor = lerp(1f, 1f + 16f.dp.toPx() / size.width, progress)
+                    // 整条玻璃的按压撑大与水滴的按压增幅同步降档：官方值 16dp 对应水滴
+                    // 1.39 倍，水滴降到 70/56=1.25 后按比例（0.25/0.39）折算为 10dp。
+                    val scaleFactor = lerp(1f, 1f + 10f.dp.toPx() / size.width, progress)
                     if (scaleFactor != 1f) {
                         scale(scaleFactor, scaleFactor) { this@drawWithContent.drawContent() }
                     } else {
@@ -255,80 +267,19 @@ fun LiquidBottomTabs(
                 .fillMaxWidth()
                 .padding(4f.dp),
             verticalAlignment = Alignment.CenterVertically,
-            // 这一层只画玻璃。图标统一放到最上面的透明层（见下方 tabsLayer），
-            // 否则选中项会被滑块的模糊层盖住、看不见。
+            // 这一层只画玻璃。图标画在下方两层：可见层被滑块盖住，滑块内显示的是
+            // tabsBackdrop 里那份被 lens 折射的透明副本。
             content = {}
         )
 
-        Box(
-            Modifier
-                .padding(horizontal = 4f.dp)
-                // 位置用 offset（布局阶段）而不是 graphicsLayer.translationX：
-                // 滑块移动是这块玻璃最关键的反馈，放布局阶段最稳，任何重组/重绘都不会被吞掉。
-                .offset {
-                    val x = if (isLtr) {
-                        dampedDragAnimation.value * tabWidth + panelOffset
-                    } else {
-                        constraints.maxWidth - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
-                    }
-                    IntOffset(x.fastRoundToInt(), 0)
-                }
-                // 缩放同样放 draw 阶段，原因见上方玻璃层的注释。
-                .drawWithContent {
-                    var sx = dampedDragAnimation.scaleX
-                    var sy = dampedDragAnimation.scaleY
-                    val velocity = dampedDragAnimation.velocity / 10f
-                    sx /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                    sy *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                    if (sx != 1f || sy != 1f) {
-                        scale(sx, sy) { this@drawWithContent.drawContent() }
-                    } else {
-                        drawContent()
-                    }
-                }
-                // 手势统一交给最上面的图标层处理（滑块在图标下面，接不到事件）。
-                .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
-                    shape = { Capsule() },
-                    effects = {
-                        val progress = dampedDragAnimation.pressProgress
-                        lens(
-                            (8f + 10f * progress).dp.toPx(),
-                            (12f + 14f * progress).dp.toPx(),
-                        )
-                    },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Highlight.Default.copy(alpha = 0.25f + 0.5f * progress)
-                    },
-                    shadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Shadow(alpha = 0.3f + 0.4f * progress)
-                    },
-                    innerShadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        InnerShadow(
-                            radius = (4f + 4f * progress).dp,
-                            alpha = 0.45f + 0.4f * progress
-                        )
-                    },
-                    onDrawSurface = {
-                        val progress = dampedDragAnimation.pressProgress
-                        // 滑块保持液态玻璃：平时一层很淡的白磨砂（选中感靠折射 + 图标变黑），
-                        // 按下时这层白化开、再压一点点深，配合放大就是「按下去」的手感。
-                        drawRect(Color.White.copy(0.22f), alpha = 1f - progress)
-                        drawRect(Color.Black.copy(alpha = 0.03f * progress))
-                    }
-                )
-                .height(56f.dp)
-                .fillMaxWidth(1f / tabsCount)
-        )
-
-        // 图标层：置于所有玻璃之上，保证选中/未选中图标都清晰可见，
-        // 同时由它接收点击与横向拖拽手势。
+        // 图标画两遍：可见层放在滑块之前（被滑块玻璃盖住），透明层录入 tabsBackdrop
+        // 当采样源。滑块采样 combinedBackdrop(backdrop, tabsBackdrop)，lens 才会把图标
+        // 一起折射进去 —— 这就是官方示例里的「透明图标副本」，之前被删掉了。
         CompositionLocalProvider(
             LocalLiquidBottomTabScale provides {
-                lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
+                // 按压放大 1.2 → 1.1 → 1.05：折射副本跟着这个缩放走，值越大按压时
+                // lens 里的图标扭曲越夸张（用户持续反馈「按压扭曲太重」）。
+                lerp(1f, 1.05f, dampedDragAnimation.pressProgress)
             },
             LocalLiquidBottomTabPressProgress provides {
                 dampedDragAnimation.pressProgress
@@ -340,7 +291,8 @@ fun LiquidBottomTabs(
                 val inset = with(density) { 4f.dp.toPx() }
                 val baseWidth = tabWidth
                 val baseHeight = dropBottom - dropTop
-                val centerX = dockOrigin.x + inset + (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset
+                val centerX =
+                    dockOrigin.x + inset + (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset
 
                 // 与滑块那一层完全相同的形变公式（见下方 drawWithContent）。
                 val velocity = dampedDragAnimation.velocity / 10f
@@ -374,6 +326,97 @@ fun LiquidBottomTabs(
                 verticalAlignment = Alignment.CenterVertically,
                 content = content
             )
+
+            // 透明采样层：alpha(0) 使副本不可见，但它绘制的内容被录进 tabsBackdrop。
+            // interactive=false：点击只走可见层那一遍，避免一次点击导航两次。
+            // clearAndSetSemantics：TalkBack 也不会把三个 tab 读两遍。
+            CompositionLocalProvider(LocalLiquidBottomTabInteractive provides false) {
+                Row(
+                    Modifier
+                        .clearAndSetSemantics {}
+                        .alpha(0f)
+                        .layerBackdrop(tabsBackdrop)
+                        .graphicsLayer { translationX = panelOffset }
+                        .height(56f.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4f.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = content
+                )
+            }
         }
+
+        Box(
+            Modifier
+                .padding(horizontal = 4f.dp)
+                // 位置用 offset（布局阶段）而不是 graphicsLayer.translationX：
+                // 滑块移动是这块玻璃最关键的反馈，放布局阶段最稳，任何重组/重绘都不会被吞掉。
+                .offset {
+                    val x = if (isLtr) {
+                        dampedDragAnimation.value * tabWidth + panelOffset
+                    } else {
+                        constraints.maxWidth - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
+                    }
+                    IntOffset(x.fastRoundToInt(), 0)
+                }
+                // 缩放同样放 draw 阶段，原因见上方玻璃层的注释。
+                .drawWithContent {
+                    var sx = dampedDragAnimation.scaleX
+                    var sy = dampedDragAnimation.scaleY
+                    val velocity = dampedDragAnimation.velocity / 10f
+                    sx /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                    sy *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                    if (sx != 1f || sy != 1f) {
+                        scale(sx, sy) { this@drawWithContent.drawContent() }
+                    } else {
+                        drawContent()
+                    }
+                }
+                // 手势仍交给下方的可见图标层：这一层本身没有 pointerInput，
+                // 事件会穿透过去；透明采样层也已关掉 clickable。
+                .drawBackdrop(
+                    backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
+                    shape = { Capsule() },
+                    effects = {
+                        val progress = dampedDragAnimation.pressProgress
+                        // 按压时 lens 反而放松：(8,12) → (5,8)。水滴被拖着走时压在两个图标
+                        // 中间，图标恰好处在 lens 边缘扭曲最强的位置，再加上白高光一压，
+                        // 两边的折射副本会被扭到认不出来、看起来「没进入水滴」（用户反馈）。
+                        // 静止时水滴居中压着图标，(8,12) 的折射是安全的。
+                        lens(
+                            lerp(8f, 5f, progress).dp.toPx(),
+                            lerp(12f, 8f, progress).dp.toPx(),
+                        )
+                    },
+                    highlight = {
+                        val progress = dampedDragAnimation.pressProgress
+                        // 静止 0.08；按压增强 +0.12：边缘高光的白圈压在图标折射副本上，
+                        // 增强过猛会把进入水滴的图标洗白。
+                        // 方向保持官方默认 45° 左上打光（用户要求不要改方向）。
+                        Highlight.Default.copy(alpha = 0.08f + 0.12f * progress)
+                    },
+                    shadow = {
+                        val progress = dampedDragAnimation.pressProgress
+                        Shadow(alpha = 0.3f + 0.4f * progress)
+                    },
+                    innerShadow = {
+                        val progress = dampedDragAnimation.pressProgress
+                        InnerShadow(
+                            radius = (4f + 4f * progress).dp,
+                            alpha = 0.45f + 0.4f * progress
+                        )
+                    },
+                    onDrawSurface = {
+                        val progress = dampedDragAnimation.pressProgress
+                        // 静止磨砂压到 0.04：折射出的黑色图标要隔着这层显示，白蒙层一重就被
+                        // 冲成深灰——0.22 时 ≈ (74,76,79)，0.10 时 ≈ (47,48,52)，用户仍嫌
+                        // 不够黑，0.04 理论值 ≈ (32,34,38)。按下白化反馈保留。
+                        drawRect(Color.White.copy(0.04f), alpha = 1f - progress)
+                        drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                    }
+                )
+                .height(56f.dp)
+                .fillMaxWidth(1f / tabsCount)
+        )
     }
 }

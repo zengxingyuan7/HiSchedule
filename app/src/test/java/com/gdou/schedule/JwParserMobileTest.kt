@@ -1,5 +1,6 @@
 package com.gdou.schedule
 
+import com.gdou.schedule.domain.DEFAULT_SEMESTER_WEEKS
 import com.gdou.schedule.domain.WeekExpression
 import com.gdou.schedule.scraper.JwParser
 import org.junit.Assert.assertEquals
@@ -38,7 +39,7 @@ class JwParserMobileTest {
         assertEquals("2026-2027 第1学期", term1.name)
         assertEquals(2026, term1.startDate.year)
         assertEquals(9, term1.startDate.monthValue)
-        assertEquals(20, term1.totalWeeks)
+        assertEquals(DEFAULT_SEMESTER_WEEKS, term1.totalWeeks)
 
         val term2 = JwParser.mobileSemester("2026", "12")!!
         assertEquals("2026-2027 第2学期", term2.name)

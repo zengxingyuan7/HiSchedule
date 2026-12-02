@@ -15,7 +15,7 @@ data class CourseConflict(
  * 3. 周次集合有交集 —— 「1-8 周」和「9-16 周」同一时间是两门不同的课，不该报冲突。
  *
  * [excludeId] / [excludeIds] 用于修改课程：自己和自己的时段永远不算冲突。
- * 同一门课可能有多段（多段时间、多次导入），全部原样返回，由调用方去重展示。
+ * 同一门课可能有多段（单周一条、双周一条、多次导入）：按课名合成一条，周次取并集。
  */
 fun findCourseConflicts(
     courses: List<Course>,
@@ -39,4 +39,10 @@ fun findCourseConflicts(
         val overlap = WeekExpression.parse(course.weeksExpr, totalWeeks).intersect(weeks)
         if (overlap.isEmpty()) null else CourseConflict(course, overlap)
     }
+        // 同名课就是同一门课（单周一条、双周一条）：合一条报出去，周次取并集。
+        // 不然冲突卡里会把同一门课列两三遍，看起来像三门课撞了。
+        .groupBy { it.course.name }
+        .map { (_, list) ->
+            CourseConflict(list.first().course, list.flatMap { it.weeks }.toSet())
+        }
 }

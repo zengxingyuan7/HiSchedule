@@ -45,10 +45,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gdou.schedule.R
+import com.gdou.schedule.domain.UpdateChannel
+import com.gdou.schedule.glass.rememberGlassHaptics
 import com.gdou.schedule.update.Updater
 import com.gdou.schedule.update.UpdateAvailableDialog
 import com.gdou.schedule.update.openUrl
@@ -56,6 +59,7 @@ import com.gdou.schedule.ui.ScheduleViewModel
 import com.gdou.schedule.ui.components.PageTopBar
 import com.gdou.schedule.ui.theme.AppSurface
 import com.gdou.schedule.ui.theme.InteractionInk
+import com.gdou.schedule.ui.theme.SurfaceLow
 import com.gdou.schedule.ui.theme.TextPrimary
 import com.gdou.schedule.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
@@ -93,12 +97,28 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
         if (checking) return
         checking = true
         scope.launch {
-            val latest = Updater.fetchLatestRelease()
+            val result = Updater.fetchLatestRelease(settings.releaseChannel)
             checking = false
-            when {
-                latest == null -> Toast.makeText(context, "检查失败，请检查网络后重试", Toast.LENGTH_SHORT).show()
-                Updater.isNewer(latest.versionName, version) -> newRelease = latest
-                else -> Toast.makeText(context, "当前已是最新版本 v$versionLabel", Toast.LENGTH_SHORT).show()
+            when (result) {
+                is Updater.FetchResult.Found ->
+                    if (Updater.isNewer(result.release.versionName, version)) {
+                        newRelease = result.release
+                    } else {
+                        Toast.makeText(context, "当前已是最新版本 v$versionLabel", Toast.LENGTH_SHORT).show()
+                    }
+                // 选了正式版但仓库还没发过正式版：这是通道为空，不是网络挂了。
+                Updater.FetchResult.NoRelease ->
+                    Toast.makeText(
+                        context,
+                        if (settings.releaseChannel == UpdateChannel.STABLE) {
+                            "正式版还没有发布过，已是最新"
+                        } else {
+                            "当前已是最新版本 v$versionLabel"
+                        },
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                Updater.FetchResult.Failed ->
+                    Toast.makeText(context, "检查失败，请检查网络后重试", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -123,6 +143,10 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                             checked = settings.autoCheckUpdate,
                             onCheckedChange = { vm.setAutoCheckUpdate(it) },
                         )
+                        ChannelRow(
+                            channel = settings.releaseChannel,
+                            onSelect = { vm.setReleaseChannel(it) },
+                        )
                     }
                 }
             }
@@ -143,17 +167,21 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "GitHub 项目地址",
+                            text = "Github",
                             style = MaterialTheme.typography.bodyLarge,
                             color = TextPrimary,
-                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            softWrap = false,
                         )
+                        Spacer(Modifier.width(12.dp))
                         Text(
                             text = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(6.dp))
                         Icon(
@@ -299,6 +327,78 @@ private fun SwitchRow(
         )
         Spacer(Modifier.width(12.dp))
         AppSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * 更新通道行：左侧标题，右侧两段式选择器。
+ *
+ * 用分段选择而不是开关：「正式 / 预发布」是二选一的并列关系，不是开关那种「有/无」，
+ * 开关会把预发布说成「附加能力」，而它其实是另一条并列的通道。
+ */
+@Composable
+private fun ChannelRow(
+    channel: UpdateChannel,
+    onSelect: (UpdateChannel) -> Unit,
+) {
+    val haptics = rememberGlassHaptics()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "更新通道",
+            style = MaterialTheme.typography.bodyLarge,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(SurfaceLow)
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChannelSegment("正式版", channel == UpdateChannel.STABLE) {
+                if (channel != UpdateChannel.STABLE) {
+                    haptics.confirm()
+                    onSelect(UpdateChannel.STABLE)
+                }
+            }
+            ChannelSegment("预发布", channel == UpdateChannel.PRE_RELEASE) {
+                if (channel != UpdateChannel.PRE_RELEASE) {
+                    haptics.confirm()
+                    onSelect(UpdateChannel.PRE_RELEASE)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelSegment(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) InteractionInk else Color.Transparent)
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) Color.White else TextSecondary,
+        )
     }
 }
 

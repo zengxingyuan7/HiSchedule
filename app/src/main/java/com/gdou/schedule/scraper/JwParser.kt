@@ -188,7 +188,7 @@ object JwParser {
         // 真正的第 1 周周一由 domain.semesterWeekOneMonday 依开学日推算。
         val startDate = if (term == 1) LocalDate.of(startYear, 9, 1) else LocalDate.of(endYear, 2, 1)
         val name = "$startYear-$endYear 第${term}学期"
-        return Semester(id = "$startDate-$name", name = name, startDate = startDate, totalWeeks = 20)
+        return Semester(id = "$startDate-$name", name = name, startDate = startDate)
     }
 
     // ---------------------------------------------------------------- 移动端 JSON 接口

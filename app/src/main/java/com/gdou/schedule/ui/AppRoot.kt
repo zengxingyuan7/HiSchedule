@@ -69,6 +69,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.gdou.schedule.glass.LiquidBottomTab
 import com.gdou.schedule.glass.LiquidBottomTabs
+import com.gdou.schedule.glass.LocalLiquidBottomTabCoverage
 import com.gdou.schedule.glass.LocalLiquidBottomTabPressProgress
 import com.gdou.schedule.glass.WaterDropTint
 import com.gdou.schedule.scraper.ImportScreen
@@ -81,6 +82,7 @@ import com.gdou.schedule.ui.settings.NotificationSettingsScreen
 import com.gdou.schedule.ui.settings.ScheduleTemplateEditorScreen
 import com.gdou.schedule.ui.settings.ScheduleTemplateScreen
 import com.gdou.schedule.ui.settings.SettingsScreen
+import com.gdou.schedule.ui.settings.SemesterWeeksScreen
 import com.gdou.schedule.ui.settings.StartDateScreen
 import com.gdou.schedule.ui.theme.AppBackground
 import com.gdou.schedule.ui.theme.DockIdleIcon
@@ -98,6 +100,7 @@ private const val ROUTE_NOTIFICATIONS = "notifications"
 private const val ROUTE_TEMPLATES = "scheduleTemplates"
 private const val ROUTE_TEMPLATE_EDITOR = "scheduleTemplate/{templateId}"
 private const val ROUTE_START_DATE = "startDate"
+private const val ROUTE_SEMESTER_WEEKS = "semesterWeeks"
 private const val ROUTE_ADD_COURSE = "addCourse"
 private const val ROUTE_COURSE_EDITOR = "courseEditor/{courseId}"
 private const val ROUTE_ABOUT = "about"
@@ -292,6 +295,7 @@ fun AppRoot(vm: ScheduleViewModel) {
                             vm = vm,
                             onOpenSemester = { navController.navigate(ROUTE_SEMESTERS) },
                             onOpenStartDate = { navController.navigate(ROUTE_START_DATE) },
+                            onOpenWeeks = { navController.navigate(ROUTE_SEMESTER_WEEKS) },
                             onOpenNotifications = { navController.navigate(ROUTE_NOTIFICATIONS) },
                             onOpenTemplates = { navController.navigate(ROUTE_TEMPLATES) },
                             onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
@@ -346,12 +350,8 @@ fun AppRoot(vm: ScheduleViewModel) {
                     )
                 }
                 composable(ROUTE_SEMESTERS) {
-                    SemesterScreen(
-                        vm = vm,
-                        onBack = { navController.popBackStack() },
-                        // 学期名字由教务页面识别生成，这里不再手写，创建即打开教务系统。
-                        onCreateSemester = { navController.navigate(ROUTE_IMPORT) },
-                    )
+                    // 创建新学期只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。
+                    SemesterScreen(vm = vm, onBack = { navController.popBackStack() })
                 }
                 composable(ROUTE_NOTIFICATIONS) {
                     NotificationSettingsScreen(vm) { navController.popBackStack() }
@@ -374,6 +374,9 @@ fun AppRoot(vm: ScheduleViewModel) {
                 }
                 composable(ROUTE_START_DATE) {
                     StartDateScreen(vm) { navController.popBackStack() }
+                }
+                composable(ROUTE_SEMESTER_WEEKS) {
+                    SemesterWeeksScreen(vm) { navController.popBackStack() }
                 }
                 composable(ROUTE_ADD_COURSE) {
                     AddCourseScreen(vm) { navController.popBackStack() }
@@ -578,10 +581,13 @@ private fun NavIcon(
     label: String,
 ) {
     val press = LocalLiquidBottomTabPressProgress.current
+    val coverage = LocalLiquidBottomTabCoverage.current
     // 常态色固定是中性灰，不再看「是否选中」。
     // 选中感完全交给「被水滴盖住多少」：水滴一离开图标就立刻变灰，
     // 而不是等页面切换、tab 索引更新之后才变。
-    val idleTint = lerp(DockIdleIcon, Color(0xFF4A5058), press() * 0.6f)
+    // 按压压暗也只作用在被水滴压住的格子：乘上本格覆盖率，
+    // 否则按住任意位置三个图标一起变深（用户反馈）。
+    val idleTint = lerp(DockIdleIcon, Color(0xFF4A5058), press() * coverage() * 0.6f)
     // 图标和文字都画两遍：一遍常态灰，一遍纯黑，后者只保留「落在水滴里」的部分。
     // 这样水滴滑过来时，被盖住的一半变黑、露在外面的一半仍是灰的，
     // 而不是整块跟着选中状态一起变色。

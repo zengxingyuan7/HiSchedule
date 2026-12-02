@@ -103,6 +103,12 @@ class DampedDragAnimation(
             launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
             launch { scaleXAnimation.animateTo(initialScale, scaleXAnimationSpec) }
             launch { scaleYAnimation.animateTo(initialScale, scaleYAnimationSpec) }
+            // 速度必须无条件归零，且要在位置弹簧归位之后：
+            // 归位过程中 updateVelocity 会持续把 velocityAnimation 拽向最后一次采样的残余速度，
+            // 拖动停止后不再有 updateVelocity 来纠正——速度停在非零，水滴的拉伸形变就永远
+            // 回不到原形（反复扯动边缘不切页时最容易复现，用户反馈）。放在最后一步，
+            // 是本协程里对 velocityAnimation 的最后一次 animateTo，必定生效。
+            launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
         }
     }
 
@@ -118,10 +124,7 @@ class DampedDragAnimation(
             mutatorMutex.mutate {
                 press()
                 val targetValue = value.coerceIn(valueRange)
-                launch { valueAnimation.animateTo(targetValue, valueAnimationSpec) }
-                if (velocity != 0f) {
-                    launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
-                }
+                launch { valueAnimation.animateTo(targetValue, valueAnimationSpec) { updateVelocity() } }
                 release()
             }
         }

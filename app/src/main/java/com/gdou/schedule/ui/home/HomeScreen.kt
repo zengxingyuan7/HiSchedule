@@ -56,6 +56,7 @@ import com.gdou.schedule.R
 import com.gdou.schedule.CrashMarker
 import com.gdou.schedule.FirstRunMarker
 import com.gdou.schedule.domain.Course
+import com.gdou.schedule.domain.DEFAULT_SEMESTER_WEEKS
 import com.gdou.schedule.domain.DEFAULT_PERIOD_TIMES
 import com.gdou.schedule.domain.UserSettings
 import com.gdou.schedule.domain.WeekExpression
@@ -94,7 +95,7 @@ fun HomeScreen(vm: ScheduleViewModel) {
 
     val today = LocalDate.now()
     val week = currentTeachingWeek(semester, today)
-    val totalWeeks = semester?.totalWeeks ?: 20
+    val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
     // 与周课表共用同一套配色，同一门课在两个页面颜色一致。
     val toneMap = remember(courses) { courseToneMap(courses.sortedBy { it.id }.map { it.name }) }
 
@@ -357,7 +358,11 @@ private fun DayCard(
             .heightIn(min = minHeight),
     ) {
         if (courses.isEmpty()) {
-            EmptyDay(isToday = isToday, isTeachingWeek = isTeachingWeek, hasSemester = hasSemester)
+            EmptyDay(
+                isToday = isToday,
+                isTeachingWeek = isTeachingWeek,
+                hasSemester = hasSemester,
+            )
         } else {
             Column(modifier = Modifier.padding(vertical = 6.dp)) {
                 courses.forEachIndexed { index, course ->
@@ -474,10 +479,10 @@ private fun EmptyDay(isToday: Boolean, isTeachingWeek: Boolean, hasSemester: Boo
         else -> "这天没有课"
     }
     val body = when {
-        !hasSemester -> "到「周课表」页从教务导入，或手动添加课程。"
+        !hasSemester -> "到「课表」页从教务导入，或手动添加课程。"
         !isTeachingWeek -> "学期已结束，或者还没开始。"
         isToday -> "好好想想去哪玩吧～"
-        else -> "换个日期看看，或者去「周课表」翻翻本周。"
+        else -> "换个日期看看，或者去「课表」翻翻本周。"
     }
 
     Column(

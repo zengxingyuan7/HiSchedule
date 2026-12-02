@@ -76,8 +76,8 @@ fun InlineTextField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
-    placeholderColor: androidx.compose.ui.graphics.Color =
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+    // 提示语与「请选择课程周期」这类选择行的空态字同用 TextSecondary，整页灰字只有一种色。
+    placeholderColor: androidx.compose.ui.graphics.Color = com.gdou.schedule.ui.theme.TextSecondary,
 ) {
     BasicTextField(
         value = value,

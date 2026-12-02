@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -103,6 +104,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.gdou.schedule.domain.Course
+import com.gdou.schedule.domain.DEFAULT_SEMESTER_WEEKS
 import com.gdou.schedule.domain.DEFAULT_PERIOD_TIMES
 import com.gdou.schedule.domain.PeriodTime
 import com.gdou.schedule.domain.UserSettings
@@ -113,8 +115,10 @@ import com.gdou.schedule.domain.compactCourseName
 import com.gdou.schedule.domain.shortLocation
 import com.gdou.schedule.ui.ScheduleViewModel
 import com.gdou.schedule.ui.components.CourseDetailSheet
+import com.gdou.schedule.ui.components.CreateSemesterDialog
 import com.gdou.schedule.ui.components.PromptCard
 import com.gdou.schedule.ui.components.RubberBandScrollBox
+import com.gdou.schedule.ui.components.sortCoursesForDetail
 import com.gdou.schedule.ui.DOCK_BOTTOM_MARGIN
 import com.gdou.schedule.ui.DOCK_HEIGHT
 import com.gdou.schedule.ui.theme.CourseTone
@@ -178,7 +182,7 @@ fun WeekScreen(
         .collectAsState(true)
 
     val todayWeek = currentTeachingWeek(semester)
-    val totalWeeks = semester?.totalWeeks ?: 20
+    val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
     // 有没有课，决定这一页是「周课表」还是「一张导入引导」。没有课的时候不建 pager：
     // 既翻不到别的周，也不会每周各冒出一张一模一样的「还没有课表」。
     val hasCourses = courses.isNotEmpty()
@@ -199,8 +203,15 @@ fun WeekScreen(
     // 点到的这叠课是否来自非本周灰块：整叠要么全本周要么全非本周（灰块只在同层内叠），
     // 用来在详情卡课名前挂「非本周」小标。
     var selectedOtherWeek by remember { mutableStateOf(false) }
+    // 点中的这一页里「这一周真上」的行 id：详情卡的教室 / 老师只认这些行，
+    // 同一门课按周次换教室、换老师时，不会把别的周次的地点也列进本周的卡片。
+    var selectedWeekIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuExpanded by remember { mutableStateOf(false) }
     var weekSheetVisible by remember { mutableStateOf(false) }
+    // 空课表时的「创建新课表」直接开「选择学期」弹窗——和课表管理里那颗创建是同一份实现。
+    var showCreateSemester by remember { mutableStateOf(false) }
+    val semesters by vm.semesters.collectAsState(initial = emptyList())
+    val courseCounts by vm.courseCounts.collectAsState(initial = emptyMap())
 
     // 从下拉/浮标跳周统一走这里：带动画滚到目标页，currentPage 变化自然带动表头与网格。
     val goToWeek: (Int) -> Unit = { week ->
@@ -328,8 +339,7 @@ fun WeekScreen(
                             contentAlignment = Alignment.TopCenter,
                         ) {
                             EmptyScheduleCard(
-                                onImport = onImport,
-                                onManual = onOpenAddCourse,
+                                onCreateSemester = { showCreateSemester = true },
                             )
                         }
                     }
@@ -388,10 +398,15 @@ fun WeekScreen(
                                         toneMap = toneMap,
                                         periodTimes = periodTimes,
                                         onCourseClick = { stack ->
-                                            selectedCourses = stack
+                                            // 点哪一节就只看哪一节：只把「同一门课、同一个时段」的
+                                            // 其它行（单周 / 双周两条，或导入时同一格重复的两条）
+                                            // 并进来，周次取并集；这门课在别的星期 / 别的节次的段
+                                            // 不带进来——点周一 1-2 节，卡片就只讲周一 1-2 节。
+                                            selectedCourses = expandSameSlotRows(stack, courses, totalWeeks)
                                             selectedOtherWeek = stack.firstOrNull()?.id
                                                 ?.let { id -> weekData?.otherAll.orEmpty().any { it.id == id } }
                                                 ?: false
+                                            selectedWeekIds = weekData?.all.orEmpty().map { it.id }.toSet()
                                         },
                                     )
 
@@ -449,16 +464,34 @@ fun WeekScreen(
         semester = semester,
         periodTimes = periodTimes,
         isOtherWeek = selectedOtherWeek,
+        // 教室 / 老师只讲「这一周真上」的那几行：一周一换地点、换老师的课，
+        // 别的周次的教室不该出现在本周的卡片上（关了「显示非本周课程」更是如此）。
+        currentWeekIds = selectedWeekIds,
         // 先关掉卡片再跳课程详情页：卡片是独立窗口，不关会盖在详情页上。
         // 删除在详情页里做：整门课删、单个时段删都在那里，卡片只看不删。
         onEdit = { course ->
             selectedCourses = emptyList()
             selectedOtherWeek = false
+            selectedWeekIds = emptySet()
             onEditCourse(course)
         },
     ) {
         selectedCourses = emptyList()
         selectedOtherWeek = false
+        selectedWeekIds = emptySet()
+    }
+
+    // 与课表管理 / 主页共用「选择学期」弹窗：滚轮、覆盖提示、按钮文案只有一份实现。
+    if (showCreateSemester) {
+        CreateSemesterDialog(
+            semesters = semesters,
+            courseCount = { id -> courseCounts[id] },
+            onCreate = { name, start ->
+                showCreateSemester = false
+                vm.recreateSemester(name, start)
+            },
+            onDismiss = { showCreateSemester = false },
+        )
     }
 }
 
@@ -761,22 +794,29 @@ private class PeriodRow(
 /**
  * 一页课表的绘制模型：按天分列，每列灰块在下、彩块在上。
  *
+ * 同一天里「同名且节次相交」的课先并成一块（单周一条、双周一条本来就是同一门课），
+ * 并完之后仍有不同名的课抢同一格时，只画一块、右下角标出这格共几门；
+ * 点开后整叠都在详情卡里，点中的那门排第一。
  * 叠课关系、截断后的课名、地点都在构建时算好，绘制与点击命中共用同一份模型。
  */
 private class WeekGridBlock(
     val course: Course,
     val tone: CourseTone,
-    /** 这一格还压着别的课：右下角点一枚小气泡，提示点开会有多张卡。 */
+    /** 非本周的灰块：画在彩块下面。 */
+    val dimmed: Boolean,
+    /** 这一格还压着别的课：右下角标数字，提示点开会有多张卡。 */
     val stacked: Boolean,
+    /** 这一格一共几门课（同名课算一门）：角标上的数字。 */
+    val stackCount: Int,
     /** 点击这一块时整叠给详情卡的课程列表，点击的这门排第一。 */
     val stack: List<Course>,
     val compactName: String,
     val place: String,
 )
 
+/** 一天的课：灰块在前、彩块在后，绘制与命中共用同一顺序。 */
 private class WeekGridColumn(
-    val dimmed: List<WeekGridBlock>,
-    val current: List<WeekGridBlock>,
+    val blocks: List<WeekGridBlock>,
 )
 
 private class WeekGridModel(val columns: List<WeekGridColumn>) {
@@ -789,13 +829,13 @@ private class WeekGridModel(val columns: List<WeekGridColumn>) {
         val colW = (gridWidth - timeW) / 7f
         val day = ((x - timeW) / colW).toInt().coerceIn(0, 6)
         val column = columns[day]
-        // 彩块画在灰块上面，倒着找最上面那块。
-        val candidates = column.current.asReversed() + column.dimmed.asReversed()
+        // 同一格里后画的压在上面，倒着找：先命中的就是眼睛看到的那一块，
+        // 它自己的 stack 又以它为第一门，视觉与点击必然一致。
         val padCol = with(density) { 1.5.dp.toPx() }
-        for (block in candidates) {
+        val left = timeW + day * colW + padCol
+        val right = left + colW - padCol * 2
+        for (block in column.blocks.asReversed()) {
             val span = block.course.endPeriod - block.course.startPeriod + 1
-            val left = timeW + day * colW + padCol
-            val right = left + colW - padCol * 2
             val top = cell * (block.course.startPeriod - 1)
             val bottom = top + cell * span
             if (x in left..right && y in top..bottom) return block.stack
@@ -806,7 +846,7 @@ private class WeekGridModel(val columns: List<WeekGridColumn>) {
     /** 无障碍朗读：整页课表的一句话摘要。 */
     fun describe(): String {
         val parts = columns.mapIndexedNotNull { index, column ->
-            val courses = column.current.map { it.course } + column.dimmed.map { it.course }
+            val courses = column.blocks.map { it.course }
             if (courses.isEmpty()) {
                 null
             } else {
@@ -822,29 +862,103 @@ private fun buildWeekGridModel(
     otherWeekByDay: Map<Int, List<Course>>,
     toneMap: Map<String, CourseTone>,
 ): WeekGridModel {
-    fun blocksOf(courses: List<Course>, dimmed: Boolean): List<WeekGridBlock> = courses.map { course ->
-        val others = courses.filter { it.id != course.id && course.overlaps(it) }
-        WeekGridBlock(
-            course = course,
-            tone = if (dimmed) DimmedCourseTone else toneMap[course.name] ?: CourseTones[0],
-            stacked = others.isNotEmpty(),
-            stack = (listOf(course) + others).distinctBy { it.id },
-            // 一节的格子太矮，名字少占一行才能把地点露出来（原 CourseBlock 的规则）。
-            compactName = compactCourseName(
-                course.name,
-                if (course.endPeriod == course.startPeriod) 6 else 13,
-            ),
-            place = shortLocation(course.location),
-        )
-    }
     return WeekGridModel(
         (1..7).map { day ->
-            WeekGridColumn(
-                dimmed = blocksOf(otherWeekByDay[day].orEmpty(), dimmed = true),
-                current = blocksOf(coursesByDay[day].orEmpty(), dimmed = false),
-            )
+            val dimmedCourses = otherWeekByDay[day].orEmpty()
+            val currentCourses = coursesByDay[day].orEmpty()
+            // 灰块先排、彩块后排：同一格里本周的课永远压在本周不上的灰块之上。
+            val all = dimmedCourses + currentCourses
+            // 先同名合并：同一门课的单周 / 双周两条记录本来就该是一块。
+            // 不然两块钱同一格互相盖住，点开还是两张一模一样的卡。
+            val groups = mergeSameNameBlocks(all)
+            val blocks = groups.map { members ->
+                val dimmed = members.all { m -> dimmedCourses.any { it.id == m.id } }
+                // 这一块按「这一周真上」的那一行取名字 / 地点；整块都不上就是灰块。
+                val anchor = if (dimmed) {
+                    members.first()
+                } else {
+                    members.firstOrNull { m -> dimmedCourses.none { it.id == m.id } } ?: members.first()
+                }
+                // 节次取并集：单周 1-2 节、双周 1-4 节也能画成正确的高度。
+                val start = members.minOf { it.startPeriod }
+                val end = members.maxOf { it.endPeriod }
+                val drawn = if (start == anchor.startPeriod && end == anchor.endPeriod) {
+                    anchor
+                } else {
+                    anchor.copy(startPeriod = start, endPeriod = end)
+                }
+                val others = groups.filter { g -> g !== members && g.any { drawn.overlaps(it) } }
+                WeekGridBlock(
+                    course = drawn,
+                    tone = if (dimmed) DimmedCourseTone else toneMap[drawn.name] ?: CourseTones[0],
+                    dimmed = dimmed,
+                    // 时间上有别的课压着：右下角标数字，点开能看到整叠。
+                    stacked = others.isNotEmpty(),
+                    // 同名课算一门，所以数字是「几门不同的课」。
+                    stackCount = others.size + 1,
+                    // 点中的这门排第一：详情卡按这个顺序显示，不能让它被周次排序顶下去。
+                    stack = (listOf(anchor) + members.filter { it.id != anchor.id } + others.flatten())
+                        .distinctBy { it.id },
+                    // 一节的格子太矮，名字少占一行才能把地点露出来（原 CourseBlock 的规则）。
+                    compactName = compactCourseName(
+                        drawn.name,
+                        if (start == end) 6 else 13,
+                    ),
+                    place = shortLocation(anchor.location),
+                )
+            }
+            // 灰块排前面（画在下面），彩块压上去。
+            WeekGridColumn(blocks = blocks.sortedByDescending { it.dimmed })
         },
     )
+}
+
+/**
+ * 同一天里同名且节次相交的课并成一组。
+ *
+ * 教务导出来的课常常一课多行：单周一条、双周一条，节次完全一样。
+ * 它们本来就是同一门课，画成两块只会互相盖住、点开又是一堆同名卡片。
+ */
+private fun mergeSameNameBlocks(courses: List<Course>): List<MutableList<Course>> {
+    val groups = mutableListOf<MutableList<Course>>()
+    courses.forEach { course ->
+        val target = groups.firstOrNull { group ->
+            group.first().name == course.name &&
+                group.any { it.startPeriod <= course.endPeriod && it.endPeriod >= course.startPeriod }
+        }
+        if (target != null) target.add(course) else groups.add(mutableListOf(course))
+    }
+    return groups
+}
+
+/**
+ * 点中的这一叠课 → 详情卡要显示的课程列表。
+ *
+ * 「同名 + 同一天 + 节次相交」的行算同一门课的同一段：把它们都带上，详情卡把周次并起来，
+ * 单周 / 双周两条并完正好是「第1-16周」，而不是只显示这周真正上的那一条。
+ * 只并这一段：这门课在别的星期、别的节次的段不拉进来——点周一 1-2 节，卡片就只讲周一 1-2 节，
+ * 不再把整周三门课的时段全摊开。课名不同的各成一门，点中的那门排第一。
+ */
+private fun expandSameSlotRows(
+    stack: List<Course>,
+    semesterCourses: List<Course>,
+    totalWeeks: Int,
+): List<Course> {
+    val handled = mutableSetOf<String>()
+    val result = mutableListOf<Course>()
+    stack.forEach { anchor ->
+        if (!handled.add(anchor.name)) return@forEach
+        val sameSlot = semesterCourses.filter { course ->
+            course.name == anchor.name &&
+                course.semesterId == anchor.semesterId &&
+                course.dayOfWeek == anchor.dayOfWeek &&
+                course.startPeriod <= anchor.endPeriod &&
+                course.endPeriod >= anchor.startPeriod
+        }
+        result += anchor
+        result += sortCoursesForDetail(sameSlot.filter { it.id != anchor.id }, totalWeeks)
+    }
+    return result.distinctBy { it.id }
 }
 
 /** cache 阶段算好的单块绘制数据：矩形、路径与预排版的文字。 */
@@ -855,8 +969,9 @@ private class WeekGridBlockDraw(
     val width: Float,
     val height: Float,
     val bandH: Float,
-    val stacked: Boolean,
-    val dotR: Float,
+    /** 右下角的叠课角标：这一格一共几门课的数字，null 表示只有这一门、不画。 */
+    val badge: TextLayoutResult?,
+    val badgeR: Float,
     val tone: CourseTone,
     val name: TextLayoutResult?,
     val place: TextLayoutResult?,
@@ -946,13 +1061,13 @@ private fun WeekGrid(
                 // 每个课程块的矩形、圆角路径与文字排版，只在这里算一次。
                 val textPad = 2.dp.toPx()
                 val blocks = model.columns.flatMapIndexed { day, column ->
-                    (column.dimmed + column.current).map { block ->
+                    column.blocks.map { block ->
                         val course = block.course
                         val span = course.endPeriod - course.startPeriod + 1
                         val single = course.endPeriod == course.startPeriod
                         val left = timeW + day * colW + padCol + 1.dp.toPx()
                         val top = cell * (course.startPeriod - 1) + 2.5.dp.toPx()
-                        val width = tintW - 2.dp.toPx()
+                        val width = (tintW - 2.dp.toPx()).coerceAtLeast(2.dp.toPx())
                         val height = cell * span - 5.dp.toPx()
                         val bandH = (if (single) 6.dp else 9.dp).toPx()
                         val textW = width - textPad * 2
@@ -991,6 +1106,23 @@ private fun WeekGrid(
                                 constraints = Constraints(maxWidth = textW.toInt()),
                             )
                         }
+                        // 叠课角标：写这一格一共有几门课。纯色小点看不出「这里还有课」，
+                        // 数字一眼就懂；块矮时缩到和块同高，不至于顶出圆角。
+                        val badgeR = minOf(6.5.dp.toPx(), width * 0.16f, height * 0.16f)
+                        val badge = if (!block.stacked) {
+                            null
+                        } else {
+                            measurer.measure(
+                                AnnotatedString(block.stackCount.toString()),
+                                TextStyle(
+                                    fontSize = (badgeR * 1.15f).toSp(),
+                                    lineHeight = (badgeR * 2f).toSp(),
+                                    letterSpacing = 0.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = block.tone.body,
+                                ),
+                            )
+                        }
                         WeekGridBlockDraw(
                             path = Path().apply {
                                 addRoundRect(
@@ -1002,8 +1134,8 @@ private fun WeekGrid(
                             width = width,
                             height = height,
                             bandH = bandH,
-                            stacked = block.stacked,
-                            dotR = minOf(8.dp.toPx(), width * 0.22f, height * 0.16f),
+                            badge = badge,
+                            badgeR = badgeR,
                             tone = block.tone,
                             name = nameLayout,
                             place = placeLayout,
@@ -1055,7 +1187,7 @@ private fun WeekGrid(
                         }
                     }
 
-                    // 课程块：圆角底 + 顶部色带 + 叠课气泡 + 居中文字。
+                    // 课程块：圆角底 + 顶部色带 + 叠课数字角标 + 居中文字。
                     // 文字也放在 clip 里：块太矮放不下时被圆角边界裁掉，和原 Surface 一致。
                     blocks.forEach { block ->
                         clipPath(block.path) {
@@ -1069,12 +1201,22 @@ private fun WeekGrid(
                                 topLeft = Offset(block.left, block.top),
                                 size = Size(block.width, block.bandH),
                             )
-                            if (block.stacked) {
-                                // 圆心压在右下角顶点上，只露出左上那一象限。
+                            block.badge?.let { badge ->
+                                // 圆心从右下角往里收：压在顶点上会被圆角裁掉一块，
+                                // 数字挤在缺口里更难认。
+                                val cx = block.left + block.width - block.badgeR * 1.5f
+                                val cy = block.top + block.height - block.badgeR * 1.5f
                                 drawCircle(
-                                    color = block.tone.header.copy(alpha = 0.85f),
-                                    radius = block.dotR,
-                                    center = Offset(block.left + block.width, block.top + block.height),
+                                    color = block.tone.ink,
+                                    radius = block.badgeR,
+                                    center = Offset(cx, cy),
+                                )
+                                drawText(
+                                    badge,
+                                    topLeft = Offset(
+                                        cx - badge.size.width / 2f,
+                                        cy - badge.size.height / 2f,
+                                    ),
                                 )
                             }
                             block.name?.let {
@@ -1153,25 +1295,21 @@ private fun BackToThisWeekButton(
     }
 }
 
-/** 空课表提示。 */
-
+/** 空课表提示：主入口是「创建新课表」，直接开与课表管理同源的选学期弹窗。 */
 @Composable
 private fun EmptyScheduleCard(
-    onImport: () -> Unit,
-    onManual: () -> Unit,
+    onCreateSemester: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     PromptCard(
         modifier = modifier.padding(horizontal = 20.dp),
-        icon = Icons.Outlined.EditCalendar,
+        icon = Icons.Outlined.Add,
         title = "还没有课表",
-        primaryLabel = "教务导入",
-        onPrimary = onImport,
-        secondaryLabel = "手动添课",
-        onSecondary = onManual,
+        primaryLabel = "创建新课表",
+        onPrimary = onCreateSemester,
     ) {
         Text(
-            text = "从教务系统导入，或手动添加课程后就会显示在这里",
+            text = "建一个空课表，课程稍后添加；也可以直接从教务导入",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

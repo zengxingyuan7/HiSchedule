@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,6 +101,8 @@ fun ScheduleTemplateEditorScreen(
     var durationSheet by remember { mutableStateOf<Boolean?>(null) }
     // 正在改起止时间的节次下标；一个面板里同时调开始和结束，不再连弹两轮。
     var editingIndex by remember { mutableStateOf<Int?>(null) }
+    // 键盘和底部滚轮面板会互相抢 ime 空间：面板出现前先把输入焦点摘掉，键盘随之下收。
+    val focusManager = LocalFocusManager.current
 
     LaunchedEffect(existing?.id) {
         val t = existing ?: return@LaunchedEffect
@@ -163,9 +166,11 @@ fun ScheduleTemplateEditorScreen(
                         TemplateNameRow(name) { name = it }
                     }
                     EditorValueRow("设置每节课上课时长", "$classMinutes 分钟", enabled = !locked) {
+                        focusManager.clearFocus()
                         durationSheet = true
                     }
                     EditorValueRow("课间休息时长", "$breakMinutes 分钟", enabled = !locked) {
+                        focusManager.clearFocus()
                         durationSheet = false
                     }
                 }
@@ -210,22 +215,16 @@ fun ScheduleTemplateEditorScreen(
                                 title = "第${slot.period}节课",
                                 value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
                                 enabled = !locked,
-                            ) { editingIndex = index }
+                            ) {
+                                focusManager.clearFocus()
+                                editingIndex = index
+                            }
                         }
                     }
                 }
             }
 
-            // 内置那套永远不给删：它是课表兜底的作息，删掉只会被 ensureDefaultTemplate 原样建回来。
-            val deletable = templateId != null && !locked
-            if (deletable) {
-                item {
-                    DeleteTemplateButton(onClick = {
-                        vm.deleteTemplate(templateId)
-                        onBack()
-                    })
-                }
-            }
+            // 删除入口在上一页的「管理」态里，编辑页只负责改作息。
         }
     }
 
@@ -363,7 +362,7 @@ private fun WheelSectionLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = TextSecondary,
+        color = TextPrimary,
         modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
     )
 }
@@ -430,7 +429,8 @@ private fun EditorValueRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        // 页面上「修改时间」相关的值一律黑色：灰色像禁用项，其实它们都是可点的现行值。
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
     }
 }
 
@@ -452,7 +452,7 @@ private fun TemplateNameRow(value: String, onValueChange: (String) -> Unit) {
         InlineTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = "例如：冬季作息",
+            placeholder = "自定义时间表",
             modifier = Modifier.weight(1f),
             imeAction = ImeAction.Done,
         )
@@ -489,26 +489,5 @@ private fun CircleIconButton(icon: ImageVector, label: String, onClick: () -> Un
         contentAlignment = Alignment.Center,
     ) {
         Icon(imageVector = icon, contentDescription = label, tint = TextSecondary)
-    }
-}
-
-/** 删除时间表：浅红底通栏按钮，与整页的白色卡片 / 黑白灰区分开。 */
-@Composable
-private fun DeleteTemplateButton(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
-        contentColor = MaterialTheme.colorScheme.error,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = "删除时间表",
-            style = MaterialTheme.typography.titleSmall,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 14.dp),
-        )
     }
 }
