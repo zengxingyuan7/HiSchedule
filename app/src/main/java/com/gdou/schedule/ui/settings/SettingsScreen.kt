@@ -1,11 +1,11 @@
 package com.gdou.schedule.ui.settings
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -49,12 +49,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gdou.schedule.domain.DEFAULT_TEMPLATE_NAME
 import com.gdou.schedule.ui.ScheduleViewModel
+import kotlinx.coroutines.launch
 
 /** 分组之间的留白。分组本身是通栏白底，留白处露出页面浅灰背景，形成「分块」。 */
 private val GROUP_GAP = 14.dp
@@ -148,22 +151,22 @@ fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Outlined.DateRange,
                     // 入口名与学期页顶栏保持一字不差：外面叫什么，进去还是什么。
-                    title = "课表管理",
+                    title = "学期管理",
                     // 还没有学期时右侧给个灰色「未创建」，和下面「未设置」一个待遇。
                     value = semester?.name ?: "未创建",
                     onClick = { onOpenSemester() },
                 )
-                // 开学日从「课表管理」里独立出来：它决定整个课表是哪一周，
+                // 开学日从「学期管理」里独立出来：它决定整个课表是哪一周，
                 // 属于跨学期都要看一眼的设置项，放在设置页一步可达。
                 SettingsRow(
-                    // 用旗子而不是日历：上面「课表管理」已经是日历图标，两枚日历挨在一起分不清。
+                    // 用旗子而不是日历：上面「学期管理」已经是日历图标，两枚日历挨在一起分不清。
                     icon = Icons.Outlined.Flag,
                     title = "开学日期",
                     value = semester?.startDate?.toString() ?: "未设置",
                     onClick = { onOpenStartDate() },
                 )
                 // 周数和开学日一起决定「今天是第几周」：一个定起点，一个定全长。
-                // 挨着放，改完日期顺手就能调周数，不用绕去课表管理的弹窗里。
+                // 挨着放，改完日期顺手就能调周数，不用绕去学期管理的弹窗里。
                 SettingsRow(
                     icon = Icons.Outlined.ViewWeek,
                     title = "教学周数",
@@ -261,26 +264,18 @@ private fun SettingsRow(
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    // 按下状态驱动一层底色：放开后用稍慢的淡出，按下去要立刻亮，手感才跟手。
+    // 按下状态驱动一层底色：以前用「collectIsPressedAsState → 重组 → animateColorAsState」，
+    // 重组会让动画反复重启，长按时灰底闪跳不跟手。现在换成 draw 阶段的 Indication：
+    // 按下/松开直接在绘制层生效，不经过重组——按住多久都稳稳地灰，松手立刻还原。
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressedColor by animateColorAsState(
-        targetValue = if (pressed && onClick != null) ROW_PRESSED else Color.Transparent,
-        animationSpec = tween(if (pressed) 70 else 200),
-        label = "settingsRowPress",
-    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // 按压反馈自己画一层浅灰底，不再用系统 ripple：ripple 在这页第一次组合出来时
-            // 经常不绘制（要等页面被重新组合一次才回来），改由交互状态直接驱动底色，
-            // 任何一次按下都一定能看到，且各机型表现一致。
-            .background(pressedColor)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
                         interactionSource = interactionSource,
-                        indication = null,
+                        indication = SettingsRowIndication,
                         onClick = onClick,
                     )
                 } else {
@@ -340,5 +335,45 @@ private fun SettingsRow(
                 modifier = Modifier.size(18.dp),
             )
         }
+    }
+}
+
+/**
+ * 设置行的按压灰：draw 阶段的 Indication。
+ *
+ * 按下（Press）就画一层浅灰，松开/取消（Release/Cancel）立刻还原——状态用 snapshot
+ * state 存、只被 draw() 读，变化只触发重绘不触发重组，长按期间不会因为动画重启而闪跳。
+ * 灰底画在 drawContent() 之前：垫在文字底下，不是盖在文字上。
+ */
+private object SettingsRowIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): androidx.compose.ui.Modifier.Node =
+        SettingsRowPressNode(interactionSource)
+
+    // 单例 indication：所有行共用同一份绘制规则，equals 按引用比较即可。
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = "SettingsRowIndication".hashCode()
+}
+
+private class SettingsRowPressNode(
+    private val interactionSource: InteractionSource,
+) : androidx.compose.ui.Modifier.Node(), DrawModifierNode {
+
+    private var pressed by mutableStateOf(false)
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> pressed = true
+                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (pressed) drawRect(ROW_PRESSED)
+        drawContent()
     }
 }

@@ -112,8 +112,8 @@ data class UserSettings(
      * 想要完整形状的用户在设置里自己打开。
      */
     val showOtherWeekCourses: Boolean = false,
-    /** 关于页的「自动检测更新」开关：打开后进设置页时自动检查新版本。默认关闭。 */
-    val autoCheckUpdate: Boolean = false,
+    /** 关于页的「自动检测更新」开关：打开后进设置页时自动检查新版本。默认开启。 */
+    val autoCheckUpdate: Boolean = true,
     /**
      * 更新通道。默认预发布：项目目前的发布全是 beta，默认正式版会让所有人都
      * 查不到更新；等发了第一个正式版，用户可以自己在关于页切过去。

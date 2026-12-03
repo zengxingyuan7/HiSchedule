@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,17 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,7 +87,7 @@ fun SemesterScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
             PageTopBar(
-                title = "课表管理",
+                title = "学期管理",
                 onBack = onBack,
                 actionText = if (managing) "完成" else "管理",
                 onAction = { managing = !managing },
@@ -336,7 +329,6 @@ private fun SemesterSettingsDialog(
     val daysInMonth = YearMonth.of(pickYear, pickMonth).lengthOfMonth()
     val pickDay = pickDayRaw.coerceIn(1, daysInMonth)
     val pickDate = LocalDate.of(pickYear, pickMonth, pickDay)
-    val previewWeek = currentTeachingWeek(semester.copy(startDate = pickDate))
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -355,7 +347,8 @@ private fun SemesterSettingsDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = semesterLabel(semester.name),
+                    // 学年 + 第几学期一起给全：只写「第1学期」看不出是哪一年。
+                    text = "${academicYear(semester)}学年 ${semesterLabel(semester.name)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                 )
@@ -403,29 +396,6 @@ private fun SemesterSettingsDialog(
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
-                // 固定高度提示位：日期推算结果和周数警告都放这里，文案切换不会把弹窗撑来撑去。
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = if (previewWeek == null) "按这个开学日期，今天还没开学。"
-                        else "按这个开学日期，今天是第 $previewWeek 周。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                    )
-                    if (pickWeeks < semester.totalWeeks) {
-                        Text(
-                            text = "超出 $pickWeeks 周的课程会看不到。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                }
-
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton(
@@ -468,29 +438,23 @@ private fun FieldLabel(text: String) {
 }
 
 /**
- * 文件夹「标签」的高度、本体圆角，以及标签左右两肩的圆弧半径。
- * 标签两肩用同一个半径（左肩也走 [FolderShoulderRadius]），标签自己左右对称；
- * 本体四个角仍是 [FolderRadius]。
+ * 学期卡片视觉参数：参考「圆角描边卡片 + 角标」款式，配色保持 app 的黑白灰。
+ * 描边压在卡边线上：当前学期粗一档，其余细一档。
  */
-private val FolderTabHeight = 16.dp
-private val FolderRadius = 16.dp
-private val FolderShoulderRadius = 8.dp
+private val CardCorner = 22.dp
+private val CardOutlineCurrent = 2.5.dp
+private val CardOutlineDefault = 1.2.dp
+private val CardInk = Color(0xFF17191D)
 
-/** 标签占卡片宽度的比例：经典文件夹的标签大约占左边一半。 */
-private const val FolderTabWidthRatio = 0.55f
-
-/** 文件夹描边：当前学期画粗一档，其余细一档，都是黑色描边 + 白色卡面。 */
-private val FolderOutlineCurrent = 2.dp
-private val FolderOutlineDefault = 1.2.dp
-
-/** 卡片总高：标签 16 + 文件夹本体；本体里要放下「第N学期 / 开学日期 / 共N周」三行。 */
-private val FolderCardHeight = 116.dp
+/** 卡片总高：标题 + 信息行 + 底部「更改」胶囊，角标叠在右下角。 */
+private val SemesterCardHeight = 120.dp
 
 /**
- * 一张学期卡片：整体就是一枚文件夹——顶部左侧伸出「耳朵」，下面是本体，文字写在本体里。
+ * 一张学期卡片：大圆角 + 黑描边 + 白卡面。
  *
- * 卡面是白色，只有一圈黑色描边；当前学期描边更粗一档，其余更细。
- * 管理模式下右上角出现圆形「设置」（改开学日期与教学周数），右下角是同样样式的删除钮，两者同为 32dp。
+ * 左上学期名，信息行灰色小字；左下「更改」描边胶囊（铅笔图标）直达学期设置；
+ * 当前学期在右下角叠一枚黑底白字角标（左上角大圆角，像折角标签一样贴住卡角），
+ * 描边粗细也跟着差一档。管理模式下右上角出现圆形删除钮，点卡片不再切学期。
  */
 @Composable
 private fun SemesterCard(
@@ -502,101 +466,94 @@ private fun SemesterCard(
     onEditWeeks: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val outlineWidth = if (isCurrent) FolderOutlineCurrent else FolderOutlineDefault
-    val titleColor = Color(0xFF17191D)
-    val subColor = TextSecondary
+    val outlineWidth = if (isCurrent) CardOutlineCurrent else CardOutlineDefault
 
     Box(
         modifier = modifier
-            .height(FolderCardHeight)
-            // 把卡片裁成文件夹形状：点击时的灰色反馈也只在卡片里亮，
-            // 不会在标签右侧的空白处渲成一块方角灰。
-            .clip(FolderShape)
-            // 文件夹轮廓是一条连续路径：白底 + 黑描边，不像两个形状拼起来。
-            .drawBehind {
-                val outline = outlineWidth.toPx()
-                val folder = folderPath(
-                    width = size.width,
-                    height = size.height,
-                    // 描边压在线中心，轮廓整体内收半个线宽，避免边缘被裁掉一半。
-                    inset = outline / 2f,
-                    radius = FolderRadius.toPx(),
-                    shoulderRadius = FolderShoulderRadius.toPx(),
-                    tabHeight = FolderTabHeight.toPx(),
-                    tabWidth = size.width * FolderTabWidthRatio,
-                )
-                drawPath(folder, Color.White)
-                drawPath(folder, Color(0xFF17191D), style = Stroke(width = outline))
-            }
+            .height(SemesterCardHeight)
+            .clip(RoundedCornerShape(CardCorner))
+            .background(Color.White)
+            .border(outlineWidth, CardInk, RoundedCornerShape(CardCorner))
             // 管理模式下点卡片不再切学期，避免和右上角按钮抢手势、误切。
             .clickable(enabled = !managing, onClick = onSwitch),
     ) {
         Column(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 16.dp, end = 12.dp, top = FolderTabHeight + 12.dp),
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 12.dp, top = 16.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = semesterLabel(semester.name),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = titleColor,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                // 光靠描边粗一档分不出「当前」，直接在名字后面挂个黑底小胶囊：
-                // 管理模式下右上角是齿轮，那颗标签就收起来免得撞在一起。
-                if (isCurrent && !managing) {
-                    Spacer(Modifier.width(6.dp))
-                    CurrentBadge()
-                }
-            }
-            Spacer(Modifier.height(5.dp))
-            // 开学日期与周数分行写：窄卡片里挤成一行会折行，两行各自完整。
             Text(
-                text = "${semester.startDate.monthValue}月${semester.startDate.dayOfMonth}日开学",
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.5.sp,
-                color = subColor,
+                text = semesterLabel(semester.name),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = CardInk,
                 maxLines = 1,
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
-                text = "共${semester.totalWeeks}周",
+                text = "${semester.startDate.monthValue}月${semester.startDate.dayOfMonth}日开学 · 共${semester.totalWeeks}周",
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.5.sp,
-                color = subColor,
+                fontSize = 11.sp,
+                color = TextSecondary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
-        if (managing) {
-            // 右上角圆形「设置」：白底描边，点开教学周数（上限 25 周）。与删除钮同尺寸 32dp。
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 10.dp, top = FolderTabHeight + 10.dp)
-                    .size(ManageButtonSize)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White)
-                    .border(1.dp, Divider, RoundedCornerShape(percent = 50))
-                    .clickable(onClick = onEditWeeks),
-                contentAlignment = Alignment.Center,
+        // 左下「更改」：描边胶囊 + 铅笔图标，任何模式都能进学期设置。
+        Surface(
+            onClick = onEditWeeks,
+            shape = RoundedCornerShape(percent = 50),
+            color = Color.Transparent,
+            contentColor = CardInk,
+            border = BorderStroke(1.dp, CardInk),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 12.dp, bottom = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 11.dp, end = 13.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Settings,
-                    contentDescription = "学期设置",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(ManageIconSize),
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "更改",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
+        }
 
-            // 右下角的删除：与设置钮同一套样式（白底 + 描边），只把图标换成红色，危险感由颜色给。
+        // 当前学期角标：黑底白字贴住右下角，左上角大圆角做出「折角标签」的样子；
+        // 角标盖住描边拐角，与参考款式一致（标签与卡边融为一体）。管理模式下也常驻显示。
+        if (isCurrent) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(topStart = 16.dp))
+                    .background(CardInk)
+                    .padding(start = 13.dp, end = 12.dp, top = 6.dp, bottom = 7.dp),
+            ) {
+                Text(
+                    text = "当前学期",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                )
+            }
+        }
+
+        if (managing) {
+            // 右上角圆形「删除」：白底描边，红色图标，危险感由颜色给。
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 10.dp, top = 10.dp)
                     .size(ManageButtonSize)
                     .clip(RoundedCornerShape(percent = 50))
                     .background(Color.White)
@@ -618,74 +575,6 @@ private fun SemesterCard(
 /** 管理模式下两颗圆钮的尺寸与图标尺寸：必须一致，否则大小看着不齐。 */
 private val ManageButtonSize = 32.dp
 private val ManageIconSize = 16.dp
-
-/**
- * 文件夹外轮廓，一条连续路径（顺时针）：左肩 → 标签顶边 → 右肩（两段同半径反向圆弧）→
- * 本体顶边 → 本体四角（[radius]）→ 沿左侧回到起点。
- *
- * 左右两肩同半径，标签自己是对称的；凸起只比本体顶边高出一点点，
- * 看上去是一块卡片上沿轻轻起了一道折，而不是两个形状拼在一起。
- */
-private fun folderPath(
-    width: Float,
-    height: Float,
-    inset: Float,
-    radius: Float,
-    shoulderRadius: Float,
-    tabHeight: Float,
-    tabWidth: Float,
-): Path {
-    val left = inset
-    val top = inset
-    val right = width - inset
-    val bottom = height - inset
-    val tabRight = left + tabWidth
-    val r = radius
-    val s = shoulderRadius
-    val baseTop = top + tabHeight
-    return Path().apply {
-        moveTo(left, bottom - r)
-        lineTo(left, top + r)
-        // 左肩与本体同半径（16dp），左上角和左下、右下保持同一套圆角语言。
-        quadraticTo(left, top, left + r, top)
-        lineTo(tabRight - s, top)
-        quadraticTo(tabRight, top, tabRight, top + s)
-        lineTo(tabRight, baseTop - s)
-        quadraticTo(tabRight, baseTop, tabRight + s, baseTop)
-        lineTo(right - r, baseTop)
-        quadraticTo(right, baseTop, right, baseTop + r)
-        lineTo(right, bottom - r)
-        quadraticTo(right, bottom, right - r, bottom)
-        lineTo(left + r, bottom)
-        quadraticTo(left, bottom, left, bottom - r)
-        close()
-    }
-}
-
-/**
- * 文件夹形状的剪裁器：和 [folderPath] 画出来的轮廓完全一致。
- * 卡片先用它 clip 再挂 clickable，点击反馈才会服帖在文件夹里，而不是铺满整个矩形。
- */
-private object FolderShape : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val path = with(density) {
-            folderPath(
-                width = size.width,
-                height = size.height,
-                inset = 0f,
-                radius = FolderRadius.toPx(),
-                shoulderRadius = FolderShoulderRadius.toPx(),
-                tabHeight = FolderTabHeight.toPx(),
-                tabWidth = size.width * FolderTabWidthRatio,
-            )
-        }
-        return Outline.Generic(path)
-    }
-}
 
 private fun semesterLabel(name: String): String {
     val index = name.indexOf("第")

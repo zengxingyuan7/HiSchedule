@@ -34,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -141,6 +142,7 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                     version = versionLabel,
                     checking = checking,
                     onCheckUpdate = { onCheckUpdate() },
+                    onChangelog = { openUrl(context, "${Updater.REPO_URL}/releases") },
                     downloadState = downloadState,
                     onInstallUpdate = { UpdateDownloadManager.install(context) },
                 )
@@ -219,6 +221,7 @@ private fun HeroBlock(
     version: String,
     checking: Boolean,
     onCheckUpdate: () -> Unit,
+    onChangelog: () -> Unit,
     downloadState: UpdateDownloadManager.State,
     onInstallUpdate: () -> Unit,
 ) {
@@ -268,32 +271,54 @@ private fun HeroBlock(
             letterSpacing = (-0.2).sp,
             color = TextPrimary,
         )
+        Spacer(Modifier.height(5.dp))
+        // 一行 slogan：说清这是个什么软件，灰色小字不抢名字的风头。
+        Text(
+            text = "简洁无广告的校园课表",
+            fontSize = 12.sp,
+            color = TextSecondary,
+        )
 
         Spacer(Modifier.height(14.dp))
-        Surface(
-            onClick = onCheckUpdate,
-            shape = CircleShape,
-            color = AppSurface,
-            shadowElevation = 1.dp,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                onClick = onCheckUpdate,
+                shape = CircleShape,
+                color = AppSurface,
+                shadowElevation = 1.dp,
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = null,
-                    tint = TextPrimary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = if (checking) "检查中…" else "检查更新",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextPrimary,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = if (checking) "检查中…" else "检查更新",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary,
+                    )
+                }
             }
+            Spacer(Modifier.width(16.dp))
+            // 更新日志：就是一段可点的文字，不做按钮——比检查更新低一级的操作。
+            Text(
+                text = "更新日志",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextSecondary,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onChangelog,
+                ),
+            )
         }
 
         // 更新包后台下载状态：关掉「发现新版本」卡片后，进度和安装入口都在这里接力。
@@ -368,7 +393,11 @@ private fun SwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .clickable { onCheckedChange(!checked) }
+            // 开关本身就是状态反馈，整行再闪一层灰色反而多余：去掉 ripple，只保留点击。
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onCheckedChange(!checked) }
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

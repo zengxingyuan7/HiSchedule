@@ -595,10 +595,10 @@ private fun WeekMenuPopup(
             Column(modifier = Modifier.width(172.dp).padding(vertical = 6.dp)) {
                 // 每个条目都先关菜单再执行动作：切换界面后各 tab 页仍留在组合树里，
                 // 不主动 dismiss 的话，这个 Popup 窗口会残留在新界面上。
-                WeekMenuItem(Icons.Outlined.SwapHoriz, "切换课表") {
+                WeekMenuItem(Icons.Outlined.SwapHoriz, "切换学期") {
                     onDismiss(); onOpenSemester()
                 }
-                WeekMenuItem(Icons.Outlined.CloudDownload, "教务系统导课") {
+                WeekMenuItem(Icons.Outlined.CloudDownload, "教务导课") {
                     onDismiss(); onImport()
                 }
                 WeekMenuItem(Icons.Outlined.EditCalendar, "手动添课") {
@@ -702,9 +702,12 @@ private fun WeekTitle(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
+                // 空课表时只显学期名：字号颜色与导入后副行完全一致（labelSmall 灰），
+                // 别用 titleLarge 把「学年」顶成一个大标题。
                 Text(
                     text = semesterName,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

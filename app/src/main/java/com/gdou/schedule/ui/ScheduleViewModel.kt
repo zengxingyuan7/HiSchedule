@@ -476,7 +476,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             val id = repo.userSettings.first().currentSemesterId
                 ?: repo.semesters.first().firstOrNull()?.id
             if (id == null) {
-                _messages.tryEmit("还没有学期，请先到「课表管理」导入或创建")
+                _messages.tryEmit("还没有学期，请先到「学期管理」导入或创建")
             } else {
                 // 成功就不打扰：页面点确认即返回，周数在课表页一眼可见。
                 repo.setStartDate(id, date)
@@ -495,7 +495,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             val id = repo.userSettings.first().currentSemesterId
                 ?: repo.semesters.first().firstOrNull()?.id
             if (id == null) {
-                _messages.tryEmit("还没有学期，请先到「课表管理」导入或创建")
+                _messages.tryEmit("还没有学期，请先到「学期管理」导入或创建")
             } else {
                 repo.setSemesterWeeks(id, weeks)
             }

@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,7 +45,6 @@ import androidx.compose.ui.window.Dialog
 import com.gdou.schedule.domain.DEFAULT_TEMPLATE_ID
 import com.gdou.schedule.domain.ScheduleTemplate
 import com.gdou.schedule.ui.ScheduleViewModel
-import com.gdou.schedule.ui.components.CurrentBadge
 import com.gdou.schedule.ui.components.PageTopBar
 import com.gdou.schedule.ui.components.PillButton
 import com.gdou.schedule.ui.theme.Divider
@@ -57,11 +55,11 @@ import com.gdou.schedule.ui.theme.TextSecondary
  * 时间表列表：全屏页，标题与设置页入口一致（「时间表设置」）。
  *
  * 两种状态，靠右上角一个「管理」切换：
- * - 平时：点卡片 = 设为正在使用，黑边就是「当前这套」，右侧只留一颗「详情」；
- * - 管理中（按钮变「完成」）：卡片右侧长出设置和删除两颗钮，
- *   点设置进编辑页改作息，点删除先弹确认再删掉。
+ * - 平时：点卡片 = 进编辑页；右侧胶囊「使用 / 取消使用」切换当前作息，
+ *   正在用的那套黑粗描边 + 白底描边「取消使用」钮，其余细灰描边 + 黑色「使用」钮；
+ * - 管理中（按钮变「完成」）：卡片右侧只留一颗删除钮，点删除先弹确认再删掉。
  *
- * 卡片上不再挂第二个按钮，新建入口统一收到页面底部的黑色胶囊里。
+ * 新建入口统一收到页面底部的黑色胶囊里。
  */
 @Composable
 fun ScheduleTemplateScreen(
@@ -99,20 +97,16 @@ fun ScheduleTemplateScreen(
                     template = template,
                     active = active,
                     editing = editing,
-                    onTap = {
-                        // 已经是当前这套就不用再写一遍库，点了没反应比闪一下更自然。
-                        if (!active) vm.useTemplate(template.id)
+                    // 平时点卡片 = 进编辑页（与参考版式「点击进入编辑」一致）；
+                    // 管理态整卡不动，动手的入口只有右侧那两颗钮。
+                    onTap = if (editing) null else ({ onEdit(template.id) }),
+                    // 右侧胶囊：没在用的点一下 = 使用；正在用的点一下 = 取消使用。
+                    onToggleUse = if (editing) null else {
+                        {
+                            if (!active) vm.useTemplate(template.id)
+                        }
                     },
-                    // 平时（默认界面）：右侧给一颗「详情」，内置那套只能这样看内容，
-                    // 自定义那套进去就是改作息；卡片本身仍然点一下 = 使用。
-                    onDetail = if (editing) null else ({ onEdit(template.id) }),
-                    // 管理态才给齿轮；内置那套只能看，不给钮，免得点进去发现啥也改不了。
-                    onSettings = if (editing && template.id != DEFAULT_TEMPLATE_ID) {
-                        { onEdit(template.id) }
-                    } else {
-                        null
-                    },
-                    // 删除从编辑页收到这里：跟设置钮并排，一次管理就能改或删。
+                    // 删除从编辑页收到这里：管理态一次就能删。
                     onDelete = if (editing && template.id != DEFAULT_TEMPLATE_ID) {
                         { pendingDelete = template }
                     } else {
@@ -218,17 +212,23 @@ fun ScheduleTemplateScreen(
     }
 }
 
+/**
+ * 一张时间表卡片：大圆角白卡 + 描边，左上标题、下方灰色说明行，右侧一颗胶囊按钮。
+ *
+ * 正在使用的这套描边粗一档（黑），按钮变「取消使用」（白底描边）；
+ * 其余细描边灰，按钮是黑色实心「使用」。点卡片整体 = 进编辑页。
+ * 管理模式下右侧换成设置 + 删除两颗圆钮，点卡片不再有动作。
+ */
 @Composable
 private fun TemplateCard(
     template: ScheduleTemplate,
     active: Boolean,
     editing: Boolean,
-    onTap: () -> Unit,
-    onDetail: (() -> Unit)?,
-    onSettings: (() -> Unit)?,
+    onTap: (() -> Unit)?,
+    onToggleUse: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     // 正在使用 = 黑色粗描边。不用主题色点缀：整页只有黑白灰，一眼就能看出哪套是当前用的。
     val borderWidth = if (active) 2.dp else 1.dp
     val borderColor = if (active) InteractionInk else Divider
@@ -237,81 +237,52 @@ private fun TemplateCard(
             .fillMaxWidth()
             .clip(shape)
             .border(borderWidth, borderColor, shape)
-            // 浏览态整卡可点 = 使用；修改态整卡不动，动手的入口只有右侧那颗钮。
-            .then(if (editing) Modifier else Modifier.clickable(onClick = onTap))
+            .then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier)
             .padding(horizontal = 16.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = template.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    // 名字是用户自己起的，可能很长；宁可省略也不要撑破卡片。
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                // 当前这套挂个黑胶囊，跟学期卡同一套标法：不用比描边粗细。
-                if (active) {
-                    Spacer(Modifier.width(6.dp))
-                    CurrentBadge()
-                }
-            }
+            Text(
+                text = template.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = InteractionInk,
+                // 名字是用户自己起的，可能很长；宁可省略也不要撑破卡片。
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = when {
                     // 修改状态下说清楚点哪里；内置那套没有入口，直接说明不能改。
                     editing -> if (template.id == DEFAULT_TEMPLATE_ID) {
-                        "内置时间表，不可修改"
+                        "内置时间表，不可删除"
                     } else {
-                        "点右侧设置修改"
+                        "点右侧删除钮删除"
                     }
-                    active -> "当前课表按这套作息"
-                    else -> "点击设为正在使用"
+                    else -> "点击进入编辑"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (active) InteractionInk else TextSecondary,
+                color = TextSecondary,
             )
         }
-        if (onDetail != null) {
+        if (onToggleUse != null) {
             Spacer(Modifier.width(12.dp))
-            // 平时右侧那颗「详情」：白底描边胶囊，和整卡的黑边同属一套黑白灰。
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White)
-                    .border(1.dp, Divider, RoundedCornerShape(percent = 50))
-                    .clickable(onClick = onDetail)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center,
+            // 右侧胶囊：正在用 = 白底描边「取消使用」，没在用 = 黑色实心「使用」。
+            // 与参考版式同构（右缘垂直居中一颗按钮），配色换成黑白灰。
+            Surface(
+                onClick = onToggleUse,
+                shape = RoundedCornerShape(percent = 50),
+                color = if (active) Color.Transparent else InteractionInk,
+                contentColor = if (active) InteractionInk else Color.White,
+                border = if (active) BorderStroke(1.dp, InteractionInk) else null,
             ) {
                 Text(
-                    text = "详情",
+                    text = if (active) "取消使用" else "使用",
                     style = MaterialTheme.typography.labelMedium,
-                    color = InteractionInk,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                )
-            }
-        }
-        if (onSettings != null) {
-            Spacer(Modifier.width(12.dp))
-            // 与学期卡那颗设置钮同一套：白底描边圆形，32dp。
-            Box(
-                modifier = Modifier
-                    .size(ManageButtonSize)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White)
-                    .border(1.dp, Divider, RoundedCornerShape(percent = 50))
-                    .clickable(onClick = onSettings),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Settings,
-                    contentDescription = "时间表设置",
-                    tint = InteractionInk,
-                    modifier = Modifier.size(ManageIconSize),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
         }

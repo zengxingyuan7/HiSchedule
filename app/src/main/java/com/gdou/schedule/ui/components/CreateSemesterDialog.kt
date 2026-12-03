@@ -129,7 +129,7 @@ internal fun CreateSemesterDialog(
                     if (existing == null) {
                         Text(
                             text = "开学日期默认 $startDate，教学周数默认 $DEFAULT_SEMESTER_WEEKS 周；" +
-                                "两者创建后都能在「课表管理 → 管理」里调整。",
+                                "两者创建后都能在「学期管理 → 管理」里调整。",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
