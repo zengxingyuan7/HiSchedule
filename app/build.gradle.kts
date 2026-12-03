@@ -17,7 +17,7 @@ val keystoreProps: Map<String, String> = rootProject.file("keystore.properties")
     ?: emptyMap()
 
 android {
-    namespace = "com.gdou.schedule"
+    namespace = "com.hischedule.app"
     compileSdk {
         version = release(37)
     }
@@ -34,7 +34,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.gdou.schedule"
+        applicationId = "com.hischedule.app"
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：每装一次新的都要能盖住旧的，退回一个小号会让用户装不上。

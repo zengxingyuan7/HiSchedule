@@ -1,0 +1,135 @@
+package com.hischedule.app.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
+import com.hischedule.app.domain.PeriodTime
+import com.hischedule.app.domain.UpdateChannel
+import com.hischedule.app.domain.UserSettings
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+private val TIME_KEY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+class SettingsDataStore(private val context: Context) {
+    private object Keys {
+        val SEMESTER = stringPreferencesKey("current_semester_id")
+        val NOTIFY = booleanPreferencesKey("notifications_enabled")
+        val CLASS_REMINDER_MINUTES = intPreferencesKey("class_reminder_minutes")
+        val DAILY_REMINDER = booleanPreferencesKey("daily_reminder_enabled")
+        val DAILY_TIME = stringPreferencesKey("daily_reminder_time")
+        val ACTIVE_TEMPLATE = stringPreferencesKey("active_template_id")
+        val PERIODS = stringPreferencesKey("period_times")
+        val LAST_WEEK = intPreferencesKey("last_viewed_week")
+        val SHOW_OTHER_WEEK_COURSES = booleanPreferencesKey("show_other_week_courses")
+        val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
+        val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
+        val HAPTICS = booleanPreferencesKey("haptics_enabled")
+        val DEFAULT_SEMESTER_CREATED = booleanPreferencesKey("default_semester_created")
+    }
+
+    val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+        UserSettings(
+            currentSemesterId = prefs[Keys.SEMESTER],
+            // 没写过这个 key 时是「关闭」：提醒默认不开，用户自己打开后才会申请通知权限。
+            notificationsEnabled = prefs[Keys.NOTIFY] == true,
+            classReminderMinutes = prefs[Keys.CLASS_REMINDER_MINUTES]?.takeIf { it in 1..60 } ?: 10,
+            dailyReminderEnabled = prefs[Keys.DAILY_REMINDER] == true,
+            dailyReminderTime = prefs[Keys.DAILY_TIME]?.let(::parseTime) ?: LocalTime.of(20, 30),
+            activeTemplateId = prefs[Keys.ACTIVE_TEMPLATE],
+            periodTimes = prefs[Keys.PERIODS]?.let(::decodePeriods) ?: DEFAULT_PERIOD_TIMES,
+            lastViewedWeek = prefs[Keys.LAST_WEEK] ?: 1,
+            // 没写过这个 key 时是「关闭」：默认只看本周，非本周灰块要用户自己打开。
+            showOtherWeekCourses = prefs[Keys.SHOW_OTHER_WEEK_COURSES] ?: false,
+            // 没写过这个 key 时默认「开启」：更新检测只在启动后台静默查一次，不打扰；
+            // 明确关过的用户（写了 false）保持关闭。
+            autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] != false,
+            // 没写过这个 key 时是「预发布」：项目当前只发 beta，默认正式版会查不到任何更新。
+            releaseChannel = UpdateChannel.fromKey(prefs[Keys.RELEASE_CHANNEL]),
+            // 没写过这个 key 时是「关闭」：触感是偏好不是默认体验。
+            hapticsEnabled = prefs[Keys.HAPTICS] == true,
+            // 没写过这个 key 时视为「还没自动建过默认学期」。
+            defaultSemesterCreated = prefs[Keys.DEFAULT_SEMESTER_CREATED] == true,
+        )
+    }
+
+    suspend fun setCurrentSemester(id: String?) = context.dataStore.edit { prefs ->
+        if (id == null) prefs.remove(Keys.SEMESTER) else prefs[Keys.SEMESTER] = id
+    }
+
+    suspend fun setNotifications(enabled: Boolean) = context.dataStore.edit { it[Keys.NOTIFY] = enabled }
+
+    suspend fun setClassReminderMinutes(minutes: Int) = context.dataStore.edit {
+        it[Keys.CLASS_REMINDER_MINUTES] = minutes.coerceIn(1, 60)
+    }
+
+    suspend fun setDailyReminder(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.DAILY_REMINDER] = enabled
+    }
+
+    suspend fun setDailyReminderTime(time: LocalTime) = context.dataStore.edit {
+        it[Keys.DAILY_TIME] = time.format(TIME_KEY_FORMAT)
+    }
+
+    private fun parseTime(raw: String): LocalTime =
+        runCatching { LocalTime.parse(raw, TIME_KEY_FORMAT) }.getOrDefault(LocalTime.of(20, 30))
+
+    suspend fun setLastViewedWeek(week: Int) = context.dataStore.edit { it[Keys.LAST_WEEK] = week }
+
+    suspend fun setShowOtherWeekCourses(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.SHOW_OTHER_WEEK_COURSES] = enabled
+    }
+
+    suspend fun setAutoCheckUpdate(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.AUTO_CHECK_UPDATE] = enabled
+    }
+
+    suspend fun setReleaseChannel(channel: UpdateChannel) = context.dataStore.edit {
+        it[Keys.RELEASE_CHANNEL] = channel.name
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.HAPTICS] = enabled
+    }
+
+    suspend fun setDefaultSemesterCreated() = context.dataStore.edit {
+        it[Keys.DEFAULT_SEMESTER_CREATED] = true
+    }
+
+    suspend fun setActiveTemplate(id: String?) = context.dataStore.edit { prefs ->
+        if (id == null) prefs.remove(Keys.ACTIVE_TEMPLATE) else prefs[Keys.ACTIVE_TEMPLATE] = id
+    }
+
+    suspend fun setPeriodTimes(times: List<PeriodTime>) = context.dataStore.edit { prefs ->
+        prefs[Keys.PERIODS] = encodePeriods(times)
+    }
+
+    suspend fun setPeriodTime(period: Int, start: LocalTime, end: LocalTime) = context.dataStore.edit { prefs ->
+        val current = prefs[Keys.PERIODS]?.let(::decodePeriods) ?: DEFAULT_PERIOD_TIMES
+        prefs[Keys.PERIODS] = encodePeriods(
+            current.map { if (it.period == period) PeriodTime(period, start, end) else it }
+        )
+    }
+
+    private fun encodePeriods(list: List<PeriodTime>): String = list.joinToString(";") {
+        "${it.period}|${it.start}|${it.end}"
+    }
+
+    private fun decodePeriods(raw: String): List<PeriodTime> = raw.split(";").mapNotNull { part ->
+        val p = part.split("|")
+        if (p.size == 3) {
+            runCatching {
+                PeriodTime(p[0].toInt(), LocalTime.parse(p[1]), LocalTime.parse(p[2]))
+            }.getOrNull()
+        } else null
+    }.ifEmpty { DEFAULT_PERIOD_TIMES }
+}
