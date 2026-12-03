@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import com.gdou.schedule.ui.components.AppSwitch
@@ -54,6 +55,7 @@ import com.gdou.schedule.domain.UpdateChannel
 import com.gdou.schedule.glass.rememberGlassHaptics
 import com.gdou.schedule.update.Updater
 import com.gdou.schedule.update.UpdateAvailableDialog
+import com.gdou.schedule.update.UpdateDownloadManager
 import com.gdou.schedule.update.openUrl
 import com.gdou.schedule.ui.ScheduleViewModel
 import com.gdou.schedule.ui.components.PageTopBar
@@ -92,6 +94,8 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     // 手动检查更新的三态：检查中 / 已最新（Toast）/ 有更新（弹卡片）。
     var checking by remember { mutableStateOf(false) }
     var newRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
+    // 后台下载更新包的全局状态：卡片关了也继续下，这里随时显示进度 / 安装入口。
+    val downloadState by UpdateDownloadManager.state.collectAsState()
 
     fun onCheckUpdate() {
         if (checking) return
@@ -132,7 +136,15 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 .padding(top = GROUP_GAP),
             verticalArrangement = Arrangement.spacedBy(GROUP_GAP),
         ) {
-            item { HeroBlock(versionLabel, checking) { onCheckUpdate() } }
+            item {
+                HeroBlock(
+                    version = versionLabel,
+                    checking = checking,
+                    onCheckUpdate = { onCheckUpdate() },
+                    downloadState = downloadState,
+                    onInstallUpdate = { UpdateDownloadManager.install(context) },
+                )
+            }
 
             item {
                 Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
@@ -203,7 +215,13 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
 
 /** 顶部居中的图标 + 名字 + 检查更新按钮；不再放版本与「本地优先」胶囊。 */
 @Composable
-private fun HeroBlock(version: String, checking: Boolean, onCheckUpdate: () -> Unit) {
+private fun HeroBlock(
+    version: String,
+    checking: Boolean,
+    onCheckUpdate: () -> Unit,
+    downloadState: UpdateDownloadManager.State,
+    onInstallUpdate: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -276,6 +294,41 @@ private fun HeroBlock(version: String, checking: Boolean, onCheckUpdate: () -> U
                     color = TextPrimary,
                 )
             }
+        }
+
+        // 更新包后台下载状态：关掉「发现新版本」卡片后，进度和安装入口都在这里接力。
+        when (val state = downloadState) {
+            is UpdateDownloadManager.State.Downloading -> {
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    progress = { state.progress / 100f },
+                    modifier = Modifier.width(160.dp),
+                    trackColor = AppSurface,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "更新包下载中 ${state.progress}%",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                )
+            }
+            is UpdateDownloadManager.State.Done -> {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    onClick = onInstallUpdate,
+                    shape = CircleShape,
+                    color = InteractionInk,
+                ) {
+                    Text(
+                        text = "安装更新 v${displayVersion(state.versionName)}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                }
+            }
+            else -> Unit
         }
     }
 }

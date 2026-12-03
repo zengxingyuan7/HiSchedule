@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,10 +30,11 @@ import androidx.compose.ui.window.Dialog
 import com.gdou.schedule.ui.components.PillButton
 import com.gdou.schedule.ui.settings.displayVersion
 import com.gdou.schedule.ui.theme.AppSurface
+import com.gdou.schedule.ui.theme.InteractionInk
 import com.gdou.schedule.ui.theme.TextPrimary
 import com.gdou.schedule.ui.theme.TextSecondary
 
-/** 打开外部链接（Release 页 / APK 下载）：交给系统浏览器或下载管理器。 */
+/** 打开外部链接（GitHub 项目地址 / Release 网页）：交给系统浏览器。 */
 fun openUrl(context: android.content.Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -39,11 +43,21 @@ fun openUrl(context: android.content.Context, url: String) {
 
 /**
  * 「发现新版本」卡片：版本号 + 更新说明（可滚动）+ 稍后 / 下载。
- * 下载按钮优先直跳 APK 资产（系统下载管理器接管），没有 APK 资产就退回 Release 网页。
+ *
+ * 下载由 [UpdateDownloadManager] 接管（进程级，不随卡片销毁）：点「下载更新」原地
+ * 显示进度，此时关掉卡片下载继续，完成有 Toast 提示，回关于页即可安装；
+ * 卡片内下载完成直接变「立即安装」。没有 APK 资产时退回 Release 网页。
  */
 @Composable
 fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val downloadState by UpdateDownloadManager.state.collectAsState()
+
+    val downloading = downloadState is UpdateDownloadManager.State.Downloading
+    val downloaded = downloadState is UpdateDownloadManager.State.Done
+    val failed = downloadState is UpdateDownloadManager.State.Failed
+    val progress = (downloadState as? UpdateDownloadManager.State.Downloading)?.progress ?: 0
+
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -79,25 +93,62 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
                 )
             }
 
+            if (downloading) {
+                Spacer(Modifier.height(16.dp))
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                    trackColor = AppSurface,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "下载中 $progress%（关掉卡片也会继续下载）",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                )
+            } else if (failed) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = (downloadState as UpdateDownloadManager.State.Failed).message,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = Color(0xFFC0392B),
+                )
+            }
+
             Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PillButton(
-                    text = "稍后再说",
+                    text = if (downloading) "取消下载" else "稍后再说",
                     container = AppSurface,
                     content = TextPrimary,
                     border = null,
-                    onClick = onDismiss,
+                    onClick = {
+                        if (downloading) {
+                            UpdateDownloadManager.cancel()
+                        } else {
+                            onDismiss()
+                        }
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(10.dp))
                 PillButton(
-                    text = "下载更新",
-                    container = com.gdou.schedule.ui.theme.InteractionInk,
+                    text = when {
+                        downloaded -> "立即安装"
+                        downloading -> "下载中…"
+                        failed -> "重试"
+                        else -> "下载更新"
+                    },
+                    container = InteractionInk,
                     content = Color.White,
                     border = null,
                     onClick = {
-                        onDismiss()
-                        openUrl(context, release.downloadUrl ?: release.releasePageUrl)
+                        when {
+                            downloaded -> UpdateDownloadManager.install(context)
+                            downloading -> Unit
+                            else -> UpdateDownloadManager.start(context, release)
+                        }
                     },
                     modifier = Modifier.weight(1f),
                 )
