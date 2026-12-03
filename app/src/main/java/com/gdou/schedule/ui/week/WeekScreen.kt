@@ -861,10 +861,13 @@ private fun WeekHeader(startDate: LocalDate, selectedWeek: Int, modifier: Modifi
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // 星期字用黑色且比日期大一号：视觉重心在「星期几」而不是「几号」。
                     Text(
                         text = WEEKDAYS[index],
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
                     )
                     Spacer(Modifier.height(2.dp))
                     Box(
@@ -876,12 +879,13 @@ private fun WeekHeader(startDate: LocalDate, selectedWeek: Int, modifier: Modifi
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
+                        // 个位数日期补 0（如 07），两列对齐；平时灰色，今天仍是黑底白字。
                         Text(
                             text = date.dayOfMonth.toString(),
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isToday) MaterialTheme.colorScheme.surface
-                            else MaterialTheme.colorScheme.onSurface,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isToday) MaterialTheme.colorScheme.surface else TextSecondary,
                         )
                     }
                 }

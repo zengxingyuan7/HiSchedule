@@ -40,7 +40,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DocumentScanner
@@ -136,41 +135,6 @@ private fun fillCredentialsJs(user: String, password: String): String = """
 """
 
 /**
- * 学期课表数据探测（两条通路通吃）：
- * - 正方移动端页面（有 xnm_hide/xqm_hide）：页面内按识别用的同一方式请求学期课表
- *   接口（body 仅 xnm&xqm），拿到 kbList 才置位——学期课表数据拿得到，识别就一定能走通。
- * - 金智等课表直接渲染在 DOM 里的系统：两张课表 table 里有带课程名的块就置位。
- * 提示条以此为准——探测置位，识别就一定能走通。
- * evaluateJavascript 不等 Promise，所以先注入探测、再由 Kotlin 轮询状态。
- */
-private const val MOBILE_SEM_PROBE_JS = """
-(function(){
-  window.__kbSemReady = '';
-  var xnmEl = document.getElementById('xnm_hide');
-  var xqmEl = document.getElementById('xqm_hide');
-  if (xnmEl && xqmEl && xnmEl.value && xqmEl.value) {
-    fetch('xskbcxMobile_cxXsKb.html?sf_request_type=ajax', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: 'xnm=' + encodeURIComponent(xnmEl.value) + '&xqm=' + encodeURIComponent(xqmEl.value)
-    }).then(function(r){ return r.text(); }).then(function(t) {
-      try { window.__kbSemReady = JSON.parse(t).kbList.length > 0 ? '1' : '0'; }
-      catch (e) { window.__kbSemReady = '0'; }
-    }).catch(function(){ window.__kbSemReady = '0'; });
-    return;
-  }
-  var blocks = document.querySelectorAll(
-    'table[id^=kbgrid_table] .timetable_con .title, #kblist_table .timetable_con .title'
-  );
-  window.__kbSemReady = blocks.length > 0 ? '1' : '0';
-})()
-"""
-
-/** 学期课表探测状态：'1' 数据可获取 / '0' 拿不到 / '' 请求还在路上。 */
-private const val MOBILE_SEM_STATE_JS = "String(window.__kbSemReady || '')"
-
-/**
  * WebVPN 裸路径问题的修复用 JS：页面在 /https/<hash>/... 包裹路径下时，
  * 页面 JS 用 contextPath/serverPrefix（如 /authserver、http://authserver...）拼出的
  * 请求和跳转都会落到网关裸路径上，校外被网关 302 踢回登录。这里把
@@ -179,6 +143,7 @@ private const val MOBILE_SEM_STATE_JS = "String(window.__kbSemReady || '')"
  */
 private const val WEBVPN_AJAX_PATCH_JS = """
 (function(){
+  // —— WebVPN URL 修正：只在包裹路径（/https/<hash>/...）页面生效 ——
   var m = location.pathname.match(/^\/(https?)\/([0-9a-f]{16,})/);
   if (!m) return;
   var base = location.origin + '/' + m[1] + '/' + m[2];
@@ -206,27 +171,6 @@ private const val WEBVPN_AJAX_PATCH_JS = """
   }
   if (window.contextPath) window.contextPath = base + '/authserver';
   if (window.serverPrefix) window.serverPrefix = base + '/authserver';
-  // 这套 WebView 里 100vh 会被解析成 0（Chromium 渲染 bug，innerHeight 却正常），
-  // 统一认证的多因子认证页整页高度靠 calc(-44px + 100vh) 撑，结果整页塌缩空白。
-  // 用 innerHeight 换算成像素值打补丁。
-  var box = document.querySelector('.mobile-page-center-box');
-  if (box) {
-    var vh = Math.max(window.innerHeight - 44, 300);
-    var s = document.createElement('style');
-    s.textContent = '.mobile-page-center-box{height:' + vh + 'px !important}' +
-      '.mobile-page-content-box{max-height:' + vh + 'px !important}';
-    document.head.appendChild(s);
-  }
-  // 部分教务页面（如移动端课表）的 html/body 高度被解析成 0，配 overflow:hidden
-  // 直接裁掉全部内容。只在真的塌缩时才用 innerHeight 显式撑起来，别动正常页面。
-  var de = document.documentElement;
-  var bd = document.body;
-  if (de && bd && de.getBoundingClientRect().height < 5 &&
-      bd.getBoundingClientRect().height < 5) {
-    var full = Math.max(window.innerHeight, 300) + 'px';
-    de.style.setProperty('height', full, 'important');
-    bd.style.setProperty('height', full, 'important');
-  }
 })()
 """
 
@@ -339,10 +283,6 @@ fun ImportScreen(
     var parsing by remember { mutableStateOf(false) }
     // WebView 内部还能不能后退：教务系统里点错链接时，要让用户回得去。
     var webCanGoBack by remember { mutableStateOf(false) }
-    // 当前页面是否可识别（已在课表页且页面数据已到位）：顶部据此显示「可识别」提示。
-    var pageRecognizable by remember { mutableStateOf(false) }
-    // 数据探测轮询的代次：页面一有新加载就 +1，旧轮询自动作废，防止旧页面误亮提示。
-    var readyCheckGen by remember { mutableStateOf(0) }
     // 收藏的网址：底部「收藏」按钮增删，地址栏获得焦点时列在它下面，点一下直接打开。
     var favorites by remember { mutableStateOf(JwFavoriteStore.list(context)) }
     // 登录页里读到的最后一次输入；登录成功后才落盘，避免存到半截密码。
@@ -380,8 +320,6 @@ fun ImportScreen(
         JwCredentialStore.clear(context)
         pendingUser = ""
         pendingPass = ""
-        readyCheckGen++
-        pageRecognizable = false
         addressText = JW_LOGIN_URL
         toast("已清除登录数据，收藏保留")
         // Cookie 是异步删的：等回调里再跳登录页，否则可能带着旧 Cookie 请求，清完还是登录态。
@@ -389,28 +327,6 @@ fun ImportScreen(
         cookies.removeAllCookies {
             cookies.flush()
             webView?.loadUrl(JW_LOGIN_URL)
-        }
-    }
-
-    /**
-     * 学期课表数据探测：注入探测请求后轮询结果，任一通路数据到位才亮「可识别」提示条。
-     * '0'（两条通路都明确拿不到）直接收手——这页抓不到就是抓不到；
-     * ''（请求还在路上）继续等，上限约 14 秒（20 次 × 700ms）。
-     * 期间页面一旦有新加载（gen 变了）自动作废。
-     */
-    fun pollScheduleReady(page: WebView, gen: Int, attempt: Int) {
-        if (gen != readyCheckGen) return
-        if (attempt == 0) page.evaluateJavascript(MOBILE_SEM_PROBE_JS, null)
-        page.evaluateJavascript(MOBILE_SEM_STATE_JS) { r ->
-            if (gen != readyCheckGen) return@evaluateJavascript
-            val state = runCatching { JSONTokener(r).nextValue() as? String }.getOrNull().orEmpty()
-            when (state) {
-                "1" -> pageRecognizable = true
-                "0" -> { /* 这页拿不到学期课表：提示条保持收起 */ }
-                else -> if (attempt < 20) {
-                    page.postDelayed({ pollScheduleReady(page, gen, attempt + 1) }, 700)
-                }
-            }
         }
     }
 
@@ -618,39 +534,14 @@ fun ImportScreen(
                             modifier = Modifier.size(22.dp),
                         )
                     }
-                    // 地址栏：教务站的入口各校区/各年级不一样，允许直接输入或粘贴网址打开。
-                    ImportAddressBar(
-                        value = addressText,
-                        onValueChange = { addressText = it },
-                        onGo = { loadFromAddress() },
-                        onFocus = { addressFocused = it },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                // 已在课表页（未停在登录页）时提示可识别，让用户知道现在点「识别导课」就能导入。
-                if (pageRecognizable) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "当前页面可识别 · 点底部「识别导课」即可导入学期课表",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        }
-                    }
+                // 地址栏：教务站的入口各校区/各年级不一样，允许直接输入或粘贴网址打开。
+                ImportAddressBar(
+                    value = addressText,
+                    onValueChange = { addressText = it },
+                    onGo = { loadFromAddress() },
+                    onFocus = { addressFocused = it },
+                    modifier = Modifier.weight(1f),
+                )
                 }
             }
         },
@@ -685,16 +576,23 @@ fun ImportScreen(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             WebView(ctx).apply {
+                                // 关键：必须显式 MATCH_PARENT。Compose 的 AndroidView 用自己的
+                                // measure 给 WebView 尺寸，但 WebView 内部（Blink 主框架）的初始
+                                // 视口计算依赖 View 体系的 LayoutParams——缺省时高度方向按 0 处理，
+                                // 表现为 innerHeight 正常、100vh 恒为 0（宽度却正常），靠 100vh
+                                // 撑高的教务页面（二次认证页、移动端课表）整页塌缩白屏。
+                                // Via 等浏览器把 WebView 放进普通 View 树（match_parent），
+                                // 天然没这个问题。
+                                layoutParams = android.view.ViewGroup.LayoutParams(
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
                                 webViewClient = object : WebViewClient() {
-                                    // 每次新的主框架加载先清掉上一次的错误：重试成功就自动收掉提示。
                                     override fun onPageStarted(
                                         view: WebView?,
                                         url: String?,
                                         favicon: android.graphics.Bitmap?
                                     ) {
-                                        // 新页面开始加载：收起提示条，作废旧的数据探测轮询。
-                                        readyCheckGen++
-                                        pageRecognizable = false
                                     }
 
                                     override fun doUpdateVisitedHistory(
@@ -707,11 +605,6 @@ fun ImportScreen(
                                         // 地址栏跟着网页走；用户正在输入时不动他的光标和内容。
                                         if (!addressFocused && target.startsWith("http")) {
                                             addressText = target
-                                        }
-                                        // 回到登录页就收起提示条；其它页面（含用户手动进的课表页）
-                                        // 是否点亮完全由 pollScheduleReady 的接口数据决定，不按 URL 猜。
-                                        if (looksLikeLoginPage(target)) {
-                                            pageRecognizable = false
                                         }
                                         // 登录成功后，把刚才读到的账号密码落盘
                                         if (pendingPass.isNotBlank() &&
@@ -788,12 +681,6 @@ fun ImportScreen(
                                         // 登录成功后落在门户/其它页不再自动跳课表——由用户自己导航。
                                         if (looksLikeLoginPage(target)) {
                                             autoLoginIfPossible(view ?: return)
-                                        }
-                                        // 探测页面数据是否到位：不看 URL 长什么样（各人的课表地址不同），
-                                        // 只要页面能吐出学期课表 kbList 就亮提示条——即「用户手动进了课表页
-                                        // 且确实有课表数据传来」。非课表页探测拿不到数据，提示条保持收起。
-                                        if (!looksLikeLoginPage(target)) {
-                                            pollScheduleReady(view ?: return, readyCheckGen, 0)
                                         }
                                     }
 

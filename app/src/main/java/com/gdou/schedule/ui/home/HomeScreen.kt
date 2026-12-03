@@ -1,5 +1,12 @@
 package com.gdou.schedule.ui.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -65,6 +73,8 @@ import com.gdou.schedule.domain.semesterWeekOneMonday
 import com.gdou.schedule.ui.ScheduleViewModel
 import com.gdou.schedule.ui.theme.CourseTone
 import com.gdou.schedule.ui.theme.CourseTones
+import com.gdou.schedule.ui.theme.TextPrimary
+import com.gdou.schedule.ui.theme.TextSecondary
 import com.gdou.schedule.ui.theme.courseToneMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -111,15 +121,6 @@ fun HomeScreen(vm: ScheduleViewModel) {
     LaunchedEffect(monday) { selectedDay = today.dayOfWeek.value }
 
     val selectedDate = monday.plusDays((selectedDay - 1).toLong())
-    val isToday = selectedDay == today.dayOfWeek.value
-    val dayCourses = if (week == null) {
-        emptyList()
-    } else {
-        courses
-            .filter { it.dayOfWeek == selectedDay }
-            .filter { week in WeekExpression.parse(it.weeksExpr, totalWeeks) }
-            .sortedBy { it.startPeriod }
-    }
 
     // 「Hi，初次见面」必须是真的零数据首开：无历史标记 + 库里没课，两个同时成立。
     // 只看标记不够——老版本升级上来（有数据、无标记）不能算第一次；
@@ -249,16 +250,52 @@ fun HomeScreen(vm: ScheduleViewModel) {
                 }
 
                 item {
-                    DayCard(
-                        courses = dayCourses,
-                        now = clockNow,
-                        isToday = isToday,
-                        isTeachingWeek = week != null,
-                        hasSemester = semester != null,
-                        settings = settings,
-                        toneMap = toneMap,
-                        minHeight = cardMinHeight,
-                    )
+                    // 切换星期时整张卡片带方向地滑入滑出：往右切（明天）旧卡向左走，
+                    // 往左切（昨天）旧卡向右走，配合淡入淡出像翻页一样。
+                    AnimatedContent(
+                        targetState = selectedDay,
+                        transitionSpec = {
+                            val move = tween<IntOffset>(durationMillis = 240)
+                            val alpha = tween<Float>(durationMillis = 240)
+                            if (targetState > initialState) {
+                                (
+                                    slideInHorizontally(move) { full -> full / 5 } +
+                                        fadeIn(alpha)
+                                    ) togetherWith (
+                                    slideOutHorizontally(move) { full -> -full / 5 } +
+                                        fadeOut(alpha)
+                                    )
+                            } else {
+                                (
+                                    slideInHorizontally(move) { full -> -full / 5 } +
+                                        fadeIn(alpha)
+                                    ) togetherWith (
+                                    slideOutHorizontally(move) { full -> full / 5 } +
+                                        fadeOut(alpha)
+                                    )
+                            }
+                        },
+                        label = "dayCardSwitch",
+                    ) { day ->
+                        val dayCourses = if (week == null) {
+                            emptyList()
+                        } else {
+                            courses
+                                .filter { it.dayOfWeek == day }
+                                .filter { week in WeekExpression.parse(it.weeksExpr, totalWeeks) }
+                                .sortedBy { it.startPeriod }
+                        }
+                        DayCard(
+                            courses = dayCourses,
+                            now = clockNow,
+                            isToday = day == today.dayOfWeek.value,
+                            isTeachingWeek = week != null,
+                            hasSemester = semester != null,
+                            settings = settings,
+                            toneMap = toneMap,
+                            minHeight = cardMinHeight,
+                        )
+                    }
                 }
             }
         }
@@ -334,16 +371,16 @@ private fun DayPill(
         ) {
             Text(
                 text = label,
-                fontSize = 10.sp,
-                color = if (selected) Color.White.copy(alpha = 0.7f)
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Color.White else TextPrimary,
             )
             Spacer(Modifier.height(3.dp))
             Text(
                 text = "$day",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (selected) Color.White.copy(alpha = 0.85f) else TextSecondary,
             )
         }
     }
@@ -398,7 +435,7 @@ private fun DayCard(
     }
 }
 
-/** 一门课一行：左侧色条 + 课程名/教室 + 右侧节次与时间。 */
+/** 一门课一行：左侧节次(黑色) + 起止时间(灰色小字)两行 + 色条 + 课程名/教室。 */
 @Composable
 private fun CourseRow(
     course: Course,
@@ -413,6 +450,34 @@ private fun CourseRow(
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        // 节次在最上（黑色、比时间大一点），下面跟着缩小的起止时间两行。
+        val start = startOf(course, settings)
+        val end = endOf(course, settings)
+        Column(horizontalAlignment = Alignment.Start) {
+            Text(
+                text = if (course.startPeriod == course.endPeriod) {
+                    "第${course.startPeriod}节"
+                } else {
+                    "第${course.startPeriod}-${course.endPeriod}节"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = start?.format(TIME_FORMAT) ?: "—",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = end?.format(TIME_FORMAT) ?: "—",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+
         // 左侧一条这门课的颜色，替代参考版式里的圆形头像，更贴近课表的色块语言。
         Box(
             modifier = Modifier
@@ -453,32 +518,13 @@ private fun CourseRow(
             if (course.location.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "@${course.location}",
+                    text = course.location,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-
-        Spacer(Modifier.width(10.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = if (course.startPeriod == course.endPeriod) {
-                    "第${course.startPeriod}节"
-                } else {
-                    "第${course.startPeriod}-${course.endPeriod}节"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = startOf(course, settings)?.format(TIME_FORMAT) ?: "",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
