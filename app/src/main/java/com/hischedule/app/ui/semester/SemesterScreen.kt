@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -48,10 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.Semester
-import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.CreateSemesterDialog
-import com.hischedule.app.ui.components.CurrentBadge
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.PillButton
 import com.hischedule.app.ui.components.WheelColumn
