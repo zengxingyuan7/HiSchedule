@@ -82,6 +82,11 @@ enum class UpdateChannel {
 
 data class UserSettings(
     val currentSemesterId: String? = null,
+    /**
+     * 默认学期是否已经创建过（首次打开自动建的那次，或之后任何途径出现过学期）。
+     * 只用来控制「自动建默认学期」只发生一次：之后用户把学期删光，不再自作主张重建。
+     */
+    val defaultSemesterCreated: Boolean = false,
     /** 课前提醒总开关（DataStore 仍用旧 key notifications_enabled，避免迁移）。默认关闭。 */
     val notificationsEnabled: Boolean = false,
     /** 课前多少分钟提醒，默认 10 分钟。 */

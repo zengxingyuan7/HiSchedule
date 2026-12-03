@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -49,10 +48,8 @@ fun TypewriterGreeting(
 
     // 逐字进度：每次进入首页（即每次打开 App）从 0 开始重打。
     var typed by remember { mutableIntStateOf(0) }
-    var cursorOn by remember { mutableStateOf(true) }
 
     LaunchedEffect(greeting) {
-        cursorOn = true
         if (greeting == null) {
             typed = 0
             return@LaunchedEffect
@@ -66,30 +63,34 @@ fun TypewriterGreeting(
         // 只等一帧：太短会和首屏绘制抢，太长会先看到一个空标题。
         // 这段空档里光标已经在那儿了，看起来是「等待输入」而不是「没加载出来」。
         withFrameNanos { }
-        repeat(totalChars) { index ->
-            typed = index + 1
-            // 逗号后面停久一点，句读上像真的在打字。
-            delay(if (text[index] == '，') 260L else 78L)
+        if (totalChars == 0) return@LaunchedEffect
+
+        // 打字段用帧同步的节奏器，而不是一串 delay(78)：
+        // delay 的唤醒点落在两次帧间隙的任意位置，长句会攒出肉眼可见的顿挫
+        // （有时一帧蹦俩字、有时卡半拍）。逐帧累积时间、到点才翻字，
+        // 每一步都正好压在屏幕刷新帧上，节奏绝对均匀。
+        var lastFrame = withFrameNanos { it }
+        // 开打前停一拍，像想好了才动笔，也避免和首屏其它内容抢同一个节拍。
+        var extraPauseNs = 220_000_000L
+        var index = 0
+        while (index < totalChars) {
+            val now = withFrameNanos { it }
+            if (now - lastFrame + extraPauseNs >= 78_000_000L) {
+                index++
+                typed = index
+                lastFrame = now
+                extraPauseNs = 0
+                // 逗号后面停久一点，句读上像真的在打字。
+                if (text[index - 1] == '，') delay(300L)
+            }
         }
     }
 
     val shown = text.take(typed)
-    val typingDone = typed >= totalChars
 
-    // 打完才闪：显示 500ms / 隐藏 500ms 硬切换，不用淡入淡出。
-    // 半透明那一段会被抗锯齿糊成一小团，看起来就是「大小在变」。
-    LaunchedEffect(typingDone) {
-        if (!typingDone) {
-            cursorOn = true
-            return@LaunchedEffect
-        }
-        while (true) {
-            cursorOn = true
-            delay(500)
-            cursorOn = false
-            delay(500)
-        }
-    }
+    // 光标只在「等待数据」和「正在打字」时出现，打完直接消失；
+    // Box 始终占位，消失只是不画出来，文字不会被推着挪动。
+    val showCursor = greeting == null || typed < totalChars
 
     // 光标尺寸全部由字号推出来，跟字体度量无关。
     // 宽按字身 10%：30sp 下约 3dp，比字体自带字符块细一个数量级；
@@ -120,7 +121,7 @@ fun TypewriterGreeting(
                 .width(cursorWidth)
                 .height(cursorHeight)
                 .offset(y = cursorLift)
-                .alpha(if (cursorOn) 1f else 0f)
+                .alpha(if (showCursor) 1f else 0f)
                 .background(MaterialTheme.colorScheme.onSurface, cursorShape),
         )
     }

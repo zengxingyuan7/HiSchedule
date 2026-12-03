@@ -34,6 +34,7 @@ class SettingsDataStore(private val context: Context) {
         val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
         val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
+        val DEFAULT_SEMESTER_CREATED = booleanPreferencesKey("default_semester_created")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -54,6 +55,8 @@ class SettingsDataStore(private val context: Context) {
             releaseChannel = UpdateChannel.fromKey(prefs[Keys.RELEASE_CHANNEL]),
             // 没写过这个 key 时是「关闭」：触感是偏好不是默认体验。
             hapticsEnabled = prefs[Keys.HAPTICS] == true,
+            // 没写过这个 key 时视为「还没自动建过默认学期」。
+            defaultSemesterCreated = prefs[Keys.DEFAULT_SEMESTER_CREATED] == true,
         )
     }
 
@@ -94,6 +97,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setHapticsEnabled(enabled: Boolean) = context.dataStore.edit {
         it[Keys.HAPTICS] = enabled
+    }
+
+    suspend fun setDefaultSemesterCreated() = context.dataStore.edit {
+        it[Keys.DEFAULT_SEMESTER_CREATED] = true
     }
 
     suspend fun setActiveTemplate(id: String?) = context.dataStore.edit { prefs ->

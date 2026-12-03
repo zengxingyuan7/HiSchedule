@@ -149,7 +149,8 @@ fun SettingsScreen(
                     icon = Icons.Outlined.DateRange,
                     // 入口名与学期页顶栏保持一字不差：外面叫什么，进去还是什么。
                     title = "课表管理",
-                    value = semester?.name,
+                    // 还没有学期时右侧给个灰色「未创建」，和下面「未设置」一个待遇。
+                    value = semester?.name ?: "未创建",
                     onClick = { onOpenSemester() },
                 )
                 // 开学日从「课表管理」里独立出来：它决定整个课表是哪一周，

@@ -131,12 +131,14 @@ fun HomeScreen(vm: ScheduleViewModel) {
         FirstRunMarker.mark(appContext)
     }
 
-    // 问候语的「当前时刻」：每 30 秒对一次表。跨过时段、临近上课时文案自动换，
-    // 打字机组件检测到变化会先把旧句删掉再重打。
+    // 问候语的「当前时刻」：每 15 秒对一次表。跨过时段、临近上课时文案自动换，
+    // 打字机组件检测到变化会先把旧句删掉再重打。这个时钟同时喂给「进行中」标签：
+    // 不然标签用的是组合瞬间的 now，参数不变就不会重组，到点永远不翻新，得重开 App。
+    // App 在后台被冻结也无妨——解冻后过期的 delay 会立刻补发一次，自动对表。
     var clockNow by remember { mutableStateOf(LocalTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(30_000)
+            delay(15_000)
             clockNow = LocalTime.now()
         }
     }
@@ -153,15 +155,24 @@ fun HomeScreen(vm: ScheduleViewModel) {
         }
     }
 
-    val greeting = homeGreeting(
-        GreetingContext(
-            now = clockNow,
-            firstLaunch = firstLaunch,
-            crashedLastTime = CrashMarker.lastRunCrashed,
-            todayCourses = todayCourses,
-            periodTimes = periodTimes,
-        ),
-    )
+    // 问候语等数据就绪再开口：刚启动的头几百毫秒里课程/作息还在从库里读，此时算
+    // 出来的是时段问候（早上好），数据到位后变成「上课中」就要删掉重打，看起来像
+    // 两句话在打架。就绪前传 null，打字机只画一个等待中的光标；就绪后第一句就是
+    // 最终答案，不会再中途改口。
+    val greetingReady by remember { vm.greetingReady }.collectAsState(false)
+    val greeting = if (greetingReady) {
+        homeGreeting(
+            GreetingContext(
+                now = clockNow,
+                firstLaunch = firstLaunch,
+                crashedLastTime = CrashMarker.lastRunCrashed,
+                todayCourses = todayCourses,
+                periodTimes = periodTimes,
+            ),
+        )
+    } else {
+        null
+    }
 
     // 问候语上方的留白按屏幕高度取比例，而不是写死一个 dp：
     // 在 914dp 高的常见手机上正好是 94dp，小窗、矮屏不会顶到状态栏，平板上也不会太空。
@@ -240,6 +251,7 @@ fun HomeScreen(vm: ScheduleViewModel) {
                 item {
                     DayCard(
                         courses = dayCourses,
+                        now = clockNow,
                         isToday = isToday,
                         isTeachingWeek = week != null,
                         hasSemester = semester != null,
@@ -341,6 +353,8 @@ private fun DayPill(
 @Composable
 private fun DayCard(
     courses: List<Course>,
+    /** 上层每 15 秒对一次表的时钟：「进行中」标签靠它到点自动亮/灭。 */
+    now: LocalTime,
     isToday: Boolean,
     isTeachingWeek: Boolean,
     hasSemester: Boolean,
@@ -370,7 +384,7 @@ private fun DayCard(
                         course = course,
                         settings = settings,
                         tone = toneMap[course.name] ?: CourseTones[0],
-                        ongoing = isToday && isOngoing(course, LocalTime.now(), settings),
+                        ongoing = isToday && isOngoing(course, now, settings),
                     )
                     if (index != courses.lastIndex) {
                         HorizontalDivider(

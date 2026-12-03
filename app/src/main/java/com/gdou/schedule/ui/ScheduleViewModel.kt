@@ -11,6 +11,8 @@ import com.gdou.schedule.domain.ScheduleTemplate
 import com.gdou.schedule.domain.Semester
 import com.gdou.schedule.domain.UserSettings
 import com.gdou.schedule.domain.WeekExpression
+import com.gdou.schedule.domain.parseScheduleJson
+import com.gdou.schedule.domain.scheduleToJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,13 +23,34 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.temporal.TemporalAdjusters
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
+
+    init {
+        // App 打开时按当前日期推断学年学期，自动建一个默认空课表并切换过去。
+        // 这样主页的周次、日期胶囊从第一屏就是对的，不用先去「课表管理」手动建学期。
+        // 推断的开学日只是估值（与教务导入同一套约定），导课或开学日设置随时可以覆盖。
+        //
+        // 只发生一次：default_semester_created 标记写入后，用户哪怕把学期删光也不再
+        // 自动重建——删光多半是想清空重来，自作主张反而添乱。已经有学期时（老用户
+        // 升级、导入、手动建过）顺手补写标记，效果一致。
+        viewModelScope.launch {
+            val prefs = repo.userSettings.first()
+            if (repo.semesters.first().isNotEmpty()) {
+                if (!prefs.defaultSemesterCreated) repo.setDefaultSemesterCreated()
+                return@launch
+            }
+            if (prefs.defaultSemesterCreated) return@launch
+            val (name, startDate) = inferDefaultSemester(LocalDate.now())
+            val id = "$startDate-$name"
+            repo.ensureSemester(Semester(id, name, startDate))
+            repo.setCurrentSemester(id)
+            repo.setDefaultSemesterCreated()
+        }
+    }
 
     val semesters = repo.semesters.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val settings = repo.userSettings.stateIn(
@@ -40,6 +63,18 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         list.find { it.id == prefs.currentSemesterId } ?: list.firstOrNull()
     }
 
+    /**
+     * 问候语的「数据就绪」信号：设置与学期的首条真实数据到齐（有学期时还会等
+     * 第一份课程列表）。刚启动的头几百毫秒里这些还在从库里读，算出来的问候语
+     * 是时段问候（早上好），数据到位后变成「上课中」就得删掉重打，看起来像
+     * 两句话在打架。问候语等它变 true 再开口，第一句就是最终答案。
+     */
+    val greetingReady: Flow<Boolean> = combine(repo.userSettings, repo.semesters) { prefs, list ->
+        val semester = list.find { it.id == prefs.currentSemesterId } ?: list.firstOrNull()
+        if (semester != null) repo.courses(semester.id).first()
+        true
+    }
+
     val courses = currentSemester.flatMapLatest { semester ->
         if (semester == null) flowOf(emptyList()) else repo.courses(semester.id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -48,6 +83,24 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val messages = _messages.asSharedFlow()
+
+    /**
+     * 按当前日期推断默认学期（名字与开学日）。开学日与「创建学期」弹窗同一套约定：
+     * 第 1 学期 9 月 1 日开学、第 2 学期 3 月 1 日开学。
+     *
+     * - 8-12 月：秋季学期刚开始或进行中 → 学年「今年-明年」第 1 学期；
+     * - 1 月：秋季学期还没放完（期末在 1 月）→ 学年「去年-今年」第 1 学期；
+     * - 2-7 月：春季学期 → 学年「去年-今年」第 2 学期。
+     */
+    internal fun inferDefaultSemester(today: LocalDate): Pair<String, LocalDate> {
+        val (startYear, endYear, term) = when (today.monthValue) {
+            in 8..12 -> Triple(today.year, today.year + 1, 1)
+            1 -> Triple(today.year - 1, today.year, 1)
+            else -> Triple(today.year - 1, today.year, 2)
+        }
+        val startDate = if (term == 1) LocalDate.of(startYear, 9, 1) else LocalDate.of(endYear, 3, 1)
+        return "$startYear-$endYear 第${term}学期" to startDate
+    }
 
     fun addSemester(name: String, startDate: LocalDate, totalWeeks: Int = DEFAULT_SEMESTER_WEEKS) {
         viewModelScope.launch {
@@ -172,6 +225,59 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             .mapNotNull { WeekExpression.parse(it.weeksExpr, MAX_SEMESTER_WEEKS).maxOrNull() }
             .maxOrNull() ?: 0
 
+    /**
+     * 把当前学期连同全部课程序列化成 JSON（分享/导出用）。
+     * 返回 (学期名, JSON 文本)；还没有学期时返回 null，由调用方提示。
+     */
+    suspend fun exportCurrentJson(): Pair<String, String>? {
+        val semester = currentSemester.first() ?: return null
+        val courses = repo.courses(semester.id).first()
+        return semester.name to scheduleToJson(semester, courses)
+    }
+
+    /**
+     * 导入课表 JSON：按学期名找已有学期（找到就覆盖它的课程），找不到就新建；
+     * 导入完成自动切换到该学期。开学日以文件为准，教学周数取「现有与文件中较大者」，
+     * 再按课程排到的最晚周撑开，避免导入漏课。
+     */
+    fun importScheduleJson(text: String) {
+        viewModelScope.launch {
+            runCatching { parseScheduleJson(text) }
+                .mapCatching { imported ->
+                    val fileSemester = imported.semester
+                    val existing = repo.semesters.first().firstOrNull { it.name == fileSemester.name }
+                    val id = existing?.id ?: "${fileSemester.startDate}-${fileSemester.name}"
+                    val weeks = maxOf(
+                        existing?.totalWeeks ?: fileSemester.totalWeeks,
+                        fileSemester.totalWeeks,
+                        weeksCovering(imported.courses),
+                    ).coerceIn(1, MAX_SEMESTER_WEEKS)
+                    val target = (existing ?: fileSemester).copy(
+                        id = id,
+                        startDate = fileSemester.startDate,
+                        totalWeeks = weeks,
+                    )
+                    repo.ensureSemester(target)
+                    repo.replaceCourses(id, imported.courses.map { it.copy(semesterId = id) })
+                    repo.setCurrentSemester(id)
+                    target.name to imported.courses.size
+                }
+                .onSuccess { (name, count) ->
+                    _messages.tryEmit("已导入「$name」的 $count 门课程，并切换到该学期")
+                }
+                .onFailure { error ->
+                    _messages.tryEmit(
+                        "导入失败：${error.message ?: "不是有效的课表 JSON 文件"}",
+                    )
+                }
+        }
+    }
+
+    /** 页面自产的提示（如导出成功/失败）也走同一个 Snackbar 通道。 */
+    fun postMessage(text: String) {
+        _messages.tryEmit(text)
+    }
+
     private val termKeyRe = Regex("""(20\d{2})\s*[-–—]\s*(20\d{2}).*?([一二两12])\s*学期""")
 
     /** 学年+第几学期相同就视为同一个学期，不受「第1学期/第一学期」写法差异影响。 */
@@ -217,18 +323,20 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
 
     /**
      * 找到课程该落进哪个学期：优先当前学期，其次第一个学期；
-     * 一个学期都没有时自动创建「我的课表」（开学日默认本周周一，20 周，可在开学日设置里调整）。
+     * 一个学期都没有时按当前日期推断建默认学期（与 init 的自动建学期同一套推断、
+     * 同一个 id，ensureSemester 是 upsert，两边并发也不会重复建）。
      */
     private suspend fun resolveTargetSemester(): Semester {
         repo.userSettings.first().currentSemesterId
             ?.let { id -> repo.semesters.first().firstOrNull { it.id == id } }
             ?.let { return it }
         repo.semesters.first().firstOrNull()?.let { return it }
-        val monday = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val semester = Semester(id = "$monday-我的课表", name = "我的课表", startDate = monday)
+        val (name, startDate) = inferDefaultSemester(LocalDate.now())
+        val semester = Semester(id = "$startDate-$name", name = name, startDate = startDate)
         repo.ensureSemester(semester)
         repo.setCurrentSemester(semester.id)
-        _messages.tryEmit("已创建学期「我的课表」（开学日默认本周周一，可在设置里调整）")
+        repo.setDefaultSemesterCreated()
+        _messages.tryEmit("已创建学期「$name」，开学日默认 ${startDate.monthValue}月${startDate.dayOfMonth}日，可在设置里调整")
         return semester
     }
 

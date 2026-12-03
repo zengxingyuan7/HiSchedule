@@ -88,11 +88,11 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 /**
- * 导入页初始地址：WebVPN 的统一登录入口。
+ * 导入页初始地址：教务系统的登录页。
  * 打开导入页先停在这里让用户自己登录；登录成功后不再自动跳课表，
  * 用户自己在教务里进到课表页，再点底部「识别导课」。
  */
-private const val JW_LOGIN_URL = "https://webvpn.gdou.edu.cn/login"
+private const val JW_LOGIN_URL = "https://jw.gdou.edu.cn/xtgl/login_slogin.html"
 
 /** 读取登录页当前输入框的内容。 */
 private const val JS_READ_CREDENTIALS = """
@@ -136,43 +136,11 @@ private fun fillCredentialsJs(user: String, password: String): String = """
 """
 
 /**
- * 移动端课表抓取第一步：读页面隐藏域里的学年学期（xnm_hide/xqm_hide），
- * 按页面自己的方式 POST 拿课表 JSON，结果写进 window.__kb* 全局变量。
- * evaluateJavascript 不会等 Promise，所以分两步：先启动，Kotlin 侧再轮询状态。
- * 只抓学期课表接口（cxXsKb，body 仅 xnm&xqm、不带 kblx）——它返回整学期的课
- * （含实验课等）。带 kblx 会退成当前周视图，数据必然偏少，没有导入价值；
- * 抓不到就置 error 直接失败，不拿残缺数据凑数。
- */
-private const val MOBILE_CAPTURE_START_JS = """
-(function(){
-  window.__kbState = 'running';
-  var xnmEl = document.getElementById('xnm_hide');
-  var xqmEl = document.getElementById('xqm_hide');
-  if (!xnmEl || !xqmEl || !xnmEl.value || !xqmEl.value) { window.__kbState = 'error'; return; }
-  function kbCount(t) {
-    try { var m = JSON.parse(t); return (m.kbList || []).length; } catch (e) { return 0; }
-  }
-  fetch('xskbcxMobile_cxXsKb.html?sf_request_type=ajax', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-    body: 'xnm=' + encodeURIComponent(xnmEl.value) + '&xqm=' + encodeURIComponent(xqmEl.value)
-  }).then(function(r){ return r.text(); }).then(function(t) {
-    if (kbCount(t) <= 0) { window.__kbState = 'error'; return; }
-    window.__kbBody = t;
-    window.__kbXnm = xnmEl.value;
-    window.__kbXqm = xqmEl.value;
-    window.__kbState = 'done';
-  }).catch(function(){ window.__kbState = 'error'; });
-})()
-"""
-
-/** 轮询抓取状态：running / done / error / ''。 */
-private const val MOBILE_CAPTURE_STATE_JS = "String(window.__kbState || '')"
-
-/**
- * 学期课表数据探测：在页面内按识别用的同一方式请求学期课表接口（body 仅 xnm&xqm），
- * 拿到 kbList 才置位。提示条以此为准——学期课表数据拿得到，识别就一定能走通。
+ * 学期课表数据探测（两条通路通吃）：
+ * - 正方移动端页面（有 xnm_hide/xqm_hide）：页面内按识别用的同一方式请求学期课表
+ *   接口（body 仅 xnm&xqm），拿到 kbList 才置位——学期课表数据拿得到，识别就一定能走通。
+ * - 金智等课表直接渲染在 DOM 里的系统：两张课表 table 里有带课程名的块就置位。
+ * 提示条以此为准——探测置位，识别就一定能走通。
  * evaluateJavascript 不等 Promise，所以先注入探测、再由 Kotlin 轮询状态。
  */
 private const val MOBILE_SEM_PROBE_JS = """
@@ -180,26 +148,27 @@ private const val MOBILE_SEM_PROBE_JS = """
   window.__kbSemReady = '';
   var xnmEl = document.getElementById('xnm_hide');
   var xqmEl = document.getElementById('xqm_hide');
-  if (!xnmEl || !xqmEl || !xnmEl.value || !xqmEl.value) { window.__kbSemReady = '0'; return; }
-  fetch('xskbcxMobile_cxXsKb.html?sf_request_type=ajax', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-    body: 'xnm=' + encodeURIComponent(xnmEl.value) + '&xqm=' + encodeURIComponent(xqmEl.value)
-  }).then(function(r){ return r.text(); }).then(function(t) {
-    try { window.__kbSemReady = JSON.parse(t).kbList.length > 0 ? '1' : '0'; }
-    catch (e) { window.__kbSemReady = '0'; }
-  }).catch(function(){ window.__kbSemReady = '0'; });
+  if (xnmEl && xqmEl && xnmEl.value && xqmEl.value) {
+    fetch('xskbcxMobile_cxXsKb.html?sf_request_type=ajax', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: 'xnm=' + encodeURIComponent(xnmEl.value) + '&xqm=' + encodeURIComponent(xqmEl.value)
+    }).then(function(r){ return r.text(); }).then(function(t) {
+      try { window.__kbSemReady = JSON.parse(t).kbList.length > 0 ? '1' : '0'; }
+      catch (e) { window.__kbSemReady = '0'; }
+    }).catch(function(){ window.__kbSemReady = '0'; });
+    return;
+  }
+  var blocks = document.querySelectorAll(
+    'table[id^=kbgrid_table] .timetable_con .title, #kblist_table .timetable_con .title'
+  );
+  window.__kbSemReady = blocks.length > 0 ? '1' : '0';
 })()
 """
 
 /** 学期课表探测状态：'1' 数据可获取 / '0' 拿不到 / '' 请求还在路上。 */
 private const val MOBILE_SEM_STATE_JS = "String(window.__kbSemReady || '')"
-
-/** 抓取完成：取回学年学期与 JSON 正文。 */
-private const val MOBILE_CAPTURE_RESULT_JS =
-    "JSON.stringify({xnm: String(window.__kbXnm || ''), xqm: String(window.__kbXqm || ''), " +
-        "body: String(window.__kbBody || '')})"
 
 /**
  * WebVPN 裸路径问题的修复用 JS：页面在 /https/<hash>/... 包裹路径下时，
@@ -327,7 +296,7 @@ private fun openExternal(context: android.content.Context, url: String): Boolean
 }
 
 /** 调试包（可直接 installed 的 debug 构建）才写快照，正式包不留垃圾文件。 */
-private fun isDebuggable(context: android.content.Context): Boolean =
+internal fun isDebuggable(context: android.content.Context): Boolean =
     (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
 /**
@@ -338,7 +307,7 @@ private fun isDebuggable(context: android.content.Context): Boolean =
  * 每次导入都留一份会把手机存储堆满。
  * 用内部存储而不是 Android/data：卸载时随应用数据一起删干净，绝不留快照在机器上。
  */
-private fun saveDump(context: android.content.Context, html: String): String? = runCatching {
+internal fun saveDump(context: android.content.Context, html: String): String? = runCatching {
     val dir = java.io.File(context.filesDir, "dump").apply { mkdirs() }
     val file = java.io.File(dir, "jw_${System.currentTimeMillis()}.html")
     file.writeText(html)
@@ -423,15 +392,9 @@ fun ImportScreen(
         }
     }
 
-    /** 学期课表抓取失败：明确告知，不做任何降级抓取。 */
-    fun mobileCaptureFailed() {
-        parsing = false
-        toast("没识别到课表")
-    }
-
     /**
-     * 学期课表数据探测：注入探测请求后轮询结果，拿到 kbList 才亮「可识别」提示条。
-     * '0'（接口明确返回空/结构不对）直接收手——这页抓不到就是抓不到；
+     * 学期课表数据探测：注入探测请求后轮询结果，任一通路数据到位才亮「可识别」提示条。
+     * '0'（两条通路都明确拿不到）直接收手——这页抓不到就是抓不到；
      * ''（请求还在路上）继续等，上限约 14 秒（20 次 × 700ms）。
      * 期间页面一旦有新加载（gen 变了）自动作废。
      */
@@ -451,58 +414,6 @@ fun ImportScreen(
         }
     }
 
-    /** 移动端 JSON 拿到后的处理：学期与课程都能解析才走导入，否则明确失败。 */
-    fun onMobileResult(page: WebView, raw: String) {
-        val payload = runCatching { JSONTokener(raw).nextValue() as String }.getOrDefault(raw)
-        val obj = runCatching { JSONObject(payload) }.getOrNull()
-        val xnm = obj?.optString("xnm").orEmpty()
-        val xqm = obj?.optString("xqm").orEmpty()
-        val body = obj?.optString("body").orEmpty()
-        val term = JwParser.mobileSemester(xnm, xqm)
-        val courses = if (term != null) JwParser.parseMobileKbList(body, term) else emptyList()
-        if (term == null || courses.isEmpty()) {
-            // 学期代码认不出 / 接口没返回课程：明确失败，不拿残缺数据凑数。
-            parsing = false
-            val info = "bodyLen=${body.length}"
-            android.util.Log.w("JWTMP", "mobile parse empty: xnm=$xnm xqm=$xqm $info")
-            val path = if (isDebuggable(context)) saveDump(context, body) else null
-            toast(
-                if (path != null) "学期课表没解析出课程，接口返回已存到 $path"
-                else "学期课表没解析出课程，请重新进入课表页后再试"
-            )
-            return
-        }
-        // 调试包留一份接口快照：解析规则要对着真实返回改。
-        if (isDebuggable(context)) saveDump(context, body)
-        vm.importFromJw(term, courses) { ok ->
-            parsing = false
-            if (ok) onImported()
-        }
-    }
-
-    /**
-     * 移动端通路：注入 JS 在页面内重发学期课表请求（与页面同源、自动带 Cookie），
-     * 然后轮询 window.__kbState。evaluateJavascript 不会等 Promise，只能这样分步。
-     * 整体上限 12 秒（24 次 × 500ms）。学期课表接口抓不到就直接失败：
-     * 周课表数据残缺，退回去抓没有意义。
-     */
-    fun tryMobileCapture(page: WebView, attempt: Int) {
-        if (attempt == 0) page.evaluateJavascript(MOBILE_CAPTURE_START_JS, null)
-        page.evaluateJavascript(MOBILE_CAPTURE_STATE_JS) { state ->
-            val phase = runCatching { JSONTokener(state).nextValue() as? String }
-                .getOrNull().orEmpty()
-            when {
-                phase == "done" ->
-                    page.evaluateJavascript(MOBILE_CAPTURE_RESULT_JS) { raw ->
-                        onMobileResult(page, raw)
-                    }
-                phase == "error" -> mobileCaptureFailed()
-                attempt >= 24 -> mobileCaptureFailed()
-                else -> page.postDelayed({ tryMobileCapture(page, attempt + 1) }, 500)
-            }
-        }
-    }
-
     /** 识别后直接覆盖对应学期并返回周课表，不再经过识别结果校对页。 */
     fun recognize() {
         if (parsing) return
@@ -517,8 +428,28 @@ fun ImportScreen(
             return
         }
         parsing = true
-        // 课表数据在学期课表 JSON 接口里，抓不到就明确失败（周课表数据残缺，不做降级）。
-        tryMobileCapture(page, 0)
+        // 抓一遍整页 DOM，判定当前页面属于哪套课表系统，交给对应适配器走各自的通路；
+        // 都不认识时退回正方移动端通路——与接口化之前的唯一识别路径保持一致。
+        page.evaluateJavascript(JwParser.CAPTURE_JS) { raw ->
+            val html = runCatching { JSONTokener(raw.orEmpty()).nextValue() as? String }
+                .getOrNull().orEmpty()
+            val adapter = JwAdapters.find(page.url.orEmpty(), html) ?: ZfMobileJwAdapter
+            android.util.Log.d("JwAdapter", "recognize via ${adapter.name}, html=${html.length}")
+            adapter.capture(
+                page = page,
+                pageHtml = html,
+                onResult = { semester, courses ->
+                    vm.importFromJw(semester, courses) { ok ->
+                        parsing = false
+                        if (ok) onImported()
+                    }
+                },
+                onFail = { reason ->
+                    parsing = false
+                    toast(reason ?: "没识别到课表")
+                },
+            )
+        }
     }
 
     /**

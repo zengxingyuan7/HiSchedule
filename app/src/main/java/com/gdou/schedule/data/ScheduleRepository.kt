@@ -142,6 +142,9 @@ class ScheduleRepository(
         settings.setReleaseChannel(channel)
 
     suspend fun setHapticsEnabled(enabled: Boolean) = settings.setHapticsEnabled(enabled)
+
+    /** 标记「默认学期已经建过一次」，之后删光学期也不会再自动重建。 */
+    suspend fun setDefaultSemesterCreated() = settings.setDefaultSemesterCreated()
     suspend fun setPeriodTime(period: Int, start: java.time.LocalTime, end: java.time.LocalTime) =
         settings.setPeriodTime(period, start, end)
 

@@ -1,5 +1,7 @@
 package com.gdou.schedule.ui.week
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -43,11 +45,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.EditCalendar
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -94,6 +99,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -115,7 +121,6 @@ import com.gdou.schedule.domain.compactCourseName
 import com.gdou.schedule.domain.shortLocation
 import com.gdou.schedule.ui.ScheduleViewModel
 import com.gdou.schedule.ui.components.CourseDetailSheet
-import com.gdou.schedule.ui.components.CreateSemesterDialog
 import com.gdou.schedule.ui.components.PromptCard
 import com.gdou.schedule.ui.components.RubberBandScrollBox
 import com.gdou.schedule.ui.components.sortCoursesForDetail
@@ -208,15 +213,67 @@ fun WeekScreen(
     var selectedWeekIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuExpanded by remember { mutableStateOf(false) }
     var weekSheetVisible by remember { mutableStateOf(false) }
-    // 空课表时的「创建新课表」直接开「选择学期」弹窗——和课表管理里那颗创建是同一份实现。
-    var showCreateSemester by remember { mutableStateOf(false) }
-    val semesters by vm.semesters.collectAsState(initial = emptyList())
-    val courseCounts by vm.courseCounts.collectAsState(initial = emptyMap())
 
     // 从下拉/浮标跳周统一走这里：带动画滚到目标页，currentPage 变化自然带动表头与网格。
     val goToWeek: (Int) -> Unit = { week ->
         val target = week.coerceIn(1, totalWeeks) - 1
         if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+    }
+
+    // ── 课表 JSON 分享 / 导入 ──────────────────────────────────────────────
+    // 导出走系统「另存为」面板（CreateDocument），用户自己挑存到哪——
+    // 既能存本机也能存到网盘，比 FileProvider + ACTION_SEND 少一套 paths.xml 配置。
+    // JSON 文本先存在状态里，回调触发时再写盘：launcher 回调拿不到别的捕获变量以外的
+    // 上下文，靠状态传递最直接。导入用 OpenDocument 挑文件，mime 放宽到 text/plain：
+    // 有些文件管理器会把 .json 标成普通文本，只认 application/json 会灰掉选不了。
+    val context = LocalContext.current
+    var pendingExportJson by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var shareMenuExpanded by remember { mutableStateOf(false) }
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val (semesterName, json) = pendingExportJson ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("无法写入所选位置")
+            }.onSuccess {
+                vm.postMessage("课表已导出为 JSON（${semesterName}）")
+            }.onFailure {
+                vm.postMessage("导出失败：${it.message ?: "无法写入所选位置"}")
+            }
+        }
+    }
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.readBytes().toString(Charsets.UTF_8)
+                } ?: error("读不到文件内容")
+            }.onSuccess { text ->
+                vm.importScheduleJson(text)
+            }.onFailure {
+                vm.postMessage("导入失败：读不到文件内容")
+            }
+        }
+    }
+    val exportScheduleJson: () -> Unit = {
+        scope.launch {
+            val result = vm.exportCurrentJson()
+            if (result == null) {
+                vm.postMessage("还没有学期，先导入或创建课表再分享")
+            } else {
+                pendingExportJson = result
+                // 文件名沿用学期名，但把文件系统不允许的字符换成下划线。
+                val safeName = result.first.replace(Regex("""[\\/:*?"<>|]"""), "_")
+                exportJsonLauncher.launch("Hi课表_${safeName}.json")
+            }
+        }
     }
 
     LaunchedEffect(semester?.id, todayWeek) {
@@ -287,8 +344,34 @@ fun WeekScreen(
                         } else {
                             null
                         },
+                        showWeek = hasCourses,
                     )
                 }
+                // 分享：转发式的弯箭头图标，点开弹出「导出为 JSON」选项菜单。
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { shareMenuExpanded = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // Material 的 Forward 其实是直箭头；弯钩的 Reply 水平镜像后
+                        // 正是「转发」那种右弯箭头（用户参考图同款）。
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Reply,
+                            contentDescription = "分享课表",
+                            modifier = Modifier.graphicsLayer { scaleX = -1f },
+                        )
+                    }
+                    if (shareMenuExpanded) {
+                        ShareMenuPopup(
+                            onDismiss = { shareMenuExpanded = false },
+                            onExportJson = exportScheduleJson,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
                 Box {
                     // 更多操作按钮：圆底可点 Box，不再用 Material IconButton。
                     Box(
@@ -307,6 +390,7 @@ fun WeekScreen(
                             onOpenSemester = onOpenSemester,
                             onImport = onImport,
                             onOpenAddCourse = onOpenAddCourse,
+                            onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
                         )
                     }
                 }
@@ -339,7 +423,8 @@ fun WeekScreen(
                             contentAlignment = Alignment.TopCenter,
                         ) {
                             EmptyScheduleCard(
-                                onCreateSemester = { showCreateSemester = true },
+                                onImport = onImport,
+                                onAddCourse = onOpenAddCourse,
                             )
                         }
                     }
@@ -480,19 +565,6 @@ fun WeekScreen(
         selectedOtherWeek = false
         selectedWeekIds = emptySet()
     }
-
-    // 与课表管理 / 主页共用「选择学期」弹窗：滚轮、覆盖提示、按钮文案只有一份实现。
-    if (showCreateSemester) {
-        CreateSemesterDialog(
-            semesters = semesters,
-            courseCount = { id -> courseCounts[id] },
-            onCreate = { name, start ->
-                showCreateSemester = false
-                vm.recreateSemester(name, start)
-            },
-            onDismiss = { showCreateSemester = false },
-        )
-    }
 }
 
 /** 「更多操作」下拉菜单：白底圆角浮层 + 图标行，自绘 Popup，不再用 Material DropdownMenu。 */
@@ -502,6 +574,7 @@ private fun WeekMenuPopup(
     onOpenSemester: () -> Unit,
     onImport: () -> Unit,
     onOpenAddCourse: () -> Unit,
+    onImportJson: () -> Unit,
 ) {
     Popup(
         // 对齐三点按钮的右上角，再向下偏移「按钮 40dp + 4dp 间隙」——
@@ -517,8 +590,9 @@ private fun WeekMenuPopup(
             shadowElevation = 10.dp,
         ) {
             // 条目之间不画任何分隔线，靠图标与文字对齐形成一整块列表；
-            // 行高压到 42dp、宽度收窄到 172dp，行与行更紧凑，文字离边框更远。
-            Column(modifier = Modifier.width(172.dp)) {
+            // 行高压到 38dp、宽度收窄到 172dp，行与行更紧凑；容器上下留出 6dp，
+            // 首尾条目不再贴着 22dp 圆角的边框。
+            Column(modifier = Modifier.width(172.dp).padding(vertical = 6.dp)) {
                 // 每个条目都先关菜单再执行动作：切换界面后各 tab 页仍留在组合树里，
                 // 不主动 dismiss 的话，这个 Popup 窗口会残留在新界面上。
                 WeekMenuItem(Icons.Outlined.SwapHoriz, "切换课表") {
@@ -530,6 +604,37 @@ private fun WeekMenuPopup(
                 WeekMenuItem(Icons.Outlined.EditCalendar, "手动添课") {
                     onDismiss(); onOpenAddCourse()
                 }
+                WeekMenuItem(Icons.Outlined.UploadFile, "JSON 导入") {
+                    onDismiss(); onImportJson()
+                }
+            }
+        }
+    }
+}
+
+/** 「分享」弹出的选项菜单：与「更多操作」菜单同一套白底圆角浮层视觉。 */
+@Composable
+private fun ShareMenuPopup(
+    onDismiss: () -> Unit,
+    onExportJson: () -> Unit,
+) {
+    Popup(
+        // 对齐分享按钮的右上角，向下偏移「按钮 40dp + 4dp 间隙」，与更多操作菜单同款展开位置。
+        alignment = Alignment.TopEnd,
+        offset = IntOffset(0, with(LocalDensity.current) { 44.dp.roundToPx() }),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 10.dp,
+        ) {
+            Column(modifier = Modifier.width(172.dp).padding(vertical = 6.dp)) {
+                // 条目先关菜单再执行动作，理由同 WeekMenuPopup。
+                WeekMenuItem(Icons.Outlined.SaveAlt, "导出为 JSON") {
+                    onDismiss(); onExportJson()
+                }
             }
         }
     }
@@ -539,7 +644,7 @@ private fun WeekMenuPopup(
 private fun WeekMenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .height(42.dp)
+            .height(38.dp)
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 20.dp),
@@ -566,6 +671,8 @@ private fun WeekTitle(
     semesterName: String?,
     // 为 null 表示当前没有可切的周次（还没导入课表）：不响应点击，也不显示下拉箭头。
     onClick: (() -> Unit)?,
+    // 空课表时没有周次可言（pager 都没建），标题改显学期名，不再挂「第X周」。
+    showWeek: Boolean = true,
 ) {
     if (semesterName == null) return
     Box {
@@ -575,24 +682,31 @@ private fun WeekTitle(
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showWeek) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "第${week()}周",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    if (onClick != null) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDropDown,
+                            contentDescription = "选择周次",
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
                 Text(
-                    text = "第${week()}周",
+                    text = semesterName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = semesterName,
                     style = MaterialTheme.typography.titleLarge,
                 )
-                if (onClick != null) {
-                    Icon(
-                        imageVector = Icons.Filled.ArrowDropDown,
-                        contentDescription = "选择周次",
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
             }
-            Text(
-                text = semesterName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -1295,21 +1409,24 @@ private fun BackToThisWeekButton(
     }
 }
 
-/** 空课表提示：主入口是「创建新课表」，直接开与课表管理同源的选学期弹窗。 */
+/** 空课表提示：主按钮「教务导课」跳教务导入页，次按钮「手动添课」跳添加课程页。 */
 @Composable
 private fun EmptyScheduleCard(
-    onCreateSemester: () -> Unit,
+    onImport: () -> Unit,
+    onAddCourse: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     PromptCard(
         modifier = modifier.padding(horizontal = 20.dp),
         icon = Icons.Outlined.Add,
-        title = "还没有课表",
-        primaryLabel = "创建新课表",
-        onPrimary = onCreateSemester,
+        title = "导入课表",
+        primaryLabel = "教务导课",
+        onPrimary = onImport,
+        secondaryLabel = "手动添课",
+        onSecondary = onAddCourse,
     ) {
         Text(
-            text = "建一个空课表，课程稍后添加；也可以直接从教务导入",
+            text = "从教务系统一键导入，或先手动添加几门课",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

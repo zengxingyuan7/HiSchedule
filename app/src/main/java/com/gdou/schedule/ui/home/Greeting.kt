@@ -4,6 +4,7 @@ import com.gdou.schedule.domain.Course
 import com.gdou.schedule.domain.PeriodTime
 import java.time.Duration
 import java.time.LocalTime
+import kotlin.math.ceil
 
 /**
  * 首页问候语的全部上下文：谁在什么时候、课表什么样、刚才发生了什么。
@@ -57,14 +58,22 @@ private fun classEvent(ctx: GreetingContext): String? {
     val now = ctx.now
     // 逐节往后找：前面的课已经结束就跳过，只看还没开始 / 正在上的。
     return ctx.todayCourses.firstNotNullOfOrNull { course ->
-        val pt = ctx.periodTimes.firstOrNull { it.period == course.startPeriod } ?: return@firstNotNullOfOrNull null
-        val minutesToStart = Duration.between(now, pt.start).toMinutes()
+        val startPt = ctx.periodTimes.firstOrNull { it.period == course.startPeriod } ?: return@firstNotNullOfOrNull null
+        // 下课时刻取「结束节次」的下课铃，而不是起始节次的：
+        // 连堂课（如 3-4 节）若只看第 3 节，第二节刚开始问候语就不再显示「上课中」，
+        // 用户看到的提示就「提前」结束了。
+        val end = ctx.periodTimes.firstOrNull { it.period == course.endPeriod }?.end ?: startPt.end
+        // 倒计时按秒算、分钟向上取整：toMinutes() 会向下截断，剩 59 秒时得到 0，
+        // 提示在最后一分钟凭空消失，显得「晚」；截断还会让「1 分钟后」实际剩近 2 分钟，显得「早」。
+        val secondsToStart = Duration.between(now, startPt.start).seconds
         when {
-            minutesToStart in 1..15 ->
-                if (course.name.length <= 6) "${minutesToStart}分钟后上${course.name}"
-                else "${minutesToStart}分钟后要上课"
+            secondsToStart in 1..(15 * 60) -> {
+                val minutes = ceil(secondsToStart / 60.0).toInt()
+                if (course.name.length <= 6) "${minutes}分钟后上${course.name}"
+                else "${minutes}分钟后要上课"
+            }
             // 已经过了开始时间但还没下课：视为上课中。
-            !now.isBefore(pt.start) && now.isBefore(pt.end) ->
+            !now.isBefore(startPt.start) && now.isBefore(end) ->
                 if (course.name.length <= 6) "${course.name}上课中" else "上课中，加油"
             else -> null
         }
