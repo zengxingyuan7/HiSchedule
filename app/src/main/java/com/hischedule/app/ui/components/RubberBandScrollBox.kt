@@ -69,10 +69,8 @@ fun RubberBandScrollBox(
         RubberBand(
             maxOffset,
             scope,
-            // 首次把橡皮筋拉出来（碰到尽头）：一档明确可感的轻触，强度线性可调。
-            onEdgePulled = { glassHaptics.tick(0.6f) },
-            // 弹回稳住（Q 弹结束）：厂商预置的「咔哒」，干脆的落定感。
-            onSettled = { glassHaptics.confirm() },
+            // 绳子越拉越紧：震感跟着拉伸深度走，松手回弹不震。
+            onTension = { glassHaptics.tension(it) },
         )
     }
 
@@ -103,10 +101,8 @@ fun RubberBandScrollBox(
 private class RubberBand(
     private val maxOffset: Float,
     private val scope: CoroutineScope,
-    /** 从静止状态第一次被拉出去（碰到尽头）时触发。 */
-    private val onEdgePulled: () -> Unit = {},
-    /** 回弹动画完整结束、稳在原位时触发（被拉回或拖回则不震）。 */
-    private val onSettled: () -> Unit = {},
+    /** 拉伸深度 0~1 变化时报告，用来驱动「越拉越紧」的震感。 */
+    private val onTension: (Float) -> Unit = {},
 ) {
     private var offsetState by mutableFloatStateOf(0f)
     private var job: Job? = null
@@ -117,12 +113,12 @@ private class RubberBand(
     private fun drag(delta: Float) {
         job?.cancel()
         val current = offsetState
-        // 从静止被拉出去的瞬间：碰到尽头了。只有「从 0 开始拉」才给，
-        // 继续拉到底不重复给，避免一直抵着尽头拖时马达连响。
-        if (current == 0f) onEdgePulled()
         // 离上限越近，同样的手指位移换来的偏移越小：拉到头就基本不动了。
         val room = 1f - (abs(current) / maxOffset).coerceIn(0f, 1f)
-        offsetState = (current + delta * DRAG_RESISTANCE * room).coerceIn(-maxOffset, maxOffset)
+        val next = (current + delta * DRAG_RESISTANCE * room).coerceIn(-maxOffset, maxOffset)
+        offsetState = next
+        // 震感跟深度走：刚碰到尽头是松绳的轻脉冲，拉到底变成密而重的绷紧感。
+        onTension(abs(next) / maxOffset)
     }
 
     /** 手指往回拖：先把已经拉出来的这段收回去，剩下的交还给课表滚动。 */
@@ -152,8 +148,6 @@ private class RubberBand(
                 initialVelocity = initialVelocity,
                 animationSpec = RubberBandSpec,
             ) { value, _ -> offsetState = value }
-            // Q 弹完整结束、稳住：一档很轻的落定。中途被再次拉出（cancel）则不震。
-            onSettled()
         }
     }
 

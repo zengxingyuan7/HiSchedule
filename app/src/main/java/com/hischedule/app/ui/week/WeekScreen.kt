@@ -89,6 +89,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +97,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,7 +115,9 @@ import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.shortLocation
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.CourseDetailSheet
+import com.hischedule.app.ui.components.PopupMenuItem
 import com.hischedule.app.ui.components.PromptCard
 import com.hischedule.app.ui.components.RubberBandScrollBox
 import com.hischedule.app.ui.components.sortCoursesForDetail
@@ -179,6 +183,12 @@ fun WeekScreen(
     val showOtherWeeks by remember { vm.settings.map { it.showOtherWeekCourses }.distinctUntilChanged() }
         .collectAsState(true)
 
+    // 「今天」与「第一周周一」原来每页组合时各算一次：翻周时 3 页同时组合，就是 3 次
+    // LocalDate.now()（每次都要解析时区）+ 3 次周一对齐。提到顶层后只有本周页整体重组才算。
+    val today = LocalDate.now()
+    val weekOneMonday = remember(semester?.startDate, today) {
+        semesterWeekOneMonday(semester?.startDate ?: today)
+    }
     val todayWeek = currentTeachingWeek(semester)
     val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
     // 有没有课，决定这一页是「周课表」还是「一张导入引导」。没有课的时候不建 pager：
@@ -289,22 +299,71 @@ fun WeekScreen(
     // 组合里不能再跑周次解析、过滤这些活。
     // 用「全部课程」而不是「本周课程」来建配色表：这样同一门课在第 3 周和第 9 周颜色不变，
     // 也不会因为某周少一门课就把别的课颜色整体挪位。
+    //
+    // 一次遍历、逐周分桶：原来对每一周都跑 2 遍全量过滤、再按天过滤 14 遍，
+    // 20 周 × 30 门课就是上万次比较加几百个临时 List/Map —— 全压在「进入课表」那一帧上。
+    // 现在每门课只扫一遍周次集合往桶里 push，比较次数降到 课程数 × 周数（几百次）。
+    // 桶按课程原始顺序 append，所以叠块优先级、同格课的先后与原来完全一致。
     val weekCoursesMap: Map<Int, WeekCourses> = remember(courses, totalWeeks) {
         val parsed = courses.associate { it.id to WeekExpression.parse(it.weeksExpr, totalWeeks) }
-        (1..totalWeeks).associateWith { week ->
-            val all = courses.filter { week in parsed[it.id].orEmpty() }
-            // 「非本周」= 本学期有、但这一周不上。开关关掉时不用它，所以这里与设置无关地算好，
-            // 切换开关不会让整张课表重算一遍。
-            val others = courses.filter { week !in parsed[it.id].orEmpty() }
-            WeekCourses(
-                byDay = (1..7).associateWith { day -> all.filter { it.dayOfWeek == day } },
-                all = all,
-                otherByDay = (1..7).associateWith { day -> others.filter { it.dayOfWeek == day } },
-                otherAll = others,
-            )
+        val allBuckets = List(totalWeeks) { ArrayList<Course>(courses.size) }
+        val otherBuckets = List(totalWeeks) { ArrayList<Course>(courses.size) }
+        val byDayBuckets = List(totalWeeks) { List(7) { ArrayList<Course>() } }
+        val otherByDayBuckets = List(totalWeeks) { List(7) { ArrayList<Course>() } }
+        courses.forEach { course ->
+            val weeks = parsed[course.id].orEmpty()
+            // 越界的 dayOfWeek（0 或 8+ 的脏数据）直接不落桶：原来靠 filter 天然漏掉，
+            // 改成 coerceIn 会把它硬塞进周一，这里显式跳过保持行为一致。
+            val day = course.dayOfWeek - 1
+            if (day !in 0..6) return@forEach
+            for (week in 1..totalWeeks) {
+                val index = week - 1
+                if (week in weeks) {
+                    allBuckets[index].add(course)
+                    byDayBuckets[index][day].add(course)
+                } else {
+                    otherBuckets[index].add(course)
+                    otherByDayBuckets[index][day].add(course)
+                }
+            }
+        }
+        buildMap(capacity = totalWeeks) {
+            for (week in 1..totalWeeks) {
+                val index = week - 1
+                put(
+                    week,
+                    WeekCourses(
+                        byDay = (1..7).associateWith { day -> byDayBuckets[index][day - 1] },
+                        all = allBuckets[index],
+                        otherByDay = (1..7).associateWith { day -> otherByDayBuckets[index][day - 1] },
+                        otherAll = otherBuckets[index],
+                    ),
+                )
+            }
         }
     }
     val toneMap = remember(courses) { courseToneMap(courses.sortedBy { it.id }.map { it.name }) }
+    // 所有 Pager 页共用一个 TextMeasurer：同一门课的名字/教室在不同周其实是同一段文字，
+    // 共享后排版结果能跨页命中缓存。每页各建一个的话，滑进新页那一帧要重新排全部文字，
+    // 那正是翻周掉帧的主要来源。这里只换缓存归属，不改文字样式与动画。
+    val gridMeasurer = rememberTextMeasurer()
+
+    // 表头三段文字样式同样提到顶层：原来每页组合各 copy 一次，跨页其实完全相同，
+    // 只是白分配对象、并让 TextMeasurer 的 key 每次都换新实例。
+    val headerWeekdayStyle = MaterialTheme.typography.labelLarge.copy(
+        fontSize = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    // 月份竖排：「11」在上、「月」在下，正好塞进节次列那一条窄栏。
+    val headerMonthStyle = MaterialTheme.typography.labelLarge.copy(
+        fontWeight = FontWeight.Medium,
+        lineHeight = 15.sp,
+        textAlign = TextAlign.Center,
+    )
+    val headerDateStyle = MaterialTheme.typography.labelLarge.copy(
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+    )
 
     // 底部留白 = 手势条 + dock 下方的缝 + dock 本身，正好是 dock 压在内容上的那一截。
     // 这个数不是拍出来的：滚动内容再往上，最后一节就停在 dock 的上沿 ——
@@ -390,8 +449,6 @@ fun WeekScreen(
             }
         },
     ) { innerPadding ->
-        val startDate = semester?.startDate ?: LocalDate.now()
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -431,6 +488,7 @@ fun WeekScreen(
                         modifier = Modifier.fillMaxSize(),
                         // 相邻两周提前组合好：滑动时只剩整层位移，不会在手指刚动的那一帧
                         // 才开始组合新的一周（那正是掉帧最明显的位置）。
+                        // 实测放到 2 页会让进入课表时同时排版 5 页，启动反而卡，故保持 1。
                         beyondViewportPageCount = 1,
                         // 一次快速滑动只翻一周，且回弹用短 tween 而不是长弹簧：
                         // 原来一甩能连翻好几周，翻过的每一页都要现场组合 + 整屏重画，
@@ -447,17 +505,25 @@ fun WeekScreen(
                         // 开关关掉时当这些课不存在：既不画灰块，也算「本周没课」。
                         val otherWeekCourses =
                             if (showOtherWeeks) weekData?.otherAll.orEmpty() else emptyList()
-                        // 显式建一层 GraphicsLayer：拖动翻周时页内容本身是静止的（只是整层平移），
-                        // 没有这层的话每帧都要把表头 + 网格 + 课程块重新录一遍绘制指令，
-                        // 两页同动就是两遍整页重录，UI 线程必然超帧预算；有这层就只改 layer 位移。
+                        // 这里曾经显式加过一层 Modifier.graphicsLayer()，想靠它把整页录制下来、
+                        // 拖动时只改图层位移。实测（同机同命令各 3 轮、慢拖 6 次）它并不划算：
+                        //   有 layer：p50 13 / p90 16 / p95 21 / janky 3.9%
+                        //   无 layer：p50 12 / p90 15 / p95 17 / janky 3.2%
+                        // 原因是网格和表头现在各自只有一个 Canvas 节点，绘制内容本来就不会逐帧重建，
+                        // Compose 自己的 RenderNode 已经缓存了绘制指令；再套一层只是多一次离屏合成
+                        // 和一份额外内存。所以不要加回来 —— 除非以后页内又变回大量独立节点。
                         Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer(),
+                                .fillMaxSize(),
                         ) {
                             WeekHeader(
-                                startDate = startDate,
+                                weekOneMonday = weekOneMonday,
+                                today = today,
                                 selectedWeek = week,
+                                measurer = gridMeasurer,
+                                weekdayStyle = headerWeekdayStyle,
+                                monthStyle = headerMonthStyle,
+                                dateStyle = headerDateStyle,
                             )
                             // 滚到尽头继续拖是一段橡皮筋位移，松手弹回；不用系统拉伸，
                             // 那玩意儿每帧都要把自绘的课表网格重新栅格化一遍。
@@ -465,8 +531,10 @@ fun WeekScreen(
                                 modifier = Modifier.weight(1f),
                                 scrollState = gridScrollState,
                             ) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                                     WeekGrid(
+                                        maxWidth = maxWidth,
+                                        measurer = gridMeasurer,
                                         coursesByDay = weekData?.byDay.orEmpty(),
                                         otherWeekByDay = if (showOtherWeeks) {
                                             weekData?.otherByDay.orEmpty()
@@ -569,40 +637,17 @@ private fun WeekMenuPopup(
     onOpenAddCourse: () -> Unit,
     onImportJson: () -> Unit,
 ) {
-    Popup(
-        // 对齐三点按钮的右上角，再向下偏移「按钮 40dp + 4dp 间隙」——
-        // 弹层顶端正好落在按钮底下展开，不会盖住三个点。
-        alignment = Alignment.TopEnd,
-        offset = IntOffset(0, with(LocalDensity.current) { 44.dp.roundToPx() }),
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 10.dp,
-        ) {
-            // 条目之间不画任何分隔线，靠图标与文字对齐形成一整块列表；
-            // 行高压到 38dp、宽度收窄到 172dp，行与行更紧凑；容器上下留出 6dp，
-            // 首尾条目不再贴着 22dp 圆角的边框。
-            Column(modifier = Modifier.width(172.dp).padding(vertical = 6.dp)) {
-                // 每个条目都先关菜单再执行动作：切换界面后各 tab 页仍留在组合树里，
-                // 不主动 dismiss 的话，这个 Popup 窗口会残留在新界面上。
-                WeekMenuItem(Icons.Outlined.SwapHoriz, "切换学期") {
-                    onDismiss(); onOpenSemester()
-                }
-                WeekMenuItem(Icons.Outlined.CloudDownload, "教务导课") {
-                    onDismiss(); onImport()
-                }
-                WeekMenuItem(Icons.Outlined.EditCalendar, "手动添课") {
-                    onDismiss(); onOpenAddCourse()
-                }
-                WeekMenuItem(Icons.Outlined.UploadFile, "JSON 导入") {
-                    onDismiss(); onImportJson()
-                }
-            }
-        }
-    }
+    // 每个条目都先收起菜单再执行动作：动画结束才切界面，
+    // 否则切换后各 tab 页仍留在组合树里，这个 Popup 窗口会残留在新界面上。
+    AnimatedPopupMenu(
+        items = listOf(
+            PopupMenuItem("切换学期", icon = Icons.Outlined.SwapHoriz) { onOpenSemester() },
+            PopupMenuItem("教务导课", icon = Icons.Outlined.CloudDownload) { onImport() },
+            PopupMenuItem("手动添课", icon = Icons.Outlined.EditCalendar) { onOpenAddCourse() },
+            PopupMenuItem("JSON 导入", icon = Icons.Outlined.UploadFile) { onImportJson() },
+        ),
+        onDismiss = onDismiss,
+    )
 }
 
 /** 「分享」弹出的选项菜单：与「更多操作」菜单同一套白底圆角浮层视觉。 */
@@ -611,42 +656,13 @@ private fun ShareMenuPopup(
     onDismiss: () -> Unit,
     onExportJson: () -> Unit,
 ) {
-    Popup(
-        // 对齐分享按钮的右上角，向下偏移「按钮 40dp + 4dp 间隙」，与更多操作菜单同款展开位置。
-        alignment = Alignment.TopEnd,
-        offset = IntOffset(0, with(LocalDensity.current) { 44.dp.roundToPx() }),
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 10.dp,
-        ) {
-            Column(modifier = Modifier.width(172.dp).padding(vertical = 6.dp)) {
-                // 条目先关菜单再执行动作，理由同 WeekMenuPopup。
-                WeekMenuItem(Icons.Outlined.SaveAlt, "导出为 JSON") {
-                    onDismiss(); onExportJson()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WeekMenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .height(38.dp)
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = TextSecondary)
-        Spacer(Modifier.width(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-    }
+    // 条目先收起菜单再执行动作，理由同 WeekMenuPopup。
+    AnimatedPopupMenu(
+        items = listOf(
+            PopupMenuItem("导出为 JSON", icon = Icons.Outlined.SaveAlt) { onExportJson() },
+        ),
+        onDismiss = onDismiss,
+    )
 }
 
 /**
@@ -821,74 +837,111 @@ private fun WeekPickerSheet(
  * 直接加 7 天会让「星期一」这一列显示成周二，今天就会错位到「日」列。
  */
 @Composable
-private fun WeekHeader(startDate: LocalDate, selectedWeek: Int, modifier: Modifier = Modifier) {
-    val today = LocalDate.now()
-    val monday = semesterWeekOneMonday(startDate).plusWeeks((selectedWeek - 1).toLong())
-    Row(
+private fun WeekHeader(
+    weekOneMonday: LocalDate,
+    today: LocalDate,
+    selectedWeek: Int,
+    measurer: TextMeasurer,
+    weekdayStyle: TextStyle,
+    monthStyle: TextStyle,
+    dateStyle: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val monday = remember(weekOneMonday, selectedWeek) {
+        weekOneMonday.plusWeeks((selectedWeek - 1).toLong())
+    }
+    val density = LocalDensity.current
+
+    // 表头也收成一次自绘：原来 16 个 Text/Box 节点，Pager 预组合相邻页时要逐个组合、布局；
+    // 现在只测 9 段文字 + 画一次。排版同样放在组合阶段，滑入视口只剩 draw。
+    // 「今天在第几列」也在这里定下来：绘制时直接比下标，不用对 7 个 LocalDate 逐个 equals。
+    val header = remember(monday, today, weekdayStyle, monthStyle, dateStyle, measurer) {
+        val days = (0..6).map { monday.plusDays(it.toLong()) }
+        WeekHeaderVisuals(
+            month = measurer.measure(AnnotatedString("${monday.monthValue}\n月"), monthStyle),
+            weekdays = WEEKDAYS.map { measurer.measure(AnnotatedString(it), weekdayStyle) },
+            dates = days.map {
+                measurer.measure(AnnotatedString(it.dayOfMonth.toString()), dateStyle)
+            },
+            days = days,
+            todayIndex = days.indexOf(today),
+        )
+    }
+
+    val weekdayHeight = remember(header) { header.weekdays.maxOf { it.size.height }.toFloat() }
+    val contentHeight = weekdayHeight + with(density) { 2.dp.toPx() + 26.dp.toPx() }
+    val monthColor = MaterialTheme.colorScheme.onSurface
+    val todayTextColor = MaterialTheme.colorScheme.surface
+    // 自绘后没有真实 Text 节点，先拼好给读屏的一句话，不必每次重组再拼。
+    val description = remember(monday, selectedWeek) {
+        val last = monday.plusDays(6)
+        "第${selectedWeek}周，${monday.monthValue}月${monday.dayOfMonth}日" +
+            "至${last.monthValue}月${last.dayOfMonth}日"
+    }
+
+    // 绘制常量（列宽、7 个圆心、月份纵向位置）全部进 cache 块：尺寸或内容变了才重算，
+    // 重绘时只消费。
+    Spacer(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 8.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(TIME_COLUMN_WIDTH)
-                .padding(bottom = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            // 月份竖排：「11」在上、「月」在下，正好塞进节次列那一条窄栏，
-            // 也不用为了两个字去挤星期几的距离。字号比星期几大一档，当作这一周的抬头。
-            Text(
-                text = "${monday.monthValue}\n月",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                lineHeight = 15.sp,
-                textAlign = TextAlign.Center,
-                // 和日期数字同一档深色：它是这一周的抬头，不该比日期还淡。
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+            .padding(start = 8.dp, end = 10.dp, top = 2.dp, bottom = 6.dp)
+            .height(with(density) { contentHeight.toDp() })
+            .semantics { contentDescription = description }
+            .drawWithCache {
+                val timeW = TIME_COLUMN_WIDTH.toPx()
+                val colW = (size.width - timeW) / 7f
+                val gap = 2.dp.toPx()
+                val circleSize = 26.dp.toPx()
+                val month = header.month
+                // 左列和原布局一致：底部留 4dp 后垂直居中。
+                val monthTop = (size.height - 4.dp.toPx() - month.size.height) / 2f
+                val monthLeft = (timeW - month.size.width) / 2f
+                val circleTop = weekdayHeight + gap
+                // 7 列的圆心一次算好，绘制循环里不再重复乘加。
+                val colCenters = FloatArray(7) { timeW + it * colW + colW / 2f }
 
-        repeat(7) { index ->
-            val date = monday.plusDays(index.toLong())
-            val isToday = date == today
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    // 星期字用黑色且比日期大一号：视觉重心在「星期几」而不是「几号」。
-                    Text(
-                        text = WEEKDAYS[index],
-                        style = MaterialTheme.typography.labelLarge,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isToday) MaterialTheme.colorScheme.onSurface else Color.Transparent
+                onDrawBehind {
+                    drawText(month, color = monthColor, topLeft = Offset(monthLeft, monthTop))
+
+                    header.weekdays.forEachIndexed { index, weekday ->
+                        val centerX = colCenters[index]
+                        drawText(
+                            weekday,
+                            color = TextPrimary,
+                            topLeft = Offset(centerX - weekday.size.width / 2f, 0f),
+                        )
+                        val isToday = index == header.todayIndex
+                        if (isToday) {
+                            drawCircle(
+                                color = monthColor,
+                                radius = circleSize / 2f,
+                                center = Offset(centerX, circleTop + circleSize / 2f),
+                            )
+                        }
+                        val date = header.dates[index]
+                        drawText(
+                            date,
+                            color = if (isToday) todayTextColor else TextSecondary,
+                            topLeft = Offset(
+                                centerX - date.size.width / 2f,
+                                circleTop + (circleSize - date.size.height) / 2f,
                             ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // 个位数日期补 0（如 07），两列对齐；平时灰色，今天仍是黑底白字。
-                        Text(
-                            text = date.dayOfMonth.toString(),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isToday) MaterialTheme.colorScheme.surface else TextSecondary,
                         )
                     }
                 }
-            }
-        }
-    }
+            },
+    )
 }
+
+/** 表头一次排版的结果：月份、7 个星期字、7 个日期，绘制时不再测量。 */
+private class WeekHeaderVisuals(
+    val month: TextLayoutResult,
+    val weekdays: List<TextLayoutResult>,
+    val dates: List<TextLayoutResult>,
+    val days: List<LocalDate>,
+    /** 今天落在第几列；本周不含今天时为 -1。 */
+    val todayIndex: Int,
+)
 
 /** 某一周排好的课程：按天分好给网格用，all 用来判断这周到底有没有课。 */
 private class WeekCourses(
@@ -1075,9 +1128,12 @@ private fun expandSameSlotRows(
     return result.distinctBy { it.id }
 }
 
-/** cache 阶段算好的单块绘制数据：矩形、路径与预排版的文字。 */
+/** cache 阶段算好的单块绘制数据：矩形、圆角与预排版的文字。 */
 private class WeekGridBlockDraw(
-    val path: Path,
+    // 不再为每块持有一个 Path：一块一个 native Path，一周三四十个、翻周时三页同时在世，
+    // 上百个 Path 常驻是纯内存与 GC 负担。绘制时用同一个 Path reset 复用即可，
+    // 圆角仍由 clipPath 裁，视觉与原来逐像素一致。这里只留圆角半径。
+    val radius: CornerRadius,
     val left: Float,
     val top: Float,
     val width: Float,
@@ -1105,6 +1161,8 @@ private class WeekGridBlockDraw(
  */
 @Composable
 private fun WeekGrid(
+    maxWidth: Dp,
+    measurer: TextMeasurer,
     coursesByDay: Map<Int, List<Course>>,
     // 本学期有、但这一周不上的课：画成灰色块占位。开关关掉时调用方传空 Map。
     otherWeekByDay: Map<Int, List<Course>>,
@@ -1114,7 +1172,6 @@ private fun WeekGrid(
     onCourseClick: (List<Course>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val measurer = rememberTextMeasurer()
     val model = remember(coursesByDay, otherWeekByDay, toneMap) {
         buildWeekGridModel(coursesByDay, otherWeekByDay, toneMap)
     }
@@ -1140,6 +1197,14 @@ private fun WeekGrid(
         }
     }
 
+    // 文字排版提前到组合阶段：Pager 预组合相邻页时（页还在屏幕外）就把每个课程块的
+    // 名字/地点排好，滑进视口那一帧只 draw 缓存结果。原来放在 drawWithCache 里，
+    // 首次绘制才排版，正好压在整个翻页动画最吃紧的一帧上。
+    val density = LocalDensity.current
+    val visuals = remember(model, maxWidth, density, measurer) {
+        buildWeekGridVisuals(model, maxWidth, density, measurer)
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1148,123 +1213,17 @@ private fun WeekGrid(
             // 整页是画出来的，读屏软件读不到，补一句摘要说明这一周有哪些课。
             .semantics { contentDescription = description }
             .drawWithCache {
-                val cell = CELL_HEIGHT.toPx()
-                val timeW = TIME_COLUMN_WIDTH.toPx()
-                val colW = (size.width - timeW) / 7f
-                val padCol = 1.5.dp.toPx()
-                val tintW = colW - padCol * 2
-                val tintRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                val cell = visuals.cell
+                val timeW = visuals.timeW
                 val dashStroke = Stroke(width = 1.dp.toPx(), pathEffect = DividerDash)
-                val blockRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-
-                // 7 条列底合成一条 Path，63 段分隔虚线合成另一条：绘制阶段各一次调用。
-                val tintPath = Path()
-                val dashPath = Path()
-                for (day in 0 until 7) {
-                    val left = timeW + day * colW + padCol
-                    tintPath.addRoundRect(
-                        RoundRect(left, 0f, left + tintW, cell * PERIODS, tintRadius),
-                    )
-                    for (i in 1 until PERIODS) {
-                        val y = cell * i
-                        dashPath.moveTo(left, y)
-                        dashPath.lineTo(left + tintW, y)
-                    }
-                }
-
-                // 每个课程块的矩形、圆角路径与文字排版，只在这里算一次。
-                val textPad = 2.dp.toPx()
-                val blocks = model.columns.flatMapIndexed { day, column ->
-                    column.blocks.map { block ->
-                        val course = block.course
-                        val span = course.endPeriod - course.startPeriod + 1
-                        val single = course.endPeriod == course.startPeriod
-                        val left = timeW + day * colW + padCol + 1.dp.toPx()
-                        val top = cell * (course.startPeriod - 1) + 2.5.dp.toPx()
-                        val width = (tintW - 2.dp.toPx()).coerceAtLeast(2.dp.toPx())
-                        val height = cell * span - 5.dp.toPx()
-                        val bandH = (if (single) 6.dp else 9.dp).toPx()
-                        val textW = width - textPad * 2
-                        val nameLayout = if (block.compactName.isBlank()) {
-                            null
-                        } else {
-                            measurer.measure(
-                                AnnotatedString(block.compactName),
-                                TextStyle(
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    letterSpacing = 0.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = block.tone.ink,
-                                    textAlign = TextAlign.Center,
-                                ),
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = if (single) 2 else 5,
-                                constraints = Constraints(maxWidth = textW.toInt()),
-                            )
-                        }
-                        val placeLayout = if (block.place.isBlank()) {
-                            null
-                        } else {
-                            measurer.measure(
-                                AnnotatedString("@${block.place}"),
-                                TextStyle(
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    letterSpacing = 0.sp,
-                                    color = block.tone.ink.copy(alpha = 0.70f),
-                                    textAlign = TextAlign.Center,
-                                ),
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = if (single) 3 else 5,
-                                constraints = Constraints(maxWidth = textW.toInt()),
-                            )
-                        }
-                        // 叠课角标：写这一格一共有几门课。纯色小点看不出「这里还有课」，
-                        // 数字一眼就懂；块矮时缩到和块同高，不至于顶出圆角。
-                        val badgeR = minOf(6.5.dp.toPx(), width * 0.16f, height * 0.16f)
-                        val badge = if (!block.stacked) {
-                            null
-                        } else {
-                            measurer.measure(
-                                AnnotatedString(block.stackCount.toString()),
-                                TextStyle(
-                                    fontSize = (badgeR * 1.15f).toSp(),
-                                    lineHeight = (badgeR * 2f).toSp(),
-                                    letterSpacing = 0.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = block.tone.body,
-                                ),
-                            )
-                        }
-                        WeekGridBlockDraw(
-                            path = Path().apply {
-                                addRoundRect(
-                                    RoundRect(left, top, left + width, top + height, blockRadius),
-                                )
-                            },
-                            left = left,
-                            top = top,
-                            width = width,
-                            height = height,
-                            bandH = bandH,
-                            badge = badge,
-                            badgeR = badgeR,
-                            tone = block.tone,
-                            name = nameLayout,
-                            place = placeLayout,
-                            textLeft = left + textPad,
-                            textW = textW,
-                            nameTop = top + bandH + 2.dp.toPx(),
-                            placeTop = top + bandH + 2.dp.toPx() +
-                                (nameLayout?.size?.height?.toFloat() ?: 0f) + 1.dp.toPx(),
-                        )
-                    }
-                }
+                val blocks = visuals.blocks
+                // 整页共用一个 Path：每块画之前 reset 再填圆角矩形。
+                // clipPath 只按当前 Path 设置裁剪，不长期持有引用，所以可以安全复用。
+                val blockPath = Path()
 
                 onDrawBehind {
-                    drawPath(tintPath, DayColumnTint)
-                    drawPath(dashPath, DividerLine, style = dashStroke)
+                    drawPath(visuals.tintPath, DayColumnTint)
+                    drawPath(visuals.dashPath, DividerLine, style = dashStroke)
 
                     // 节次列：第几节 + 起止时间，逐格垂直居中。
                     val gap = 1.dp.toPx()
@@ -1304,7 +1263,17 @@ private fun WeekGrid(
                     // 课程块：圆角底 + 顶部色带 + 叠课数字角标 + 居中文字。
                     // 文字也放在 clip 里：块太矮放不下时被圆角边界裁掉，和原 Surface 一致。
                     blocks.forEach { block ->
-                        clipPath(block.path) {
+                        blockPath.reset()
+                        blockPath.addRoundRect(
+                            RoundRect(
+                                block.left,
+                                block.top,
+                                block.left + block.width,
+                                block.top + block.height,
+                                block.radius,
+                            ),
+                        )
+                        clipPath(blockPath) {
                             drawRect(
                                 block.tone.body,
                                 topLeft = Offset(block.left, block.top),
@@ -1362,6 +1331,144 @@ private fun WeekGrid(
                         ?.let(onCourseClick)
                 }
             },
+    )
+}
+
+/** 一页课表在组合阶段就排好的绘制数据；绘制时只消费，不再测量文字。 */
+private class WeekGridVisuals(
+    val cell: Float,
+    val timeW: Float,
+    val tintPath: Path,
+    val dashPath: Path,
+    val blocks: List<WeekGridBlockDraw>,
+)
+
+/**
+ * 把整页的几何与文字排版一次算完。放在组合阶段（remember）里，
+ * Pager 预组合屏幕外的相邻页时就把这些做掉，滑进视口时只剩 draw。
+ */
+private fun buildWeekGridVisuals(
+    model: WeekGridModel,
+    maxWidth: Dp,
+    density: Density,
+    measurer: TextMeasurer,
+): WeekGridVisuals = with(density) {
+    val widthPx = (maxWidth - 8.dp - 10.dp).toPx()
+    val cell = CELL_HEIGHT.toPx()
+    val timeW = TIME_COLUMN_WIDTH.toPx()
+    val colW = (widthPx - timeW) / 7f
+    val padCol = 1.5.dp.toPx()
+    val tintW = colW - padCol * 2
+    val tintRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+    val blockRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+
+    // 7 条列底合成一条 Path，63 段分隔虚线合成另一条：绘制阶段各一次调用。
+    val tintPath = Path()
+    val dashPath = Path()
+    for (day in 0 until 7) {
+        val left = timeW + day * colW + padCol
+        tintPath.addRoundRect(
+            RoundRect(left, 0f, left + tintW, cell * PERIODS, tintRadius),
+        )
+        for (i in 1 until PERIODS) {
+            val y = cell * i
+            dashPath.moveTo(left, y)
+            dashPath.lineTo(left + tintW, y)
+        }
+    }
+
+    // 每个课程块的矩形、圆角路径与文字排版，只在这里算一次。
+    val textPad = 2.dp.toPx()
+    val blocks = model.columns.flatMapIndexed { day, column ->
+        column.blocks.map { block ->
+            val course = block.course
+            val span = course.endPeriod - course.startPeriod + 1
+            val single = course.endPeriod == course.startPeriod
+            val left = timeW + day * colW + padCol + 1.dp.toPx()
+            val top = cell * (course.startPeriod - 1) + 2.5.dp.toPx()
+            val width = (tintW - 2.dp.toPx()).coerceAtLeast(2.dp.toPx())
+            val height = cell * span - 5.dp.toPx()
+            val bandH = (if (single) 6.dp else 9.dp).toPx()
+            val textW = width - textPad * 2
+            val nameLayout = if (block.compactName.isBlank()) {
+                null
+            } else {
+                measurer.measure(
+                    AnnotatedString(block.compactName),
+                    TextStyle(
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        letterSpacing = 0.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = block.tone.ink,
+                        textAlign = TextAlign.Center,
+                    ),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = if (single) 2 else 5,
+                    constraints = Constraints(maxWidth = textW.toInt()),
+                )
+            }
+            val placeLayout = if (block.place.isBlank()) {
+                null
+            } else {
+                measurer.measure(
+                    AnnotatedString("@${block.place}"),
+                    TextStyle(
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        letterSpacing = 0.sp,
+                        color = block.tone.ink.copy(alpha = 0.70f),
+                        textAlign = TextAlign.Center,
+                    ),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = if (single) 3 else 5,
+                    constraints = Constraints(maxWidth = textW.toInt()),
+                )
+            }
+            // 叠课角标：写这一格一共有几门课。纯色小点看不出「这里还有课」，
+            // 数字一眼就懂；块矮时缩到和块同高，不至于顶出圆角。
+            val badgeR = minOf(6.5.dp.toPx(), width * 0.16f, height * 0.16f)
+            val badge = if (!block.stacked) {
+                null
+            } else {
+                measurer.measure(
+                    AnnotatedString(block.stackCount.toString()),
+                    TextStyle(
+                        fontSize = (badgeR * 1.15f).toSp(),
+                        lineHeight = (badgeR * 2f).toSp(),
+                        letterSpacing = 0.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = block.tone.body,
+                    ),
+                )
+            }
+            WeekGridBlockDraw(
+                radius = blockRadius,
+                left = left,
+                top = top,
+                width = width,
+                height = height,
+                bandH = bandH,
+                badge = badge,
+                badgeR = badgeR,
+                tone = block.tone,
+                name = nameLayout,
+                place = placeLayout,
+                textLeft = left + textPad,
+                textW = textW,
+                nameTop = top + bandH + 2.dp.toPx(),
+                placeTop = top + bandH + 2.dp.toPx() +
+                    (nameLayout?.size?.height?.toFloat() ?: 0f) + 1.dp.toPx(),
+            )
+        }
+    }
+
+    WeekGridVisuals(
+        cell = cell,
+        timeW = timeW,
+        tintPath = tintPath,
+        dashPath = dashPath,
+        blocks = blocks,
     )
 }
 

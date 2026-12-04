@@ -63,7 +63,7 @@ private val GROUP_GAP = 16.dp
 private val CLASS_MINUTE_OPTIONS = listOf(5, 10, 15, 20, 30)
 
 /**
- * 消息与提醒：上课提醒从这里统一配置。
+ * 课程提醒：上课提醒从这里统一配置。
  *
  * 版式参考主流课表 App：通栏白底分组 + 组间灰缝 + 组内细分割线；
  * 标题下方一行灰色说明，右侧开关；「提醒时间」行右侧显示当前值与箭头。
@@ -115,7 +115,7 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PageTopBar(title = "消息与提醒", onBack = onBack)
+        PageTopBar(title = "课程提醒", onBack = onBack)
 
         LazyColumn(
             modifier = Modifier

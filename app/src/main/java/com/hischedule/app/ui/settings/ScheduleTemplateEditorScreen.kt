@@ -164,11 +164,17 @@ fun ScheduleTemplateEditorScreen(
                     } else {
                         TemplateNameRow(name) { name = it }
                     }
-                    EditorValueRow("设置每节课上课时长", "$classMinutes 分钟", enabled = !locked) {
+                    EditorValueRow(
+                        "每节课时长", "$classMinutes 分钟",
+                        enabled = !locked, valueColor = TextSecondary,
+                    ) {
                         focusManager.clearFocus()
                         durationSheet = true
                     }
-                    EditorValueRow("课间休息时长", "$breakMinutes 分钟", enabled = !locked) {
+                    EditorValueRow(
+                        "课间休息时长", "$breakMinutes 分钟",
+                        enabled = !locked, valueColor = TextSecondary,
+                    ) {
                         focusManager.clearFocus()
                         durationSheet = false
                     }
@@ -211,9 +217,10 @@ fun ScheduleTemplateEditorScreen(
                         groupIndices(groupSizes, group.index).forEach { index ->
                             val slot = periods[index]
                             EditorValueRow(
-                                title = "第${slot.period}节课",
+                                title = "第${slot.period}节",
                                 value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
                                 enabled = !locked,
+                                valueColor = TextSecondary,
                             ) {
                                 focusManager.clearFocus()
                                 editingIndex = index
@@ -248,7 +255,7 @@ fun ScheduleTemplateEditorScreen(
     if (target != null && target < periods.size) {
         val slot = periods[target]
         TimeWheelSheet(
-            title = "第${slot.period}节课时间",
+            title = "第${slot.period}节时间",
             initialStart = slot.start,
             initialEnd = slot.end,
             onDismiss = { editingIndex = null },
@@ -265,8 +272,8 @@ fun ScheduleTemplateEditorScreen(
 }
 
 /**
- * 节次时间滚轮面板：上面一组「开始」滚轮（时 / 分），下面一组「结束」滚轮，
- * 同屏一次改完，不再分两轮弹窗。确认时由调用方负责把结束收敛到开始之后。
+ * 节次时间滚轮面板：开始和结束各两列纯数字滚轮同排（08 : 10 - 08 : 55），
+ * 一屏一次改完。确认时由调用方负责把结束收敛到开始之后。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -283,8 +290,9 @@ private fun TimeWheelSheet(
     var endHour by remember { mutableIntStateOf(initialEnd.hour) }
     var endMinute by remember { mutableIntStateOf(initialEnd.minute) }
 
-    val hours = remember { (0..23).toList() }
-    val minutes = remember { (0..59).toList() }
+    // 滚轮只显示两位纯数字（08 : 10），时分之间用冒号，起止之间用短横线。
+    val hours = remember { (0..23).map { it.toString().padStart(2, '0') } }
+    val minutes = remember { (0..59).map { it.toString().padStart(2, '0') } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -308,7 +316,7 @@ private fun TimeWheelSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            WheelSectionLabel("开始")
+            // 开始 / 结束并排：08 : 10 - 08 : 55，时分之间冒号，起止之间短横线。
             WheelFrame(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -316,36 +324,41 @@ private fun TimeWheelSheet(
                 itemHeight = 46.dp,
             ) {
                 WheelColumn(
-                    values = hours.map { "$it 时" },
+                    values = hours,
                     initialIndex = startHour,
                     onSelect = { startHour = it },
                     modifier = Modifier.weight(1f),
                 )
+                Text(
+                    text = ":",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextSecondary,
+                )
                 WheelColumn(
-                    values = minutes.map { "$it 分" },
+                    values = minutes,
                     initialIndex = startMinute,
                     onSelect = { startMinute = it },
                     modifier = Modifier.weight(1f),
                 )
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            WheelSectionLabel("结束")
-            WheelFrame(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                itemHeight = 46.dp,
-            ) {
+                Text(
+                    text = "-",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
                 WheelColumn(
-                    values = hours.map { "$it 时" },
+                    values = hours,
                     initialIndex = endHour,
                     onSelect = { endHour = it },
                     modifier = Modifier.weight(1f),
                 )
+                Text(
+                    text = ":",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextSecondary,
+                )
                 WheelColumn(
-                    values = minutes.map { "$it 分" },
+                    values = minutes,
                     initialIndex = endMinute,
                     onSelect = { endMinute = it },
                     modifier = Modifier.weight(1f),
@@ -353,17 +366,6 @@ private fun TimeWheelSheet(
             }
         }
     }
-}
-
-/** 面板里每组滚轮上方的小标签：浅灰小字，标明这组是开始还是结束。 */
-@Composable
-private fun WheelSectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = TextPrimary,
-        modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
-    )
 }
 
 /** 分组边界由各组自己的节数决定，不再写死「上午1-4 / 下午5-8 / 晚上9-」。 */
@@ -418,6 +420,7 @@ private fun EditorValueRow(
     title: String,
     value: String,
     enabled: Boolean = true,
+    valueColor: Color = TextPrimary,
     onClick: () -> Unit,
 ) {
     Row(
@@ -428,8 +431,7 @@ private fun EditorValueRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-        // 页面上「修改时间」相关的值一律黑色：灰色像禁用项，其实它们都是可点的现行值。
-        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = valueColor)
     }
 }
 

@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -269,7 +270,10 @@ fun AddCourseScreen(
     // 每个时段都得选好周次和节数才能存：空周次的课保存后任何一周都不显示，
     // 没选节数的时段则连「哪天上课」都没有。
     // 不要求已有学期：还没导入课表时也能手动添加，保存时由 ViewModel 自动建兜底学期。
-    val canSave = name.isNotBlank() && slots.isNotEmpty() &&
+    // 详情卡进来时可以把当前时段删掉，剩下的隐藏时段仍要原样带回，
+    // 所以表单空了但还有别的时段时也允许保存（manual 添加仍要求至少一个时段）。
+    val canSave = name.isNotBlank() &&
+        (slots.isNotEmpty() || hiddenRows.isNotEmpty()) &&
         slots.all { !it.isUnset && it.weeksExpr.isNotBlank() }
 
     fun saveNow() {
@@ -344,11 +348,17 @@ fun AddCourseScreen(
                     value = name,
                     onValueChange = { name = it },
                     placeholder = "请输入添加的课程名称",
-                    modifier = Modifier.weight(1f),
+                    valueColor = TextSecondary,
+                    // 聚焦输入框（键盘弹起）就收起候选，和展开候选先收键盘互为反向。
+                    modifier = Modifier.weight(1f).onFocusChanged {
+                        if (it.isFocused) showNameHints = false
+                    },
                 )
                 HintArrow(expanded = showNameHints) {
                     showNameHints = !showNameHints
                     if (showNameHints) {
+                        // 展开已有课程候选就收键盘：用户点箭头是去选，不是继续打字。
+                        closeIme()
                         locationHintsFor = null
                         teacherHintsFor = null
                     }
@@ -370,7 +380,8 @@ fun AddCourseScreen(
             GroupDivider()
             Spacer(Modifier.height(12.dp))
 
-            // 每个时段一块：时段头 + 周期 / 节数 / 教室 / 老师，块之间一条分割线。
+            // 每个时段一块：周期 / 节数 / 教室 / 老师，块之间一条分割线。
+            // 只有一段时不需要「时段1」这种编号，整块时段头都不画。
             slots.forEachIndexed { index, slot ->
                 if (index > 0) {
                     Spacer(Modifier.height(12.dp))
@@ -378,50 +389,47 @@ fun AddCourseScreen(
                     Spacer(Modifier.height(12.dp))
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
-                        // 时段头高度定死：删除胶囊比文字行高，只有一段时又没胶囊。
-                        // 不定死的话，第二个时段一出现，时段1 的标题行会被撑高 2dp，
-                        // 整块跟着往下挪——看起来像「加时段把时段1 挤变形了」。
-                        .heightIn(min = SLOT_HEADER_HEIGHT),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "时段${slotNumbers.getOrElse(index) { index + 1 }}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = TextSecondary,
-                    )
-                    // 这门课其实有好几段，这里只放一段：把总数说出来，
-                    // 免得以为其他时段被删了。
-                    if (hiddenRows.isNotEmpty()) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "共${hiddenRows.size + slots.size}段",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 11.sp,
-                            color = TextSecondary.copy(alpha = 0.7f),
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    // 至少要留一个时段：只剩一段时不显示删除入口。
-                    // 但右端这块位置无论有没有胶囊都先占好（宽高固定），
-                    // 这样加时段前后，时段1 的标题行尺寸、右边的留白完全一样，
-                    // 不会因为多出一个胶囊就把整行挤窄或撑高。
-                    Box(
-                        modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
-                        contentAlignment = Alignment.CenterEnd,
+                // 多段（或编辑时只展示一段、其余被折叠）才需要时段头。
+                if (slots.size > 1 || hiddenRows.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                            // 时段头高度定死：删除胶囊比文字行高，多段时每行的标题高度一致。
+                            .heightIn(min = SLOT_HEADER_HEIGHT),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (slots.size > 1) {
-                            SlotDeletePill(
-                                onClick = {
-                                    closeIme()
-                                    // 先确认再删：删除不可顺手就来。
-                                    pendingDeleteSlot = index
+                        // 详情卡进来的课程只展示点中的那一段，标成「当前时段」而不说它是第几段；
+                        // 手动添课的多段编号不变，详情卡里另加的时段也不冒充「当前」。
+                        val showSlotLabel = editingCourse == null || slotIds.getOrNull(index) == editingId
+                        if (showSlotLabel) {
+                            Text(
+                                text = if (editingCourse == null) {
+                                    "时段${slotNumbers.getOrElse(index) { index + 1 }}"
+                                } else {
+                                    "当前时段"
                                 },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = TextSecondary,
                             )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        // 只留一段时不给删（那该用「删除课程」）；详情卡模式下隐藏的时段也算在内，
+                        // 所以当前这段即使表单里只有它一个也能删。右端占位保证行宽行高一致。
+                        Box(
+                            modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            if (slots.size + hiddenRows.size > 1) {
+                                SlotDeletePill(
+                                    onClick = {
+                                        closeIme()
+                                        // 先确认再删：删除不可顺手就来。
+                                        pendingDeleteSlot = index
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -437,7 +445,7 @@ fun AddCourseScreen(
                         text = if (slot.weeksExpr.isBlank()) "请选择课程周期"
                         else WeekExpression.display(slot.weeksExpr, totalWeeks),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (slot.weeksExpr.isBlank()) TextSecondary else TextPrimary,
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
@@ -452,7 +460,7 @@ fun AddCourseScreen(
                     Text(
                         text = if (slot.isUnset) "请选择课程节数" else slot.label(),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (slot.isUnset) TextSecondary else TextPrimary,
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
@@ -464,12 +472,18 @@ fun AddCourseScreen(
                         value = slot.location,
                         onValueChange = { slots[index] = slots[index].copy(location = it) },
                         placeholder = "请输入教室地点",
-                        modifier = Modifier.weight(1f),
+                        valueColor = TextSecondary,
+                        modifier = Modifier.weight(1f).onFocusChanged {
+                            if (it.isFocused) locationHintsFor = null
+                        },
                     )
                     // 箭头常驻：课表里还没有地点时也要能点开，展开后给一句「直接输入即可」。
                     HintArrow(expanded = locationHintsFor == index) {
                         locationHintsFor = if (locationHintsFor == index) null else index
-                        if (locationHintsFor != null) teacherHintsFor = null
+                        if (locationHintsFor != null) {
+                            closeIme()
+                            teacherHintsFor = null
+                        }
                     }
                 }
                 if (locationHintsFor == index) {
@@ -489,12 +503,18 @@ fun AddCourseScreen(
                         value = slot.teacher,
                         onValueChange = { slots[index] = slots[index].copy(teacher = it) },
                         placeholder = "请输入任课老师",
+                        valueColor = TextSecondary,
                         imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).onFocusChanged {
+                            if (it.isFocused) teacherHintsFor = null
+                        },
                     )
                     HintArrow(expanded = teacherHintsFor == index) {
                         teacherHintsFor = if (teacherHintsFor == index) null else index
-                        if (teacherHintsFor != null) locationHintsFor = null
+                        if (teacherHintsFor != null) {
+                            closeIme()
+                            locationHintsFor = null
+                        }
                     }
                 }
                 if (teacherHintsFor == index) {
@@ -510,14 +530,16 @@ fun AddCourseScreen(
                 }
             }
 
-            // 修改模式也能加时段：一门课的多个上课时间在保存时一次性对齐落库。
-            AddSlotBanner(onClick = {
-                closeIme()
-                slots.add(TimeSlot())
-                slotIds.add(null)
-                // 新段的序号接在整门课最后一段之后，不会和没展示的段撞号。
-                slotNumbers.add(maxOf(slotNumbers.maxOrNull() ?: 0, editingRows.size) + 1)
-            })
+            // 只有手动添课页能继续加时段；详情卡进来的修改页只管当前这一段，
+            // 其余同名时段原样带回，不再提供「添加新时段」入口。
+            if (editingCourse == null) {
+                AddSlotBanner(onClick = {
+                    closeIme()
+                    slots.add(TimeSlot())
+                    slotIds.add(null)
+                    slotNumbers.add(maxOf(slotNumbers.maxOrNull() ?: 0, editingRows.size) + 1)
+                })
+            }
 
             if (editingCourse != null) {
                 Spacer(Modifier.height(24.dp))
@@ -613,7 +635,7 @@ fun AddCourseScreen(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp)) {
                     Text(
-                        text = "删除时段${index + 1}？",
+                        text = if (editingCourse != null) "删除这个时段？" else "删除时段${index + 1}？",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -631,6 +653,9 @@ fun AddCourseScreen(
                             slots.removeAt(index)
                             slotIds.removeAt(index)
                             slotNumbers.removeAt(index)
+                            // 修改页删完时段直接落库退出，不用再手动点右上角保存。
+                            // 手动添课页仍只从表单移除，留在本页继续编辑。
+                            if (editingCourse != null) saveNow()
                         },
                     )
                 }
@@ -843,8 +868,8 @@ private fun DeleteCourseButton(onClick: () -> Unit) {
 }
 
 /**
- * 「增加上课时间」按钮：整行居中的圆形加号钮（白底 + 描边 + 投影），
- * 点一下在表单末尾多出一个时段块。
+ * 「添加上课时段」按钮：和「更改」「使用」同语言的白底描边胶囊，居中放一行文字。
+ * 去掉了原来圆形按钮的投影，视觉上和扁平的表单卡片连成一体。
  */
 @Composable
 private fun AddSlotBanner(onClick: () -> Unit) {
@@ -858,14 +883,23 @@ private fun AddSlotBanner(onClick: () -> Unit) {
             color = Color.White,
             contentColor = TextPrimary,
             border = BorderStroke(1.dp, Divider),
-            shadowElevation = 2.dp,
-            modifier = Modifier.size(48.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = "增加上课时间",
-                    modifier = Modifier.size(24.dp),
+                    contentDescription = null,
+                    tint = TextPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "添加上课时段",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
                 )
             }
         }

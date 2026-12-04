@@ -35,6 +35,20 @@ object CourseReminder {
     private const val CHANNEL_ID = "course_reminder_v2"
     private const val LEGACY_CHANNEL_ID = "course_reminder"
     private val VIBRATION_PATTERN = longArrayOf(0, 400)
+
+    /**
+     * 课程提醒的实际震感（0916 线性马达调校）：两下短促的「哒—哒」，
+     * 55ms + 110ms 停顿 + 55ms，末尾 8ms 用 0 振幅主动刹车。
+     * 原来的 400ms 单一长振在 LRA 上又闷又拖尾，改成节奏感更接近系统通知。
+     *
+     * VIBRATION_PATTERN 保持 400ms 不动：ColorOS 要看渠道/通知里的 vibrate 字段
+     * 才把这条通知当成「会震动的通知」，那一层不能碰；实际震感由这里接管。
+     */
+    private val REMINDER_EFFECT = VibrationEffect.createWaveform(
+        longArrayOf(0L, 55L, 110L, 55L, 8L),
+        intArrayOf(0, 200, 0, 255, 0),
+        -1,
+    )
     private const val ACTION_REMIND = "com.hischedule.app.REMIND"
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY = "body"
@@ -275,7 +289,7 @@ object CourseReminder {
      *
      * 渠道的震动在国内 ROM 上不可靠：ColorOS 实测通知能弹、声音有，但系统就是不给震动
      * （渠道 mVibrationEnabled=true、通知 isNoisy=true 依然如此）。所以这里直接调 Vibrator，
-     * 保证和别的 App 一样有一下明显的震动；静音模式不震，跟着用户铃声设置走。
+     * 用 [REMINDER_EFFECT] 给出两段清晰的震感；静音模式不震，跟着用户铃声设置走。
      */
     private fun vibrate(context: Context) {
         val audio = context.getSystemService(AudioManager::class.java)
@@ -285,7 +299,7 @@ object CourseReminder {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         runCatching {
-            val effect = VibrationEffect.createWaveform(VIBRATION_PATTERN, -1)
+            val effect = REMINDER_EFFECT
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 context.getSystemService(VibratorManager::class.java)?.defaultVibrator?.vibrate(effect, attrs)
             } else {

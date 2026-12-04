@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -77,14 +78,16 @@ fun InlineTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
     // 提示语与「请选择课程周期」这类选择行的空态字同用 TextSecondary，整页灰字只有一种色。
-    placeholderColor: androidx.compose.ui.graphics.Color = com.hischedule.app.ui.theme.TextSecondary,
+    placeholderColor: Color = com.hischedule.app.ui.theme.TextSecondary,
+    // 输入文字色：默认跟随主题黑色，手动添课页传 TextSecondary 让填好的值也保持灰字。
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(
-            color = MaterialTheme.colorScheme.onSurface,
+            color = valueColor,
             textAlign = TextAlign.End,
         ),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),

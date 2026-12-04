@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     ScheduleViewModel(ScheduleRepository.get(context.applicationContext))
                 }
 
-                // 通知权限不再开机就申请：默认关闭课前提醒，等用户在「消息与提醒」里
+                // 通知权限不再开机就申请：默认关闭课前提醒，等用户在「课程提醒」里
                 // 手动打开开关时再申请，没权限就不排闹钟（见 CourseReminder.schedule）。
 
                 AppRoot(vm)

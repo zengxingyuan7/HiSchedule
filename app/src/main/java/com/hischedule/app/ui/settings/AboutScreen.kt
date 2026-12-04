@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,14 +22,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import com.hischedule.app.ui.components.AppSwitch
+import com.hischedule.app.ui.components.AnimatedPopupMenu
+import com.hischedule.app.ui.theme.InteractionPale
+import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.hischedule.app.R
 import com.hischedule.app.domain.UpdateChannel
-import com.hischedule.app.glass.rememberGlassHaptics
 import com.hischedule.app.update.Updater
 import com.hischedule.app.update.UpdateAvailableDialog
 import com.hischedule.app.update.UpdateDownloadManager
@@ -64,18 +69,18 @@ import com.hischedule.app.ui.components.PillButton
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.SurfaceLow
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 组间灰缝宽度，与「消息与提醒」一致。 */
+/** 组间灰缝宽度，与「课程提醒」一致。 */
 private val GROUP_GAP = 16.dp
 
 /**
- * 关于页：与「消息与提醒」同一套版式——PageTopBar + 通栏白底分组 + 组内细分割线。
+ * 关于页：与「课程提醒」同一套版式——PageTopBar + 通栏白底分组 + 组内细分割线。
  *
- * 顶部居中放图标和名字，下面两张白底分组：第一组是版本号 + 自动检测更新开关；
+ * 顶部居中放图标和名字，名字下方是版本号胶囊；下面两张白底分组：第一组是自动检测更新开关；
  * GitHub 项目地址单独一组，点击直达仓库主页。
  * 「检查更新」按钮保留在顶部：真实请求 GitHub Releases，弹更新卡片。
  */
@@ -156,7 +161,6 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             item {
                 Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
                     Column {
-                        PlainRow(title = "版本", value = "v$versionLabel")
                         SwitchRow(
                             title = "自动检测更新",
                             checked = settings.autoCheckUpdate,
@@ -170,7 +174,7 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 }
             }
 
-            // GitHub 项目地址：点击直达仓库主页，看源码 / 提 Issue / 下载 Release。
+            // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
             item {
                 Surface(
                     color = Color.White,
@@ -178,38 +182,19 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                         .fillMaxWidth()
                         .clickable { openUrl(context, Updater.REPO_URL) },
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Github",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = Color(0xFFB8BEC7),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    LinkRow(title = "项目", value = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}")
+                }
+            }
+
+            // 问题反馈：直达仓库 Issues，报错 / 提需求都在这里，不需要另开渠道。
+            item {
+                Surface(
+                    color = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openUrl(context, "${Updater.REPO_URL}/issues") },
+                ) {
+                    LinkRow(title = "问题反馈", value = "GitHub Issues")
                 }
             }
         }
@@ -276,7 +261,7 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     }
 }
 
-/** 顶部居中的图标 + 名字 + 检查更新按钮；不再放版本与「本地优先」胶囊。 */
+/** 顶部居中的图标 + 名字 + 版本号胶囊 + 检查更新按钮。 */
 @Composable
 private fun HeroBlock(
     version: String,
@@ -333,7 +318,21 @@ private fun HeroBlock(
             letterSpacing = (-0.2).sp,
             color = TextPrimary,
         )
-        Spacer(Modifier.height(5.dp))
+        // 版本号从设置分组挪到名字正下方：黑底白字胶囊，和「更改」「使用」等胶囊同款。
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            shape = CircleShape,
+            color = InteractionInk,
+        ) {
+            Text(
+                text = "v$version",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         // 一行 slogan：说清这是个什么软件，灰色小字不抢名字的风头。
         Text(
             text = "简洁无广告的校园课表",
@@ -436,31 +435,7 @@ private fun HeroBlock(
     }
 }
 
-/** 只读行：左标题右灰值，不带图标——和「消息与提醒」的 ValueRow 同款。 */
-@Composable
-private fun PlainRow(title: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = TextPrimary,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-        )
-    }
-}
-
-/** 开关行：单行规格与 PlainRow 完全一致（56dp 高、左右 20dp），只多一个右侧开关。 */
+/** 开关行：56dp 高、左右 20dp，右侧是开关本体。 */
 @Composable
 private fun SwitchRow(
     title: String,
@@ -491,18 +466,127 @@ private fun SwitchRow(
 }
 
 /**
- * 更新通道行：左侧标题，右侧两段式选择器。
+ * 更新渠道行：左侧标题，右侧显示当前渠道，只点右侧的版本文字 + 上下三角弹出菜单二选一。
  *
- * 用分段选择而不是开关：「正式 / 预发布」是二选一的并列关系，不是开关那种「有/无」，
- * 开关会把预发布说成「附加能力」，而它其实是另一条并列的通道。
+ * 菜单式比按钮式分段选择器更轻：平时只占一行文字，展开才列出「正式版 / 预览版」，
+ * 选中项右侧打勾，和课表页的下拉菜单是同一套白底圆角浮层。
  */
 @Composable
 private fun ChannelRow(
     channel: UpdateChannel,
     onSelect: (UpdateChannel) -> Unit,
 ) {
-    val haptics = rememberGlassHaptics()
+    var expanded by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    // 点开菜单后 Popup 立即抢走焦点，按压态会瞬间结束、灰胶囊来不及看清。
+    // 用独立的高亮状态在点击后保持一小段时间，确保反馈真的看得见。
+    var highlight by remember { mutableStateOf(false) }
+    LaunchedEffect(highlight) {
+        if (highlight) {
+            delay(160)
+            highlight = false
+        }
+    }
 
+    Box(modifier = Modifier.fillMaxWidth().height(48.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "更新渠道",
+                style = MaterialTheme.typography.bodyLarge,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            // 只有右侧「版本文字 + 上下三角」这一小块可点开菜单，点左侧标题不响应。
+            // 按下/点击后包一层灰胶囊反馈（无涟漪，避免和背景色叠加闪两下）：
+            // 灰色和课表菜单项统一用 InteractionPale，并用 highlight 覆盖「弹窗抢焦点」的瞬间。
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (pressed || highlight) InteractionPale else Color.Transparent)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                    ) {
+                        highlight = true
+                        expanded = true
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = channelLabel(channel),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.width(2.dp))
+                // UnfoldMore 本身就是紧挨着的上下双三角，比单独叠两个箭头更紧凑。
+                Icon(
+                    imageVector = Icons.Filled.UnfoldMore,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        if (expanded) {
+            ChannelMenuPopup(
+                channel = channel,
+                onDismiss = { expanded = false },
+                onSelect = { selected ->
+                    // 震动交给公共菜单统一处理（按下 press + 换行 tick），
+                    // 这里不再 confirm，避免切换渠道时震两次。
+                    if (selected != channel) onSelect(selected)
+                },
+            )
+        }
+    }
+}
+
+/**
+ * 渠道菜单：复用课表页的通用弹出菜单——同一套从点扩散动画 + 拖动跟随灰胶囊 +
+ * 动画收起后才关闭。只有两个三字选项 + 一个勾，卡片收窄到 120dp。
+ */
+@Composable
+private fun ChannelMenuPopup(
+    channel: UpdateChannel,
+    onDismiss: () -> Unit,
+    onSelect: (UpdateChannel) -> Unit,
+) {
+    AnimatedPopupMenu(
+        items = listOf(
+            PopupMenuItem(
+                label = "正式版",
+                checked = channel == UpdateChannel.STABLE,
+                showCheck = true,
+            ) { onSelect(UpdateChannel.STABLE) },
+            PopupMenuItem(
+                label = "预览版",
+                checked = channel == UpdateChannel.PRE_RELEASE,
+                showCheck = true,
+            ) { onSelect(UpdateChannel.PRE_RELEASE) },
+        ),
+        onDismiss = onDismiss,
+        width = 120.dp,
+        offsetY = 46.dp,
+        // 卡片整体左移，抵消这一行的 20dp 右内边距，让菜单右边缘对齐到右侧符号处。
+        offsetX = (-20).dp,
+    )
+}
+
+private fun channelLabel(channel: UpdateChannel): String =
+    if (channel == UpdateChannel.STABLE) "正式版" else "预览版"
+
+/** 外链行：左标题 + 右灰值 + 箭头，供「项目」「问题反馈」共用。 */
+@Composable
+private fun LinkRow(title: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -511,53 +595,28 @@ private fun ChannelRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "更新通道",
+            text = title,
             style = MaterialTheme.typography.bodyLarge,
             color = TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
             modifier = Modifier.weight(1f),
         )
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(SurfaceLow)
-                .padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ChannelSegment("正式版", channel == UpdateChannel.STABLE) {
-                if (channel != UpdateChannel.STABLE) {
-                    haptics.confirm()
-                    onSelect(UpdateChannel.STABLE)
-                }
-            }
-            ChannelSegment("预发布", channel == UpdateChannel.PRE_RELEASE) {
-                if (channel != UpdateChannel.PRE_RELEASE) {
-                    haptics.confirm()
-                    onSelect(UpdateChannel.PRE_RELEASE)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChannelSegment(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) InteractionInk else Color.Transparent)
-            .clickable(
-                interactionSource = null,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = if (selected) Color.White else TextSecondary,
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = Color(0xFFB8BEC7),
+            modifier = Modifier.size(18.dp),
         )
     }
 }

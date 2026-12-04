@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 /**
  * 时长滚轮面板：单列滚轮列出所有分钟档位，滚到哪档点「完成」就是哪档。
  *
- * 时间表编辑页（上课/课间时长）和消息与提醒（课前提前分钟数）共用这一套，
+ * 时间表编辑页（上课/课间时长）和课程提醒（课前提前分钟数）共用这一套，
  * 弹窗、单选框那类 Material 组件在这里没有生存空间。
  */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -161,7 +161,9 @@ fun SettingsScreen(
                     // 用旗子而不是日历：上面「学期管理」已经是日历图标，两枚日历挨在一起分不清。
                     icon = Icons.Outlined.Flag,
                     title = "开学日期",
-                    value = semester?.startDate?.toString() ?: "未设置",
+                    // 显示用中文年月日（2026年9月1日），不暴露 LocalDate 的 2026-09-01 横杠写法。
+                    value = semester?.startDate?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" }
+                        ?: "未设置",
                     onClick = { onOpenStartDate() },
                 )
                 // 周数和开学日一起决定「今天是第几周」：一个定起点，一个定全长。
@@ -194,7 +196,7 @@ fun SettingsScreen(
             }
         }
 
-        // 震动反馈独立成块（与「消息与提醒」同级）：它控制的是全局的触感体验，
+        // 震动反馈独立成块（与「课程提醒」同级）：它控制的是全局的触感体验，
         // 不是课表显示类的小偏好，单独一块更符合它的分量。
         // 震感由 toggleHaptics 自己给（开启响、关闭静音），开关这里不再走通用路径。
         item {
@@ -218,7 +220,7 @@ fun SettingsScreen(
             SettingsGroup {
                 SettingsRow(
                     icon = Icons.Outlined.NotificationsActive,
-                    title = "消息与提醒",
+                    title = "课程提醒",
                     badge = "测试功能",
                     value = notificationSummary,
                     onClick = { onOpenNotifications() },
