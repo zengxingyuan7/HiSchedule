@@ -256,8 +256,13 @@ fun AppRoot(vm: ScheduleViewModel) {
     // 动画收尾后立刻恢复。翻周/滑列表不再跳过——滑动全程保持折射（用户明确要求），
     // 帧率靠别的优化兜住。用状态对象而不是 var：切 tab 的 LaunchedEffect 写它。
     val glassSkipContent = remember { mutableStateOf(false) }
-    // 切 tab 的瞬间置位，等水滴动画（spring stiffness=300 ≈ 400ms 收敛）落定再恢复。
-    // 启动的第一帧不算：那会儿还没有切换可言，别把开屏的玻璃白白变哑 400ms。
+    // 切 tab 的瞬间置位，只覆盖「页面替换那一两帧」，不再按水滴动画时长（≈400ms）去等。
+    // 原因：切 tab 是瞬间替换（alpha / parked 切换，没有过渡动画），页面内容只变一两帧，
+    // 之后完全静止；而 layerBackdrop 只在自己重绘时才重录，静止时不录。所以除了切换那两帧，
+    // 剩下约 390ms 的白录什么也没省，却把 dock 的水滴变成一块「实心」——采样源是纯色背景，
+    // 没有内容可透，用户看到的是「移动过程中不透，落定那一刻突然变透」（用户反馈）。
+    // 120ms ≈ 7 帧，足够覆盖页面替换 + 首帧重组抖动；恢复点落在水滴刚起步的时候，不明显。
+    // 启动的第一帧不算：那会儿还没有切换可言，别把开屏的玻璃白白变哑。
     val firstComposition = remember { mutableStateOf(true) }
     LaunchedEffect(tabIndex) {
         if (firstComposition.value) {
@@ -265,7 +270,7 @@ fun AppRoot(vm: ScheduleViewModel) {
             return@LaunchedEffect
         }
         glassSkipContent.value = true
-        kotlinx.coroutines.delay(400)
+        kotlinx.coroutines.delay(120)
         glassSkipContent.value = false
     }
     // 二级页进出：tab 内容让位/归位，和子页的滑入滑出同一时长、同一条缓动曲线。

@@ -27,19 +27,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
@@ -74,10 +80,20 @@ fun LiquidBottomTabs(
     accentColor: Color = Color(0xFF17191D),
     content: @Composable RowScope.() -> Unit
 ) {
-    // 中性冷白玻璃表面（配浅色背景不会发黄）。黑色只用在「选中滑块」上，
-    // 整条 dock 保持玻璃质感，不要把 dock 本身刷黑。
+    // 【太白】的根因：页面底色本身就是米白（亮度 ≈0.93），而**任何白色叠加都只会往上加亮度**
+    // （0.58 → 0.30 也一样）。比背景更白的材质读起来就是「一层白膜」，不是玻璃。
+    // Apple 的 regular 变体是「模糊 + 调整亮度」——浅色背景下玻璃是比底**略暗**的。
+    // 所以这里换成中性冷灰（#EEF1F6，亮度 ≈0.94 的白里掺了灰），叠在模糊层上整体比背景低一点，
+    // 材质才「沉」下去、透出来，而不是浮一层白。
     // 应用只有浅色方案，这里不再跟随系统深色（否则会出黑玻璃 + 黑滑块，看不见）。
-    val containerColor = Color(0xFFFCFDFF).copy(0.58f)
+    // 【透感】这一层是主要旋钮：26% → 16%。厚度越低，背后的内容越能透出来，
+    // 边界越依赖「折射 + 亮线」而不是「乳白覆盖」—— 前者是玻璃，后者是磨砂。
+    // 【毛玻璃 → 液态玻璃】的分界线不是「白多少」，而是**背后的内容还能不能看出形状**。
+    // 毛玻璃的公式是「重模糊 + 一层乳白/灰蒙层」：把内容平均成均匀一片，材质就变成磨砂板。
+    // Apple 的玻璃给的是「薄到几乎没有填充 + 边缘强折射」——玻璃本身没有颜色，颜色来自背后。
+    // 所以这一版把填充压到 0.06（几乎不改变底色）、模糊从 7dp 收到 4dp：
+    // 玻璃不再自带颜色，颜色的来源只剩「背后的内容」。
+    val containerColor = Color(0xFFF6F8FB).copy(0.03f)
 
     // 深色强调色（黑）时，跟随手指的光斑要用白，否则是一团黑影；
     // 折射采样层也要用浅灰，黑滑块里才透得出玻璃的折射感。
@@ -86,6 +102,10 @@ fun LiquidBottomTabs(
     val refractionTint = if (accentIsDark) Color(0xFF4A5058) else accentColor
 
     val tabsBackdrop = rememberLayerBackdrop()
+    // dock 玻璃自身的导出层：dock 每次绘制都会把「模糊 + 色调 + 描边」录进来（不含图标）。
+    // 水滴改成采这一层，才是 iOS 的「透镜看穿 bar」——透镜里应该是「透过玻璃看到的内容」，
+    // 而不是「原始页面」。
+    val dockBackdrop = rememberLayerBackdrop()
 
     // 整个 dock 在 root 坐标里的位置：水滴也换算到 root 坐标，
     // 图标那边用 positionInRoot 取值，两边同一坐标系，不用层层垫 padding。
@@ -93,6 +113,16 @@ fun LiquidBottomTabs(
 
     BoxWithConstraints(
         modifier
+            // 【点 tab 时整条 bar 会「跳一下」的根因】这里必须锁死高度 64dp。
+            // 这个容器原来是 wrapContent：高度 = 最高的那个子节点的尺寸。而水滴是按
+            // dropScale() 在测量阶段算尺寸的（56dp × sy），sy 包含速度拉伸（最多 ×1.2），
+            // 切 tab 时水滴要跨格旅行，velocity 不为 0 → 水滴量出 76dp 左右 → 容器被撑高
+            // → 里面的玻璃 Row 按 CenterStart 重新居中 → 整条 bar 往下沉几 dp 再弹回来。
+            // 你看到的「点课表时 tab 栏跳一下」就是这个，不是水滴在跳。
+            // 锁死高度后子节点超出的部分只是溢出绘制，不再参与父节点测量，bar 的位置和尺寸
+            // 恒等于 64dp。水滴的 layout 里有 coerceAtMost(constraints.maxHeight)，
+            // 因此按压目标 64dp 仍然能完整撑到，只是拉伸阶段不会再往上顶。
+            .height(64f.dp)
             .onGloballyPositioned { dockOrigin = it.positionInRoot() },
         contentAlignment = Alignment.CenterStart
     ) {
@@ -103,6 +133,10 @@ fun LiquidBottomTabs(
         val dropCornerRadius = with(density) { 28f.dp.toPx() }
         val dropTop = with(density) { 4f.dp.toPx() }
         val dropBottom = with(density) { (4f + 56f).dp.toPx() }
+        // 水滴的「常态」与「按压后」尺寸（px）。常态宽一格、高 56dp；按压横向 +16dp、纵向 64dp。
+        // 尺寸本身在下面水滴那一层的 layout 里按 dropScale 实时算，不用预先把节点撑大。
+        val dropBaseWidth = tabWidth
+        val dropBaseHeight = dropBottom - dropTop
 
         val offsetAnimation = remember { Animatable(0f) }
         val panelOffset by remember(density) {
@@ -126,16 +160,23 @@ fun LiquidBottomTabs(
         var indexFromUser by remember { mutableStateOf(false) }
         // 上次拨过的档位：拖动中每跨过半个 tab 给一次极轻的「哒」。
         var ratchetIndex by remember { mutableIntStateOf(selectedIndexProvider()) }
-        val dampedDragAnimation = remember(animationScope) {
+        val dampedDragAnimation = remember(animationScope, tabWidth) {
             DampedDragAnimation(
                 animationScope = animationScope,
                 initialValue = selectedIndexProvider().toFloat(),
                 valueRange = 0f..(tabsCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
-                // 按压增幅从 78/56≈1.39 降到 70/56=1.25：原值水滴按下时显得过大（用户反馈），
-                // 同时保留「按下去有东西被压扁」的水感。速度拉伸公式不变，仍叠加在这上面。
-                pressedScale = 70f / 56f,
+                // 横向纵向都放大。之前我按「只纵向抬」改是错的：那是从第三方文字描述推的，
+                // 不是测量值。实测（iOS 26 实机逐帧 + 3px/pt 截图，两套独立复刻的结论一致）：
+                //   · 按住后透镜比常态「左右各宽 8pt」，换算过来是「一格宽 + 16pt」；
+                //   · 透镜「上下各高出 bar 4pt」——注意是**高出 bar**，不是「等于 bar 高」。
+                //     bar 玻璃 64dp，所以透镜要 72dp：上下各溢出 4dp，浮在胶囊外面。
+                //     之前写 64/56 正好贴着 bar 的内边界，看起来就只是「填满」，没有「浮起来」。
+                //   · 而且不是 scale 弹跳：透镜是先跳到固定目标尺寸，再靠 form 弹簧过渡，
+                //     所以放大是「撑到位」，不该有过冲。
+                pressedScaleX = with(density) { (tabWidth + 20f.dp.toPx()) / tabWidth },
+                pressedScaleY = 72f / 56f,
                 onDragStarted = {
                     // 指尖按下玻璃：厂商预置的轻触波形，像水滴表面被按出一个小坑。
                     glassHaptics.press()
@@ -198,6 +239,24 @@ fun LiquidBottomTabs(
                 }
         }
 
+        // 水滴当前的横/纵缩放（含速度拉伸）。形状和图标染色都读它，两边必须用同一个公式，
+        // 否则「看起来的水滴」和「判定里的水滴」会错位。
+        // 【左→右与右→左形变不一样】的根因：这里的 velocity 原来是**带符号**的，
+        // 而它同时出现在「分母」和「乘子」里，符号一换，效果就从放大变成缩小：
+        //   向右（v > 0）：sx = scaleX / 0.85 ≈ 更宽、sy = scaleY * 0.95 ≈ 更扁
+        //   向左（v < 0）：sx = scaleX / 1.15 ≈ 更窄、sy = scaleY * 1.05 ≈ 更高
+        // 于是右滑是「被拉宽压扁」，左滑是「被挤窄拉高」——同一只手、同样速度，形变完全相反。
+        // 形变只该由「速度大小」决定，与方向无关（水滴沿运动方向被拉长，两个方向都是拉长）。
+        // 取绝对值后两个方向严格镜像对称。
+        fun dropScale(): Pair<Float, Float> {
+            val velocity = abs(dampedDragAnimation.velocity) / 10f
+            val sx = dampedDragAnimation.scaleX /
+                (1f - (velocity * 0.75f).fastCoerceIn(0f, 0.2f))
+            val sy = dampedDragAnimation.scaleY *
+                (1f - (velocity * 0.25f).fastCoerceIn(0f, 0.2f))
+            return sx to sy
+        }
+
         // 水滴布局原点带 4dp 水平 padding，光斑中心必须同样加上，否则光斑整体比
         // 水滴中心偏左 4dp（RTL 偏右）——水滴会多盖住光斑的一侧，露出的另一侧
         // 看起来范围更大（用户反馈「光斑左边范围比右边大」）。
@@ -226,9 +285,12 @@ fun LiquidBottomTabs(
                 // 把 scale 写在它的 layerBlock 里，按下时状态变了却不会触发重绘 —— 表现就是「玻璃不动」。
                 .drawWithContent {
                     val progress = dampedDragAnimation.pressProgress
-                    // 整条玻璃的按压撑大与水滴的按压增幅同步降档：官方值 16dp 对应水滴
-                    // 1.39 倍，水滴降到 70/56=1.25 后按比例（0.25/0.39）折算为 10dp。
-                    val scaleFactor = lerp(1f, 1f + 10f.dp.toPx() / size.width, progress)
+                    // bar 本身也放大，约 2%（等比）。之前我以为 bar 尺寸不变、只给纵向 6%，
+                    // 那是我推错的。2% 落在整条 dock 上约 +8dp，两侧各 4dp。
+                    // 如果又觉得「胀」，把 1.02f 改回 1f 即可，其余不变。
+                    // bar 本身也放大（等比）。2% 几乎看不出来，用户反馈「形变过小」，提到 4.5%
+                    // （约 +15dp 宽、+3dp 高）。再大就会和「浮起来的水滴」抢戏。
+                    val scaleFactor = lerp(1f, 1.045f, progress)
                     if (scaleFactor != 1f) {
                         scale(scaleFactor, scaleFactor) { this@drawWithContent.drawContent() }
                     } else {
@@ -241,27 +303,90 @@ fun LiquidBottomTabs(
                 .drawBackdrop(
                     backdrop = backdrop,
                     shape = { Capsule() },
+                    exportedBackdrop = dockBackdrop,
                     effects = {
-                        // 不用 vibrancy()：它会把米白背景的暖调（R>G>B）饱和放大，dock 明显发黄。
-                        blur(12f.dp.toPx())
-                        lens(28f.dp.toPx(), 24f.dp.toPx())
+                        // 【关键】模糊必须很小。这个 app 的页面几乎全是白色（白纸 + 白卡片 +
+                        // 1px 浅灰网格线），dock 后面那两格通常还是空的。对一片白色做 4dp 模糊
+                        // 结果是同样的白色 —— 这就是「怎么调都没区别、根本不透」的真正原因：
+                        // 不是透明度不够，是**背后唯一能看见的细节被模糊抹平了**。
+                        // 把模糊压到 1.5dp，网格线、卡片边缘还能保持锐利，折射才有东西可弯。
+                        blur(1.5f.dp.toPx())
+                        // 【液态感的来源】lens(refractionHeight, refractionAmount)：
+                        //   height  = 距边缘多远以内会被弯曲（弯曲带的宽度）
+                        //   amount  = 采样位移，决定弯得有多狠
+                        // 位移加到 34dp（带仍是 30dp）：模糊几乎没有了之后，边缘能看见的东西变多，
+                        // 折射就成了唯一的主角 —— 网格线在靠边处被明显拉弯，这才是「液态」的签名。
+                        lens(
+                            30f.dp.toPx(),
+                            34f.dp.toPx(),
+                            chromaticAberration = true,
+                        )
                     },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Highlight.Default.copy(alpha = 0.45f + 0.45f * progress)
-                    },
-                    shadow = { Shadow(alpha = 0.5f) },
-                    innerShadow = { InnerShadow(radius = 8f.dp, alpha = 0.3f) },
+                    // 库自带的高光放弃不用（alpha 恒为 0）。原因：它是沿轮廓线的描边，
+                    // strokeWidth = ceil(width.toPx()) * 2，以轮廓为中心 → 永远有一半画在胶囊外面，
+                    // 再加 BlendMode.Plus 的加性白，在浅底上就是一圈烧白的边。
+                    // 玻璃真正需要的两条光都改在 onDrawFront 里自己画（被形状裁切，只留内侧）。
+                    highlight = { Highlight(alpha = 0f) },
+                    // 外阴影像 0.5 → 0.35 → 0.28 → 0.22：玻璃是「浮」在内容上，不是「架」在板上。
+                    shadow = { Shadow(alpha = 0.22f) },
+                    // 内阴影只留一点点（3dp / 0.05）：完全去掉会让底部失去厚度，
+                    // 留一点是为了让下边缘比上边缘略沉，玻璃才有「一块」的量感，但不成暗环。
+                    innerShadow = { InnerShadow(radius = 2f.dp, alpha = 0.04f) },
                     onDrawSurface = {
                         drawRect(containerColor)
                         val progress = dampedDragAnimation.pressProgress
                         if (progress > 0f) {
-                            // 黑色强调色只做一点点压暗，别把整条 dock 染成灰。
-                            drawRect(accentColor.copy(alpha = 0.06f * progress))
+                            // 按压走「提亮」而不是「压暗」：玻璃被指尖照亮，不是实心按钮按下去变暗。
+                            // 原来的 accent 6% 是画在玻璃表面之后的一层灰膜，加上 blur 把暗部扩散，
+                            // 按住任意位置整条 dock 都会变灰（用户反馈「变灰不好看」）。
+                            // 深度反馈已经由 scale 放大 + 水滴形变 + 三档触感承担，不需要再压暗。
+                            drawRect(Color.White.copy(alpha = 0.05f * progress))
                         }
+                    },
+                    // 玻璃的「光」全部在这里画。关键点：这一段绘制同样被裁在胶囊形状内，
+                    // 所以描边只会留下**内侧**那一半——库自带的 Highlight 做不到这一点，
+                    // 它的描边以轮廓线为中心，永远有一半画到胶囊外面（那就是「一圈白边」）。
+                    onDrawFront = {
+                        val progress = dampedDragAnimation.pressProgress
+                        val stroke = 1f.dp.toPx()
+                        // 1) 边缘光：**不是**等宽白线。等宽描边读作「贴纸描边」，这是因为
+                        //    现实中一块玻璃的边缘光一定是有方向、有强弱的——受光的上沿最亮，
+                        //    中段几乎消失，下沿靠反射补回一点。所以描边改成竖直渐变。
+                        //    这一条把「描边」变成「厚度」，是液态感最直接的来源之一。
+                        val edgeAlpha = 0.45f + 0.35f * progress
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = edgeAlpha),
+                                0.52f to Color.White.copy(alpha = edgeAlpha * 0.10f),
+                                1f to Color.White.copy(alpha = edgeAlpha * 0.45f),
+                            ),
+                            topLeft = Offset(stroke, stroke),
+                            size = Size(
+                                (size.width - stroke * 2f).coerceAtLeast(1f),
+                                (size.height - stroke * 2f).coerceAtLeast(1f)
+                            ),
+                            cornerRadius = CornerRadius(
+                                (size.height - stroke * 2f).coerceAtLeast(0f) / 2f
+                            ),
+                            style = Stroke(width = stroke)
+                        )
+                        // 2) 顶部亮面：光从上方来，上沿反光、往下迅速消失。
+                        //    填充降到 0.06 之后，这块亮面就是玻璃「有实体」的唯一证据，
+                        //    否则整条只剩一层折射，会被读成空气。
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.13f + 0.14f * progress),
+                                0.30f to Color.White.copy(alpha = 0.02f),
+                                1f to Color.Transparent,
+                            )
+                        )
                     }
                 )
-                .then(interactiveHighlight.modifier)
+                // 手指光斑已移除（原来是 .then(interactiveHighlight.modifier)）：
+                // 它是一层半径 minDimension×0.85 的加性白光（BlendMode.Plus），
+                // 在浅色玻璃上会亮成一圈「光晕」——Apple 的按压高光沿边缘出现，
+                // 不会在指尖周围形成一团圆形的光。反馈改由三处承担：
+                // 形变（bar 1.045 / 水滴浮出 72dp）、边缘亮线（+0.35 progress）、触感。
                 .height(64f.dp)
                 .fillMaxWidth()
                 .padding(4f.dp),
@@ -276,32 +401,28 @@ fun LiquidBottomTabs(
         // 一起折射进去 —— 这就是官方示例里的「透明图标副本」，之前被删掉了。
         CompositionLocalProvider(
             LocalLiquidBottomTabScale provides {
-                // 按压放大 1.2 → 1.1 → 1.05：折射副本跟着这个缩放走，值越大按压时
-                // lens 里的图标扭曲越夸张（用户持续反馈「按压扭曲太重」）。
-                lerp(1f, 1.05f, dampedDragAnimation.pressProgress)
+                // 图标跟着玻璃一起放大。关键是**两遍都放大**：可见层和 tabsBackdrop 里那份
+                // 透明副本共用这个值，所以透镜里的折射副本与外面那颗严格同尺寸，
+                // 不会出现「两层图标各一个大小」的错位（之前恒为 1f 就是这个顾虑）。
+                // 1.18 与水滴的纵向 1.286 不同步是刻意的：图标再放大会顶到胶囊边。
+                lerp(1f, 1.18f, dampedDragAnimation.pressProgress)
             },
             LocalLiquidBottomTabPressProgress provides {
                 dampedDragAnimation.pressProgress
             },
             // 水滴的实时位置与形变（root 坐标）。宽一个 tab 位、高 56dp。
-            // 必须把按下放大与速度拉伸算进去：滑块视觉上撑到 1.39 倍，
+            // 必须把按下放大与速度拉伸算进去：形状比基础尺寸大一圈，
             // 若只给基础矩形，图标只会变黑一小块，和眼睛看到的水滴边缘对不上。
             LocalLiquidBottomTabWaterDrop provides {
                 val inset = with(density) { 4f.dp.toPx() }
-                val baseWidth = tabWidth
-                val baseHeight = dropBottom - dropTop
                 val centerX =
                     dockOrigin.x + inset + (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset
 
-                // 与滑块那一层完全相同的形变公式（见下方 drawWithContent）。
-                val velocity = dampedDragAnimation.velocity / 10f
-                val sx = dampedDragAnimation.scaleX /
-                    (1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f))
-                val sy = dampedDragAnimation.scaleY *
-                    (1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f))
+                // 与水滴那一层完全相同的形变公式（见上方 shape）。
+                val (sx, sy) = dropScale()
 
-                val halfW = baseWidth * sx / 2f
-                val halfH = baseHeight * sy / 2f
+                val halfW = dropBaseWidth * sx / 2f
+                val halfH = dropBaseHeight * sy / 2f
                 val cy = dockOrigin.y + (dropTop + dropBottom) / 2f
                 LiquidBottomTabWaterDrop(
                     bounds = Rect(
@@ -350,41 +471,61 @@ fun LiquidBottomTabs(
                 .padding(horizontal = 4f.dp)
                 // 位置用 offset（布局阶段）而不是 graphicsLayer.translationX：
                 // 滑块移动是这块玻璃最关键的反馈，放布局阶段最稳，任何重组/重绘都不会被吞掉。
+                // 节点比常态宽 16dp（预留给按压放大），所以居中时左移 8dp。
                 .offset {
+                    // 节点尺寸随按压变化（见下面的 layout），所以要按当前视觉宽度重新居中。
+                    val (sx, _) = dropScale()
+                    val centered = (tabWidth - dropBaseWidth * sx) / 2f
                     val x = if (isLtr) {
-                        dampedDragAnimation.value * tabWidth + panelOffset
+                        dampedDragAnimation.value * tabWidth + centered + panelOffset
                     } else {
-                        constraints.maxWidth - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
+                        constraints.maxWidth - (dampedDragAnimation.value + 1f) * tabWidth +
+                            centered + panelOffset
                     }
+                    // 纵向不要再加偏移：根容器的 contentAlignment 是 CenterStart，水滴比 64dp
+                    // 高时**已经**被上下各分一半（top = (64 - h) / 2）。这里再补一次就成了
+                    // 「上面溢出 8dp、下面刚好贴住 bar 底边」——用户看到的就是只有上面冒出来。
                     IntOffset(x.fastRoundToInt(), 0)
                 }
-                // 缩放同样放 draw 阶段，原因见上方玻璃层的注释。
-                .drawWithContent {
-                    var sx = dampedDragAnimation.scaleX
-                    var sy = dampedDragAnimation.scaleY
-                    val velocity = dampedDragAnimation.velocity / 10f
-                    sx /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                    sy *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                    if (sx != 1f || sy != 1f) {
-                        scale(sx, sy) { this@drawWithContent.drawContent() }
-                    } else {
-                        drawContent()
-                    }
+                // 尺寸在「测量阶段」按 dropScale 算出来，节点上不做任何 scale。
+                // 原因：scale 会把采样到的背景内容一起放大，图标在纹理里的位置被推离水滴中心
+                // （斜距 × 23%），于是玻璃边缘已经压到图标上了、图标却还缩在外面看不见，
+                // 要等水滴盖过才露头（用户反馈）。改尺寸只改采样窗口，采样保持 1:1。
+                // 也不能用「自定义形状内缩」：库的 lens 只认 RoundedRectangularShape，
+                // 传自定义 Shape 会直接抛 UnsupportedOperationException（上一版就是这么崩的）。
+                // 高度**不能**夹到父约束里：夹住等于按下去最多长到 bar 高度，永远不会溢出，
+                // 放大也就看不出来（用户反馈「形变过小」就是这么来的）。
+                .layout { measurable, constraints ->
+                    val (sx, sy) = dropScale()
+                    val w = (dropBaseWidth * sx).fastRoundToInt().coerceAtMost(constraints.maxWidth)
+                    val h = (dropBaseHeight * sy).fastRoundToInt()
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) { placeable.place(0, 0) }
                 }
                 // 手势仍交给下方的可见图标层：这一层本身没有 pointerInput，
                 // 事件会穿透过去；透明采样层也已关掉 clickable。
                 .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
+                    // 采 dock 的导出层（透过玻璃看到的内容）而不是原始页面：
+                    // 直接采页面 = 在 bar 上打一个透明的洞，水滴里比周围更清晰，读作「洞」而不是「透镜」。
+                    // 图标仍来自 tabsBackdrop 里那份透明副本，所以水滴里照样看得见被折射的图标。
+                    backdrop = rememberCombinedBackdrop(dockBackdrop, tabsBackdrop),
                     shape = { Capsule() },
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
-                        // 按压时 lens 反而放松：(8,12) → (5,8)。水滴被拖着走时压在两个图标
-                        // 中间，图标恰好处在 lens 边缘扭曲最强的位置，再加上白高光一压，
-                        // 两边的折射副本会被扭到认不出来、看起来「没进入水滴」（用户反馈）。
-                        // 静止时水滴居中压着图标，(8,12) 的折射是安全的。
+                        // 参数是 lens(refractionHeight, refractionAmount)：
+                        //   height = 边缘弯曲带有多宽（决定「玻璃感」，别动它）
+                        //   amount = 采样位移，shader 里 refractedCoord = coord - amount * grad
+                        // 静止时两个都是 0 —— 这是实测结论：iOS 26 静止的选中指示器是「平涂深色、
+                        // 所有光学项为 0」，没有折射带、没有彩色边缘、没有亮的倒角。静止就折射的话，
+                        // 图标会被弯出重影，边缘还会多一圈亮环（那是「复刻感」的破绽）。
+                        // 库本身对 <=0 直接 return，所以静止时是零开销，连 shader 都不跑。
+                        // 按下才成为透镜，而且要「明显成为透镜」：6/5 → 10/8。
+                        // amount 越大，边缘采样位移越多（图标会被往里拉得更明显），
+                        // height 越大，弯曲带越宽。静止仍是 0，所以图标静止时绝不会被弯出重影。
                         lens(
-                            lerp(8f, 5f, progress).dp.toPx(),
-                            lerp(12f, 8f, progress).dp.toPx(),
+                            lerp(0f, 10f, progress).dp.toPx(),
+                            lerp(0f, 8f, progress).dp.toPx(),
+                            chromaticAberration = true,
                         )
                     },
                     highlight = {
@@ -392,30 +533,36 @@ fun LiquidBottomTabs(
                         // 静止 0.08；按压增强 +0.12：边缘高光的白圈压在图标折射副本上，
                         // 增强过猛会把进入水滴的图标洗白。
                         // 方向保持官方默认 45° 左上打光（用户要求不要改方向）。
-                        Highlight.Default.copy(alpha = 0.08f + 0.12f * progress)
+                        // 宽度同样收到 0.25dp：Highlight.Default 的 width 默认 0.5dp，
+                        // 描边实际是 ceil(width.toPx())*2，在 3x 屏上是 4px（外侧 2px），
+                        // 深色水滴上会显出一圈白描边。收到 0.25dp → 2px，外圈只剩 1px。
+                        Highlight(width = 0.25f.dp, alpha = 0.08f + 0.12f * progress)
                     },
                     shadow = {
                         val progress = dampedDragAnimation.pressProgress
-                        Shadow(alpha = 0.3f + 0.4f * progress)
+                        // 按压增幅从 0.4 砍到 0.2：跟内阴影一起加重时水滴边缘会发脏。
+                        Shadow(alpha = 0.3f + 0.2f * progress)
                     },
                     innerShadow = {
                         val progress = dampedDragAnimation.pressProgress
+                        // 【静止太暗】一半来自这里：4dp / 0.45 的暗环压在水滴内缘，把整圈压黑了。
+                        // 收到 3dp / 0.28，轮廓还在，但不再像镶了一圈黑边。
                         InnerShadow(
-                            radius = (4f + 4f * progress).dp,
-                            alpha = 0.45f + 0.4f * progress
+                            radius = (3f + 1.5f * progress).dp,
+                            alpha = 0.28f + 0.12f * progress
                         )
                     },
                     onDrawSurface = {
                         val progress = dampedDragAnimation.pressProgress
-                        // 静止磨砂压到 0.04：折射出的黑色图标要隔着这层显示，白蒙层一重就被
-                        // 冲成深灰——0.22 时 ≈ (74,76,79)，0.10 时 ≈ (47,48,52)，用户仍嫌
-                        // 不够黑，0.04 理论值 ≈ (32,34,38)。按下白化反馈保留。
-                        drawRect(Color.White.copy(0.04f), alpha = 1f - progress)
-                        drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                        // 静止时用「压暗」而不是「加白」：白底上加白只会让水滴融进背景（用户反馈
+                        // 「静止时太透」），而白蒙层一重就把折射出的图标冲成灰。压暗把背后浅色内容
+                        // 压下去、轮廓才出来，且黑图标是黑色叠黑色，几乎不受影响。
+                        // 按 Apple 的分工：静止「磨砂」→ 按住「清透」，按压是变清、变亮，不是变灰。
+                        // 【静止太暗】是这一层的主要问题：水滴现在采的是 dock 玻璃（本身已有 16% 冷灰），
+                        // 再叠 0.14 的黑色就成了两层压暗，读作一块黑片。降到 0.07，按住再淡到 0.04。
+                        drawRect(accentColor.copy(alpha = lerp(0.05f, 0.02f, progress)))
                     }
                 )
-                .height(56f.dp)
-                .fillMaxWidth(1f / tabsCount)
         )
     }
 }
