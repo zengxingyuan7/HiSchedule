@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.TextSecondary
 
 /**
  * 表单行：左边标签、右边内容，右侧可带箭头。行高与设置页单行一致，
@@ -77,7 +78,13 @@ fun FormRow(
     }
 }
 
-/** 行内的输入框：右对齐、无边框。空值时右侧留白，不显示任何占位文字。 */
+/**
+ * 行内的输入框：右对齐、无边框。空值时右侧留白，不显示任何占位文字。
+ *
+ * 字号比左侧标签小一档（bodyLarge 16 → bodyMedium 14），颜色默认走次级灰：
+ * 一行里「标签」是这条要填什么，「值」是已经填进去的内容，右侧整体退后半档，
+ * 一列扫下来先读到的是左侧的标签。需要强调时由调用方传 [valueColor] 覆盖。
+ */
 @Composable
 fun InlineTextField(
     value: String,
@@ -85,14 +92,14 @@ fun InlineTextField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
-    // 输入文字色：默认跟随主题黑色（和左侧标签同色）。
-    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    // 输入文字色：默认次级灰，和右侧那列「已填内容」同一档。
+    valueColor: Color = TextSecondary,
 ) {
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(
+        textStyle = MaterialTheme.typography.bodyMedium.copy(
             color = valueColor,
             textAlign = TextAlign.End,
         ),

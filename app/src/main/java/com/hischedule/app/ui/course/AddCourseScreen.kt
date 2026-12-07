@@ -464,8 +464,8 @@ fun AddCourseScreen(
                         // 空表达式在 display 里会兜底成「1-20周」，所以空态要拦在前面。
                         Text(
                             text = WeekExpression.displayEach(slot.weeksExpr, totalWeeks),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.End,
@@ -483,8 +483,8 @@ fun AddCourseScreen(
                     if (!slot.isUnset) {
                         Text(
                             text = slot.label(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.End,

@@ -156,7 +156,7 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
                     SettingsSwitchRow(
                         title = "课前提醒",
-                        subtitle = "开启后，每节课上课前都会收到1次提醒",
+                        subtitle = "开启后，每节课上课前都会收到提醒",
                         checked = settings.notificationsEnabled,
                         onCheckedChange = { on ->
                             if (on) enableReminder("class") else vm.setNotifications(false)
