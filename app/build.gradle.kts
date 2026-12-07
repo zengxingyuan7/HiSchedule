@@ -37,9 +37,7 @@ android {
         applicationId = "com.hischedule.app"
         minSdk = 31
         targetSdk = 37
-        // versionCode 只增不减：每装一次新的都要能盖住旧的，退回一个小号会让用户装不上。
-        // 阶段约定：alpha = 内测（功能还在改），beta = 公测（功能冻结、开始收反馈），
-        // 正式发版去掉后缀并接着往下排（1.0.0 → 1.0.1 …），versionCode 永远只加 1。
+        // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
         versionCode = 13
         versionName = "1.0.0"
 
@@ -59,13 +57,9 @@ android {
             if (keystoreProps.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            // 不用 AGP 的 optimization.packageScope 实验性全程序优化：
-            // - beta02 带 kotlin.**  → 启动 IllegalAccessError（kotlin.sequences.d 可见性）
-            // - beta03 带 kotlinx/**/androidx.** → 识别导课读写 DataStore 时
-            //   "Field value_ for ... not found"（R8 把 PreferencesProto$Value.value_
-            //   重命名成 f，protobuf 靠反射按原字段名访问，找不到）。
-            // 该 DSL 不读 proguard-rules.pro、绕过库自带 consumer rules，反射冲突防不住。
-            // 改用标准 R8（isMinifyEnabled），它会遵守 DataStore 的 consumer keep 规则。
+            // 使用标准 R8（isMinifyEnabled），遵守 proguard-rules.pro 与库自带的 consumer rules。
+            // 不用 AGP 实验性 optimization.packageScope：它绕过 proguard 规则与 consumer rules，
+            // 依赖反射的库（如 DataStore / Protobuf）会因字段被重命名而在运行时找不到字段。
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

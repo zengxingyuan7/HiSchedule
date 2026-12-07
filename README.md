@@ -96,11 +96,10 @@ ListItem、DropdownMenu、Button 等官方控件全部移除，一律换成项�
 
 ## 版本号
 
-唯一来源是 `app/build.gradle.kts` 的 `defaultConfig`；关于页读 `versionName` 显示，后缀统一用英文
-（`1.0.0-alpha01` → `1.0.0 Alpha1`）。
+唯一来源是 `app/build.gradle.kts` 的 `defaultConfig`；关于页读 `versionName` 显示。
 
-- `versionCode` 只增不减，每发一个新包 +1 —— 退回旧号会让已装新版的用户无法覆盖安装。
-- `versionName` 用 `主.次.补` + 渠道后缀：`1.0.0-alpha01`（内测）→ `1.0.0-beta01`（公测）→ `1.0.0`（正式）。
+- `versionCode` 只增不减，每发一个新包 +1，保证新包可覆盖安装。
+- `versionName` 采用 `主.次.补` 语义化格式（如 `1.0.0`）。
 - 检查更新通道：`STABLE` 只认正式版，`PRE_RELEASE` 同时认预发布与正式版。
 
 ## 数据与迁移
