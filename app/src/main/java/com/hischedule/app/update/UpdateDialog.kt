@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.hischedule.app.ui.components.PillButton
+import com.hischedule.app.ui.components.ReleaseNotes
 import com.hischedule.app.ui.settings.displayVersion
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
@@ -80,12 +81,12 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
 
             if (release.notes.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
-                // 说明是 Markdown 列表原样展示：等宽留白会难看，用普通体 + 可滚动。
-                Text(
-                    text = release.notes,
+                // 说明是 Markdown（`## 标题` / `- 条目` / `**加粗**`），和更新日志页走同一份渲染，
+                // 否则这里会把 # 和 * 原样打出来。
+                ReleaseNotes(
+                    notes = release.notes,
                     fontSize = 14.sp,
                     lineHeight = 22.sp,
-                    color = TextPrimary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 220.dp)
