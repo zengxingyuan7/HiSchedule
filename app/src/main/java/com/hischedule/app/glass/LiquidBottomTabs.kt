@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.sign
 
 @Composable
@@ -177,9 +178,30 @@ fun LiquidBottomTabs(
                 //     所以放大是「撑到位」，不该有过冲。
                 pressedScaleX = with(density) { (tabWidth + 20f.dp.toPx()) / tabWidth },
                 pressedScaleY = 72f / 56f,
-                onDragStarted = {
+                onDragStarted = { pressPosition ->
                     // 指尖按下玻璃：厂商预置的轻触波形，像水滴表面被按出一个小坑。
                     glassHaptics.press()
+                    // 按下即吸附到手指所在的那一格，之后才按位移增量跟手。
+                    // 之前是「按在哪都不动、动起来才跟手」：手指按在右边图标上时水滴还留在
+                    // 左边，玻璃和手指各在一处，读起来像点错了地方。
+                    // 换算按「内容区」算：两侧各 4dp 是玻璃的内边距，不属于任何一格。
+                    val inset = with(density) { 4f.dp.toPx() }
+                    val usable = (constraints.maxWidth - inset * 2f).coerceAtLeast(1f)
+                    val fraction = ((pressPosition.x - inset) / usable).fastCoerceIn(0f, 1f)
+                    // 用 floor，不能用四舍五入。fraction 是「整条内容区的比例」，第 k 格占
+                    // [k/n, (k+1)/n)，四舍五入等于把分界线挪到每格的正中：只有两格时
+                    // 按左边那格的中心（fraction=0.25）会算成 1（右边那格），表现就是
+                    // 「按课表图标中间没反应，得往左一点」；而按右边那格算出 2 又被 clamp
+                    // 回 1，于是「反方向反而有用」。
+                    val column = floor(fraction * tabsCount).toInt()
+                        .fastCoerceIn(0, tabsCount - 1)
+                    // RTL 下 x 从左往右量，而 value 的 0 在最右一格，需要镜像。
+                    val snapped = if (isLtr) column else tabsCount - 1 - column
+                    if (snapped.toFloat() != targetValue) {
+                        moveToValue(snapped.toFloat())
+                        // 档位刻度同步，否则拖动的第一个像素会立刻再「哒」一声。
+                        ratchetIndex = snapped
+                    }
                 },
                 onDragStopped = {
                     val targetIndex = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
@@ -200,19 +222,26 @@ fun LiquidBottomTabs(
                     }
                 },
                 onDrag = { _, dragAmount ->
-                    updateValue(
-                        (targetValue + dragAmount.x / tabWidth * if (isLtr) 1f else -1f)
-                            .fastCoerceIn(0f, (tabsCount - 1).toFloat())
-                    )
-                    // 拨动棘轮：目标档位每变一次（跨过半个 tab），一档极轻的「哒」，
-                    // 像水滴在档位之间流过时的触感刻度。
-                    val step = targetValue.fastRoundToInt()
-                    if (step != ratchetIndex) {
-                        ratchetIndex = step
-                        glassHaptics.tick(0.42f)
-                    }
-                    animationScope.launch {
-                        offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
+                    // 按下那一帧会先收到一次 offset 为 0 的 onDrag（inspectDragGestures 在
+                    // onDragStart 之后立刻补发了 onDrag(drag, Offset.Zero)）。此时 updateValue
+                    // 会在同一个 Animatable 上重新起一段动画，把 onDragStarted 里刚启动的
+                    // 「滑到手指那一格」直接取消，水滴被按回原位 —— 表现就是「按下只放大、
+                    // 不移位」。零位移本来也没有任何要更新的东西，直接跳过。
+                    if (dragAmount != Offset.Zero) {
+                        updateValue(
+                            (targetValue + dragAmount.x / tabWidth * if (isLtr) 1f else -1f)
+                                .fastCoerceIn(0f, (tabsCount - 1).toFloat())
+                        )
+                        // 拨动棘轮：目标档位每变一次（跨过半个 tab），一档极轻的「哒」，
+                        // 像水滴在档位之间流过时的触感刻度。
+                        val step = targetValue.fastRoundToInt()
+                        if (step != ratchetIndex) {
+                            ratchetIndex = step
+                            glassHaptics.tick(0.42f)
+                        }
+                        animationScope.launch {
+                            offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
+                        }
                     }
                 }
             )
@@ -327,8 +356,11 @@ fun LiquidBottomTabs(
                     // 再加 BlendMode.Plus 的加性白，在浅底上就是一圈烧白的边。
                     // 玻璃真正需要的两条光都改在 onDrawFront 里自己画（被形状裁切，只留内侧）。
                     highlight = { Highlight(alpha = 0f) },
-                    // 外阴影像 0.5 → 0.35 → 0.28 → 0.22：玻璃是「浮」在内容上，不是「架」在板上。
-                    shadow = { Shadow(alpha = 0.22f) },
+                    // 外阴影关掉。0.22 在纯白页面上是紧贴胶囊的一圈灰雾；玻璃只剩 3% 填充后，
+                    // 这圈灰雾成了全条唯一清晰的轮廓——读起来不是「浮起来的玻璃」，
+                    // 而是「一条透明的东西被灰圈包住」。
+                    // 与内容分离改由内侧 1dp 亮线 + 折射带承担，它们都真在玻璃上。
+                    shadow = { Shadow(alpha = 0f) },
                     // 内阴影只留一点点（3dp / 0.05）：完全去掉会让底部失去厚度，
                     // 留一点是为了让下边缘比上边缘略沉，玻璃才有「一块」的量感，但不成暗环。
                     innerShadow = { InnerShadow(radius = 2f.dp, alpha = 0.04f) },
