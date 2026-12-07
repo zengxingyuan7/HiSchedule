@@ -30,24 +30,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.update.Updater
 import com.hischedule.app.update.openUrl
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.ReleaseNotes
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AccentPale
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionMuted
 import com.hischedule.app.ui.theme.InteractionPale
-import com.hischedule.app.ui.theme.SurfaceLow
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -156,7 +151,7 @@ private fun ReleaseCard(release: Updater.ReleaseInfo, isCurrent: Boolean) {
             }
             if (release.notes.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                Notes(notes = release.notes)
+                ReleaseNotes(notes = release.notes)
             }
         }
     }
@@ -174,114 +169,6 @@ private fun Tag(text: String, container: Color, content: Color) {
             .background(container, RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
-}
-
-/** 说明正文：标题、圆点列表、段落三种块，行内认 `**加粗**` 与 `` `代码` ``。 */
-@Composable
-private fun Notes(notes: String) {
-    val blocks = remember(notes) { parseNoteBlocks(notes) }
-    Column {
-        blocks.forEachIndexed { index, block ->
-            when (block) {
-                is NoteBlock.Heading -> {
-                    if (index > 0) Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = block.text,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
-                    )
-                }
-                is NoteBlock.Bullet -> {
-                    if (index > 0) Spacer(Modifier.height(6.dp))
-                    Row {
-                        // 圆点单独一列并固定宽度，换行的第二行才会和第一行文字对齐。
-                        Text(
-                            text = "•",
-                            fontSize = 13.sp,
-                            lineHeight = 21.sp,
-                            color = TextSecondary,
-                            modifier = Modifier.width(12.dp),
-                        )
-                        Text(
-                            text = inlineStyled(block.text),
-                            fontSize = 13.sp,
-                            lineHeight = 21.sp,
-                            color = TextSecondary,
-                        )
-                    }
-                }
-                is NoteBlock.Paragraph -> {
-                    if (index > 0) Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = inlineStyled(block.text),
-                        fontSize = 13.sp,
-                        lineHeight = 21.sp,
-                        color = TextSecondary,
-                    )
-                }
-            }
-        }
-    }
-}
-
-private sealed interface NoteBlock {
-    data class Heading(val text: String) : NoteBlock
-    data class Bullet(val text: String) : NoteBlock
-    data class Paragraph(val text: String) : NoteBlock
-}
-
-/**
- * 极简 Markdown 分块：只认三种行。
- *
- * 不做通用 Markdown 解析器——Release 说明是自己写的，格式就 `## 标题` / `- 条目` / 段落三样，
- * 引入一个完整解析器反而要处理图片、表格、HTML 一堆在这里没人用的东西。
- */
-private fun parseNoteBlocks(notes: String): List<NoteBlock> = buildList {
-    notes.lines().forEach { line ->
-        val trimmed = line.trim()
-        when {
-            trimmed.isEmpty() -> Unit
-            // `---` 这类分隔线、以及待办勾选框行，都不需要单独成块。
-            trimmed.all { it == '-' || it == '*' || it == '_' } -> Unit
-            trimmed.startsWith("#") -> add(NoteBlock.Heading(trimmed.trimStart('#').trim()))
-            trimmed.startsWith("- ") || trimmed.startsWith("* ") ->
-                add(NoteBlock.Bullet(trimmed.drop(2).trim()))
-            else -> add(NoteBlock.Paragraph(trimmed))
-        }
-    }
-}
-
-/**
- * 行内样式：`**加粗**` 提到正文黑，`` `代码` `` 换成等宽 + 浅底。
- *
- * 其它颜色交给 Text 的 color 参数统一给，这里只覆盖需要区分的那两种。
- */
-private val INLINE_TOKEN = Regex("""\*\*(.+?)\*\*|`([^`]+)`""")
-
-private fun inlineStyled(raw: String): AnnotatedString = buildAnnotatedString {
-    var cursor = 0
-    for (match in INLINE_TOKEN.findAll(raw)) {
-        if (match.range.first > cursor) append(raw.substring(cursor, match.range.first))
-        val bold = match.groupValues[1]
-        if (bold.isNotEmpty()) {
-            withStyle(SpanStyle(color = TextPrimary, fontWeight = FontWeight.SemiBold)) {
-                append(bold)
-            }
-        } else {
-            withStyle(
-                SpanStyle(
-                    color = TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    background = SurfaceLow,
-                )
-            ) {
-                append(match.groupValues[2])
-            }
-        }
-        cursor = match.range.last + 1
-    }
-    if (cursor < raw.length) append(raw.substring(cursor))
 }
 
 /** `2026-12-07T06:27:29Z` → `2026年12月7日`。解析不了就返回空串，整行日期不显示。 */
