@@ -4,6 +4,19 @@
 
 界面为中性冷白 + 浅蓝点缀，全部自绘组件；底部导航用 Kyant0 液态玻璃，内容区保持扁平。应用图标是白底手写体 `Hi` 的矢量描边。
 
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center"><b>周课表</b></td>
+    <td align="center"><b>我的</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/week-schedule.png" width="280" alt="周课表"></td>
+    <td><img src="docs/screenshots/mine.png" width="280" alt="我的"></td>
+  </tr>
+</table>
+
 ## 功能
 
 - **周课表**：整周 7 天常驻，横滑切周、顶部选周；课程块按学期内顺序取色，非本周课程走灰调。
