@@ -40,6 +40,8 @@ object Updater {
         val notes: String,
         val downloadUrl: String?,
         val releasePageUrl: String,
+        /** 发布时间（ISO 8601，如 2026-12-07T06:27:29Z）。只有更新日志页会用到。 */
+        val publishedAt: String = "",
     )
 
     /**
@@ -115,6 +117,45 @@ object Updater {
     }
 
     /**
+     * 拉取完整更新日志（GitHub 返回的顺序：发布时间倒序，最多 30 条）。
+     *
+     * 返回 `null` 表示网络失败 —— 更新日志页要区分「一条都没发过」和「没连上」，
+     * 用空列表兜底会让人以为项目从没发过版。草稿排除，其余全给：
+     * **不按通道过滤**，因为日志是历史记录，正式版用户也该看见自己将来会升到的那版改了什么。
+     *
+     * 复用 [RELEASES_API] 同一个地址；这里不重试 —— 页面本身有「重试」按钮，
+     * 再叠一层 400ms 的自动重试只会让点击到失败之间的等待变长。
+     */
+    suspend fun fetchReleases(): List<ReleaseInfo>? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
+                try {
+                    conn.connectTimeout = 8_000
+                    conn.readTimeout = 8_000
+                    conn.setRequestProperty("Accept", "application/vnd.github+json")
+                    conn.setRequestProperty("User-Agent", "HiSchedule-App")
+                    if (conn.responseCode != 200) {
+                        Log.w(TAG, "changelog HTTP ${conn.responseCode}")
+                        return@runCatching null
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val array = JSONArray(body)
+                    val list = buildList<ReleaseInfo> {
+                        for (i in 0 until array.length()) {
+                            val obj = array.optJSONObject(i) ?: continue
+                            if (obj.optBoolean("draft")) continue
+                            add(parseRelease(obj))
+                        }
+                    }
+                    list
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+
+    /**
      * 从 Release 列表里挑出该通道最新的一个：跳过草稿，按版本号比较而不是取第一个——
      * 列表是按创建时间倒序的，补发一个旧 tag 的 Release 就会把第一项挤成旧版本。
      *
@@ -160,6 +201,7 @@ object Updater {
             notes = json.optString("body").trim(),
             downloadUrl = downloadUrl,
             releasePageUrl = json.optString("html_url").ifEmpty { "$REPO_URL/releases" },
+            publishedAt = json.optString("published_at"),
         )
     }
 

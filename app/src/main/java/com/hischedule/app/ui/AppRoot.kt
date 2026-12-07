@@ -83,6 +83,7 @@ import com.hischedule.app.ui.components.PromptCard
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.semester.SemesterScreen
 import com.hischedule.app.ui.settings.AboutScreen
+import com.hischedule.app.ui.settings.ChangelogScreen
 import com.hischedule.app.ui.settings.NotificationSettingsScreen
 import com.hischedule.app.ui.settings.TimetableSettingsScreen
 import com.hischedule.app.ui.settings.MineScreen
@@ -110,6 +111,7 @@ private const val ROUTE_SEMESTER_WEEKS = "semesterWeeks"
 private const val ROUTE_ADD_COURSE = "addCourse"
 private const val ROUTE_COURSE_EDITOR = "courseEditor/{courseId}"
 private const val ROUTE_ABOUT = "about"
+private const val ROUTE_CHANGELOG = "changelog"
 
 private const val TAB_WEEK = 0
 private const val TAB_MINE = 1
@@ -474,7 +476,7 @@ fun AppRoot(vm: ScheduleViewModel) {
                     )
                 }
                 subPage(ROUTE_SEMESTERS) {
-                    // 创建新学期只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。
+                    // 新建课表只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。
                     SemesterScreen(vm = vm, onBack = { navController.popBackStack() })
                 }
                 subPage(ROUTE_NOTIFICATIONS) {
@@ -504,7 +506,11 @@ fun AppRoot(vm: ScheduleViewModel) {
                     AboutScreen(
                         vm = vm,
                         onBack = { navController.popBackStack() },
+                        onOpenChangelog = { navController.navigate(ROUTE_CHANGELOG) },
                     )
+                }
+                subPage(ROUTE_CHANGELOG) {
+                    ChangelogScreen(onBack = { navController.popBackStack() })
                 }
             }
         }
