@@ -123,6 +123,20 @@ class DampedDragAnimation(
         }
     }
 
+    /**
+     * 按下即吸附：把水滴滑到手指所在的档位，不喂速度。
+     *
+     * 不能用 [updateValue] 来做这件事：它在动画每帧里 [updateVelocity]，一次跨格跳位会被
+     * VelocityTracker 记成极大速度，按下的瞬间水滴被拉成一根长条（画面上是「啪」一下扯开）。
+     * 这里只跑位置弹簧，形变完全交给之后真正的拖动。
+     */
+    fun moveToValue(value: Float) {
+        val targetValue = value.coerceIn(valueRange)
+        animationScope.launch {
+            valueAnimation.animateTo(targetValue, valueAnimationSpec)
+        }
+    }
+
     fun animateToValue(value: Float) {
         animationScope.launch {
             mutatorMutex.mutate {
