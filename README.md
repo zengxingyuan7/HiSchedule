@@ -44,7 +44,7 @@
 
 ## 界面规范
 
-已全 app 去 M3 化：TopAppBar、AlertDialog、TimePicker、DatePicker、RadioButton、FilterChip、
+全应用采用自绘组件体系：TopAppBar、AlertDialog、TimePicker、DatePicker、RadioButton、FilterChip、
 ListItem、DropdownMenu、Button 等官方控件全部移除，一律换成项目自绘组件。Material 3 依赖仅保留
 `Scaffold`、`Surface`、`Text`、`Icon`、`MaterialTheme`、`Switch`、`HorizontalDivider`、
 `ModalBottomSheet`、`SnackbarHost` 等结构性基元。
@@ -84,11 +84,11 @@ ListItem、DropdownMenu、Button 等官方控件全部移除，一律换成项�
 
 - 底部 dock 直接移植官方 catalog 的 `LiquidBottomTabs.kt` / `LiquidBottomTab.kt` 及其 utils，
   只改包名、主题色与容器色；官方的 lens / 高光 / 阴影 / 拖动阻尼保留。
-- **结构红线**：采样源（`layerBackdrop`）与消费者（`drawBackdrop`）必须是兄弟节点，
-  否则渲染树循环 → RenderThread SIGSEGV。
+- **节点层级约束**：采样源（`layerBackdrop`）与消费者（`drawBackdrop`）必须为兄弟节点，
+  避免渲染树循环导致 RenderThread 异常。
 - 内容区不叠加玻璃层，只有 dock 是玻璃，避免多图层掉帧。
-- dock 水平 padding 72dp 收窄居中；选中只变图标颜色（浅蓝），玻璃滑块替代旧的选中圆底。
-- 容器表面用中性冷白 `0xFFFCFDFF`，**去掉 `vibrancy()`**，只留 blur + lens，避免 dock 发黄。
+- dock 水平 padding 72dp 收窄居中；选中态仅变更图标颜色（浅蓝），选中指示由玻璃滑块呈现。
+- 容器表面用中性冷白 `0xFFFCFDFF`，不启用 `vibrancy()`，仅保留 blur + lens 以保持冷白观感。
 - 按路由显示 / 隐藏 dock：只有「课表」「我的」两个 Tab 路由常驻，教务导入等子页用 `AnimatedVisibility`
   淡出 + 下滑整条隐藏，返回后恢复。
 - 系统栏 edge-to-edge：外层 `Scaffold` 用 `WindowInsets(0,0,0,0)`，由各页面自绘顶栏处理状态栏；
@@ -111,18 +111,13 @@ ListItem、DropdownMenu、Button 等官方控件全部移除，一律换成项�
 - 后续 schema 变更必须递增数据库版本并提供 `Migration`，禁止破坏性迁移；
   用户可在「我的」页一键清除全部数据。
 
-## 实现注意（踩过的坑）
+## 实现约束
 
-- **课程颜色**：取色必须用 `Color.toArgb()`；新版 Compose 的 `Color.value` 把色空间 id 放在低位，
-  写 `value.toInt()` 会让 sRGB 颜色变成 0（全透明），课程块看起来「消失」。
-- **周次选择浮层**：早期用 `DropdownMenu` 套 `LazyColumn` 会因 intrinsic 测量崩溃；
-  现改自绘 `Popup`（`PopupProperties(focusable=true)` 点外部关闭），内容用普通 `Column` + `heightIn`。
-- **明文 HTTP**：WebVPN 包裹的部分资源涉及 http。已加 `res/xml/network_security_config.xml`，
-  只对 `gdou.edu.cn` 放开明文，其余域名仍强制 HTTPS。
-- **精确闹钟**：Android 12+ 无 `SCHEDULE_EXACT_ALARM` 时 `setExactAndAllowWhileIdle` 会抛
-  `SecurityException` 崩溃；现按 `canScheduleExactAlarms()` 判断并降级。
-- **界面语言**：`MainActivity.attachBaseContext` 固定 `zh-CN`，避免日期 / 数字中英混排。
-- **Git 推送**：HTTPS 走本机代理会 502，改用仓库部署密钥走 SSH 443 端口（`ssh.github.com`）。
+- **课程颜色**：统一通过 `Color.toArgb()` 取色，保证 sRGB 色值正确（`Color.value` 含色空间 id，不可直接转型）。
+- **周次选择浮层**：采用自绘 `Popup`（`PopupProperties(focusable=true)`，支持点击外部关闭），内容为普通 `Column` + `heightIn`。
+- **明文 HTTP**：仅对 `gdou.edu.cn` 放开明文（`res/xml/network_security_config.xml`），其余域名强制 HTTPS。
+- **精确闹钟**：通过 `canScheduleExactAlarms()` 判断权限，无 `SCHEDULE_EXACT_ALARM` 时降级为非精确闹钟。
+- **界面语言**：`MainActivity.attachBaseContext` 固定 `zh-CN`，保证日期 / 数字文案一致。
 
 ## 已知限制
 
