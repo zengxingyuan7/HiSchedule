@@ -51,6 +51,7 @@ import com.hischedule.app.ui.components.StableBottomSheet
 import com.hischedule.app.ui.components.SheetHeader
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelFrame
+import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalTime
@@ -162,6 +163,7 @@ fun TimetableSettingsScreen(
                         focusManager.clearFocus()
                         durationSheet = true
                     }
+                    RowDivider()
                     EditorValueRow("课间休息时长", "$breakMinutes 分钟") {
                         focusManager.clearFocus()
                         durationSheet = false
@@ -201,7 +203,11 @@ fun TimetableSettingsScreen(
                                 groupSizes = result.second
                             }
                         }
-                        groupIndices(groupSizes, group.index).forEach { index ->
+                        // 组头（图标 / 名称 / 加减）和它下面的节次之间也补一条：
+                        // 卡片里原来一条线都没有，整块白面糊成一片，分不清哪几行同属一组。
+                        RowDivider()
+                        groupIndices(groupSizes, group.index).forEachIndexed { i, index ->
+                            if (i > 0) RowDivider()
                             val slot = periods[index]
                             EditorValueRow(
                                 title = "第${slot.period}节",
@@ -475,10 +481,20 @@ private fun EditorCard(content: @Composable () -> Unit) {
 }
 
 /**
+ * 卡片内行间的发丝线：左右各让开 16dp，与这一页行内的 16dp 内边距对齐，
+ * 两端都不碰卡片边（与设置页、添加课程页同一条线的画法，粗细也走同一个密度换算）。
+ */
+@Composable
+private fun RowDivider() {
+    SettingsDivider(start = 16.dp, end = 16.dp)
+}
+
+/**
  * 卡片里的一行「标题 + 值」：点整行改这个值。
  *
- * 值一律用正文黑，不再压成灰字——这些值都已经是设定好的作息（45 分钟、08:10 - 08:55），
- * 不是待填的提示语。灰字只在「还没选」时出现，见添加课程页的「请选择课程周期」。
+ * 值用 14sp 次级灰，比左侧标题（16sp 正文黑）轻一档——这一列是「已经设好的内容」
+ * （45 分钟、08:10 - 08:55），扫视时先看左侧在改什么，右侧是结果。
+ * 这是用户定的口径，与添加课程页右侧填入的内容同一套；不要再改回正文黑。
  */
 @Composable
 private fun EditorValueRow(
@@ -494,7 +510,7 @@ private fun EditorValueRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
     }
 }
 
