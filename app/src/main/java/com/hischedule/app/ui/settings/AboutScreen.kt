@@ -92,7 +92,7 @@ private val INSTALL_BUTTON_GAP = 8.dp
  * 「检查更新」按钮保留在顶部：真实请求 GitHub Releases，弹更新卡片。
  */
 @Composable
-fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
+fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit, onOpenChangelog: () -> Unit) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     val scope = rememberCoroutineScope()
@@ -156,7 +156,9 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                     version = versionLabel,
                     checking = checking,
                     onCheckUpdate = { onCheckUpdate() },
-                    onChangelog = { openUrl(context, "${Updater.REPO_URL}/releases") },
+                    // 更新日志现在在 App 内看（ChangelogScreen 拉 GitHub Releases 的正文），
+                    // 不再跳浏览器：这是「我这一版多了什么」的常用入口，跳出去还得等网页。
+                    onChangelog = onOpenChangelog,
                     downloadState = downloadState,
                     onInstallUpdate = { UpdateDownloadManager.install(context) },
                 )
