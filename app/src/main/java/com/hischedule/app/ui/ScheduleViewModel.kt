@@ -196,13 +196,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 repo.setCurrentSemester(next?.id)
                 _messages.tryEmit(
                     when {
-                        removedName == null -> "已删除该学期"
-                        next == null -> "「$removedName」已删除，当前没有学期"
+                        removedName == null -> "已删除该课表"
+                        next == null -> "「$removedName」已删除，当前没有课表"
                         else -> "「$removedName」已删除，已切换到「${next.name}」"
                     },
                 )
             } else {
-                _messages.tryEmit("已删除「${removedName ?: "该学期"}」")
+                _messages.tryEmit("已删除「${removedName ?: "该课表"}」")
             }
         }
     }
@@ -474,7 +474,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             val id = repo.userSettings.first().currentSemesterId
                 ?: repo.semesters.first().firstOrNull()?.id
             if (id == null) {
-                _messages.tryEmit("还没有学期，请先到「学期管理」导入或创建")
+                _messages.tryEmit("还没有课表，请先到「课表管理」导入或新建")
             } else {
                 // 成功就不打扰：页面点确认即返回，周数在课表页一眼可见。
                 repo.setStartDate(id, date)
@@ -493,7 +493,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             val id = repo.userSettings.first().currentSemesterId
                 ?: repo.semesters.first().firstOrNull()?.id
             if (id == null) {
-                _messages.tryEmit("还没有学期，请先到「学期管理」导入或创建")
+                _messages.tryEmit("还没有课表，请先到「课表管理」导入或新建")
             } else {
                 repo.setSemesterWeeks(id, weeks)
             }

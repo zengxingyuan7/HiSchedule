@@ -70,11 +70,11 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * 学期页：按学年分组列出所有学期，点卡片切换，「管理」里可以删除。
+ * 课表页（数据层仍是一「学期」一条）：按学年分组列出所有课表，点整行切换，「管理」里可以删除。
  *
- * 新建走底部「选择学期」面板，建完自动切换过去。同一个学期只能存在一个：
+ * 新建走底部「新建课表」面板，建完自动切过去。同一个学期只能有一张课表：
  * 选中的学期已经有了就不创建，弹一张卡片让用户先把旧的删掉——
- * 不替用户「重建」，因为重建会连带删掉整学期的课程，那一步必须由用户自己走。
+ * 不替用户「重建」，因为重建会连带删掉整张课表的课程，那一步必须由用户自己走。
  */
 @Composable
 fun SemesterScreen(
@@ -90,7 +90,7 @@ fun SemesterScreen(
     var pendingDelete by remember { mutableStateOf<Semester?>(null) }
     // 管理模式下点「设置」的目标学期：开学日期与教学周数都在这个弹窗里改。
     var pendingSettings by remember { mutableStateOf<Semester?>(null) }
-    // 点「创建新学期」直接弹「选择学期」：只建空课表，不再有「教务 / 手动」二选一。
+    // 点「新建课表」直接弹选择面板：只建空课表，不再有「教务 / 手动」二选一。
     var showCreateDialog by remember { mutableStateOf(false) }
     // 点「创建」时撞上已存在的学期：记下它的名字，弹卡片说明（空则表示不弹）。
     var existingSemesterName by remember { mutableStateOf<String?>(null) }
@@ -106,7 +106,7 @@ fun SemesterScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
             PageTopBar(
-                title = "学期管理",
+                title = "课表管理",
                 onBack = onBack,
                 actionText = if (managing) "完成" else "管理",
                 onAction = { managing = !managing },
@@ -130,12 +130,12 @@ fun SemesterScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
-                                    text = "还没有学期",
+                                    text = "还没有课表",
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = "点下方「创建新学期」先建一个空课表，" +
+                                    text = "点下方「新建课表」先建一张空课表，" +
                                         "课程可以手动添加，也可以在课表页从教务导入。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
@@ -173,7 +173,7 @@ fun SemesterScreen(
                 }
             }
 
-        // 底部「创建新学期」：和卡片同宽的白卡按钮（顶栏之外唯一的行动入口），
+        // 底部「新建课表」：和卡片同宽的白卡按钮（顶栏之外唯一的行动入口），
         // 下面那道渐变让内容从按钮背后淡出，和添加课程页同一颗。
         //
         // 管理模式里收起来：这时页面上的动作是「删」「改设置」，留着这颗新建按钮，
@@ -185,7 +185,7 @@ fun SemesterScreen(
             exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 3 },
         ) {
             CardActionDock(
-                text = "创建新学期",
+                text = "新建课表",
                 icon = Icons.Outlined.Add,
                 onClick = { showCreateDialog = true },
             )
@@ -217,8 +217,8 @@ fun SemesterScreen(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = when {
-                            courseCount == null || courseCount == 0 -> "该学期下还没有课程。"
-                            else -> "该学期下的 $courseCount 门课程会一并删除，且不可恢复。"
+                            courseCount == null || courseCount == 0 -> "这张课表下还没有课程。"
+                            else -> "这张课表下的 $courseCount 门课程会一并删除，且不可恢复。"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary,
@@ -227,10 +227,10 @@ fun SemesterScreen(
                     Text(
                         text = when {
                             nextName == null && isCurrentTarget ->
-                                "这是唯一的学期，删除后课表会变空，需要重新创建学期。"
-                            nextName == null -> "这是最后一个学期，删除后需要重新创建学期。"
-                            isCurrentTarget -> "这是当前学期，删除后会自动切换到「$nextName」。"
-                            else -> "当前学期不受影响。"
+                                "这是最后一张课表，删除后课表会变空，需要重新创建。"
+                            nextName == null -> "这是最后一张课表，删除后需要重新创建。"
+                            isCurrentTarget -> "这是当前课表，删除后会自动切换到「$nextName」。"
+                            else -> "当前课表不受影响。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isCurrentTarget && nextName == null)
@@ -316,7 +316,7 @@ fun SemesterScreen(
                     // 整张卡只留两句居中的话：说清「已经有了」和「先删再建」，
                     // 不再补一行小字解释删除会连带删课——那个确认在删除弹窗里已经说过一次。
                     Text(
-                        text = "学期已存在",
+                        text = "课表已存在",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary,
@@ -389,7 +389,7 @@ private fun SemesterSettingsDialog(
         ) {
             Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp)) {
                 Text(
-                    text = "学期设置",
+                    text = "课表设置",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = TextPrimary,
@@ -487,13 +487,13 @@ private fun FieldLabel(text: String) {
 }
 
 /**
- * 学期行：一张按学年分组的卡里，一个学期占一行。
+ * 课表行：一张按学年分组的卡里，一个学期（也就是一张课表）占一行。
  *
  * 左边两行字（学期名 + 「X月X日开学 · 共N周」），右边一颗 32dp 圆钮。
- * 点整行切换学期，点圆钮进学期设置；顶栏「管理」之后圆钮原地变红垃圾桶，
+ * 点整行切换课表，点圆钮进课表设置；顶栏「管理」之后圆钮原地变红垃圾桶，
  * 同一颗、同一个位置 —— 手不用为「改」和「删」记两处。
  *
- * 当前学期的标记改成课名后面那枚小黑胶囊：比原来压在卡角的黑角块轻得多，
+ * 当前课表的标记改成课名后面那枚小黑胶囊：比原来压在卡角的黑角块轻得多，
  * 也不会挡住描边拐角。
  */
 @Composable
@@ -557,7 +557,7 @@ private fun SemesterRow(
         ) {
             Icon(
                 imageVector = if (deleting) Icons.Outlined.DeleteOutline else Icons.Outlined.Edit,
-                contentDescription = if (deleting) "删除学期" else "学期设置",
+                contentDescription = if (deleting) "删除课表" else "课表设置",
                 tint = actionColor,
                 modifier = Modifier.size(CardActionIconSize),
             )
