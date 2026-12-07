@@ -15,19 +15,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,21 +36,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
-import com.hischedule.app.domain.DEFAULT_TEMPLATE_ID
 import com.hischedule.app.domain.PeriodTime
-import com.hischedule.app.domain.ScheduleTemplate
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.components.InlineTextField
 import com.hischedule.app.ui.components.MinutesWheelSheet
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.StableBottomSheet
 import com.hischedule.app.ui.components.SheetHeader
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelFrame
@@ -65,7 +60,32 @@ private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
 private val CLASS_MINUTES = listOf(30, 40, 45, 50, 55, 60)
 private val BREAK_MINUTES = listOf(0, 5, 10, 15, 20)
 
-private data class PeriodGroup(val label: String, val index: Int, val icon: ImageVector)
+/**
+ * 起止时刻的联动校正：正在滚的一侧说了算，另一侧按上课时长让开，保证结束 > 开始。
+ * 用当天的分钟数（0..1439）比较和收敛，避免 LocalTime.plusMinutes 在 23 点后绕回次日。
+ * 只剩最后一分钟时没有更晚的时刻可让，边界上允许相等。
+ */
+internal fun normalizeTimeRange(
+    startTotal: Int,
+    endTotal: Int,
+    classMinutes: Int,
+    changedStart: Boolean,
+): Pair<Int, Int> {
+    if (endTotal > startTotal) return startTotal to endTotal
+    return if (changedStart) {
+        val fixed = minOf(startTotal + classMinutes, 1439)
+        startTotal to maxOf(fixed, startTotal)
+    } else {
+        val fixed = maxOf(endTotal - classMinutes, 0)
+        minOf(fixed, endTotal) to endTotal
+    }
+}
+
+private data class PeriodGroup(
+    val label: String,
+    val index: Int,
+    val icon: ImageVector,
+)
 
 /** 上午=日出、下午=当顶的太阳、晚上=月亮，比「早/午/晚」两个字更好认。 */
 private val PERIOD_GROUPS = listOf(
@@ -75,23 +95,21 @@ private val PERIOD_GROUPS = listOf(
 )
 
 /**
- * 新建 / 编辑时间表：作息拆成「上课时长 + 课间时长 + 上午/下午/晚上节数」，
- * 每节时间点开改起止。所有调整一律用 app 统一的「底部面板 + 滚轮」，
- * 不再出现 Material 弹窗（时钟盘 / 单选框）。
+ * 上课时间：全 App 只有一套作息，这里就是它的全部内容。
+ *
+ * 以前是个「列表页 + 编辑页」的两级结构（多套时间表、起名、切换使用、删除），
+ * 现在只有一套，列表页没有存在的意义，直接进这里改：
+ * 上课时长、课间时长、上午/下午/晚上各几节，每节的起止时间。
+ * 没有名字——一套作息不需要名字来区分。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduleTemplateEditorScreen(
+fun TimetableSettingsScreen(
     vm: ScheduleViewModel,
-    templateId: String?,
     onBack: () -> Unit,
 ) {
-    val templates by vm.templates.collectAsState(initial = emptyList())
-    val existing = templates.firstOrNull { it.id == templateId }
-    // 内置的「广海时间表」是课表兜底的作息：只能看，不能改名、改时长、改节次，也删不掉。
-    val locked = templateId == DEFAULT_TEMPLATE_ID
+    val timetable by vm.timetable.collectAsState()
 
-    var name by remember { mutableStateOf("") }
     var classMinutes by remember { mutableStateOf(45) }
     var breakMinutes by remember { mutableStateOf(5) }
     var periods by remember { mutableStateOf<List<PeriodTime>>(DEFAULT_PERIOD_TIMES) }
@@ -103,9 +121,10 @@ fun ScheduleTemplateEditorScreen(
     // 键盘和底部滚轮面板会互相抢 ime 空间：面板出现前先把输入焦点摘掉，键盘随之下收。
     val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(existing?.id) {
-        val t = existing ?: return@LaunchedEffect
-        name = t.name
+    // 旧库还没收敛成一行时先补上，再把当前值读进来。
+    LaunchedEffect(Unit) { vm.ensureTimetable() }
+    LaunchedEffect(timetable?.id) {
+        val t = timetable ?: return@LaunchedEffect
         classMinutes = t.classMinutes
         breakMinutes = t.breakMinutes
         groupSizes = t.groupSizes
@@ -114,26 +133,17 @@ fun ScheduleTemplateEditorScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         PageTopBar(
-            title = when {
-                templateId == null -> "新建时间表"
-                locked -> "查看时间表"
-                else -> "编辑时间表"
-            },
+            title = "上课时间",
             onBack = onBack,
-            // 内置那套不给保存，右上角干脆不留动作，省得点了没反应。
-            actionText = if (locked) null else "保存并使用",
+            // 不再是黑胶囊：与学期管理页「管理 / 完成」、开学日期页「保存」同一颗白胶囊，
+            // 顶栏上只留「一块白色圆润方」，标题才是这行的主角。
+            actionText = "保存",
             onAction = {
-                vm.saveTemplate(
-                    ScheduleTemplate(
-                        id = existing?.id ?: "custom-${System.currentTimeMillis()}",
-                        name = name.trim().ifBlank { "自定义时间表" },
-                        createdAt = existing?.createdAt ?: java.time.LocalDateTime.now(),
-                        classMinutes = classMinutes,
-                        breakMinutes = breakMinutes,
-                        groupSizes = groupSizes,
-                        periodTimes = periods,
-                    ),
-                    activate = true,
+                vm.saveTimetable(
+                    classMinutes = classMinutes,
+                    breakMinutes = breakMinutes,
+                    groupSizes = groupSizes,
+                    periodTimes = periods,
                 )
                 onBack()
             },
@@ -146,35 +156,13 @@ fun ScheduleTemplateEditorScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (locked) {
-                item {
-                    Text(
-                        text = "内置时间表只能查看，不能修改或删除；需要自己的作息请回到上一页点「创建」。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
-                    )
-                }
-            }
-
             item {
                 EditorCard {
-                    if (locked) {
-                        EditorValueRow("时间表名称", name, onClick = {}, enabled = false)
-                    } else {
-                        TemplateNameRow(name) { name = it }
-                    }
-                    EditorValueRow(
-                        "每节课时长", "$classMinutes 分钟",
-                        enabled = !locked, valueColor = TextSecondary,
-                    ) {
+                    EditorValueRow("每节课时长", "$classMinutes 分钟") {
                         focusManager.clearFocus()
                         durationSheet = true
                     }
-                    EditorValueRow(
-                        "课间休息时长", "$breakMinutes 分钟",
-                        enabled = !locked, valueColor = TextSecondary,
-                    ) {
+                    EditorValueRow("课间休息时长", "$breakMinutes 分钟") {
                         focusManager.clearFocus()
                         durationSheet = false
                     }
@@ -189,7 +177,8 @@ fun ScheduleTemplateEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             GroupIcon(group.icon)
-                            Spacer(Modifier.width(10.dp))
+                            // 图标底托去掉后从 28dp 缩到 20dp，间距补 8dp 让标题位置不动。
+                            Spacer(Modifier.width(18.dp))
                             Text(
                                 text = group.label,
                                 style = MaterialTheme.typography.titleSmall,
@@ -198,20 +187,18 @@ fun ScheduleTemplateEditorScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             val count = groupSizes[group.index]
-                            if (!locked) {
-                                CircleIconButton(Icons.Filled.Remove, "减少") {
-                                    val result = removeFromGroup(periods, groupSizes, group.index)
-                                    periods = result.first
-                                    groupSizes = result.second
-                                }
-                                Spacer(Modifier.width(14.dp))
-                                Text("$count", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Spacer(Modifier.width(14.dp))
-                                CircleIconButton(Icons.Filled.Add, "增加") {
-                                    val result = addToGroup(periods, groupSizes, group.index, classMinutes, breakMinutes)
-                                    periods = result.first
-                                    groupSizes = result.second
-                                }
+                            CircleIconButton(Icons.Filled.Remove, "减少") {
+                                val result = removeFromGroup(periods, groupSizes, group.index)
+                                periods = result.first
+                                groupSizes = result.second
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Text("$count", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Spacer(Modifier.width(14.dp))
+                            CircleIconButton(Icons.Filled.Add, "增加") {
+                                val result = addToGroup(periods, groupSizes, group.index, classMinutes, breakMinutes)
+                                periods = result.first
+                                groupSizes = result.second
                             }
                         }
                         groupIndices(groupSizes, group.index).forEach { index ->
@@ -219,8 +206,6 @@ fun ScheduleTemplateEditorScreen(
                             EditorValueRow(
                                 title = "第${slot.period}节",
                                 value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
-                                enabled = !locked,
-                                valueColor = TextSecondary,
                             ) {
                                 focusManager.clearFocus()
                                 editingIndex = index
@@ -229,8 +214,6 @@ fun ScheduleTemplateEditorScreen(
                     }
                 }
             }
-
-            // 删除入口在上一页的「管理」态里，编辑页只负责改作息。
         }
     }
 
@@ -258,12 +241,21 @@ fun ScheduleTemplateEditorScreen(
             title = "第${slot.period}节时间",
             initialStart = slot.start,
             initialEnd = slot.end,
+            classMinutes = classMinutes,
             onDismiss = { editingIndex = null },
             onConfirm = { start, end ->
                 // 结束没调到开始之后时，按当前上课时长补出一节课，保证存进去的作息合法。
-                val fixedEnd = if (!end.isAfter(start)) start.plusMinutes(classMinutes.toLong()) else end
+                val (s, e) = normalizeTimeRange(
+                    start.hour * 60 + start.minute,
+                    end.hour * 60 + end.minute,
+                    classMinutes,
+                    changedStart = true,
+                )
                 periods = periods.toMutableList().also {
-                    it[target] = slot.copy(start = start, end = fixedEnd)
+                    it[target] = slot.copy(
+                        start = LocalTime.of(s / 60, s % 60),
+                        end = LocalTime.of(e / 60, e % 60),
+                    )
                 }
                 editingIndex = null
             },
@@ -273,7 +265,8 @@ fun ScheduleTemplateEditorScreen(
 
 /**
  * 节次时间滚轮面板：开始和结束各两列纯数字滚轮同排（08 : 10 - 08 : 55），
- * 一屏一次改完。确认时由调用方负责把结束收敛到开始之后。
+ * 一屏一次改完。开始滚过结束时结束列立刻自动往后让，反之亦然；
+ * 确认时再按同一规则兜底一次。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -281,24 +274,86 @@ private fun TimeWheelSheet(
     title: String,
     initialStart: LocalTime,
     initialEnd: LocalTime,
+    classMinutes: Int,
     onDismiss: () -> Unit,
     onConfirm: (LocalTime, LocalTime) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var startHour by remember { mutableIntStateOf(initialStart.hour) }
-    var startMinute by remember { mutableIntStateOf(initialStart.minute) }
-    var endHour by remember { mutableIntStateOf(initialEnd.hour) }
-    var endMinute by remember { mutableIntStateOf(initialEnd.minute) }
+    // 先归一初始值：各列首次组合都会上报一次选中项，若原始数据起止倒置，
+    // 两个初始回调会互相校正，滚轮还没碰就已经跳了。
+    val initialRange = normalizeTimeRange(
+        initialStart.hour * 60 + initialStart.minute,
+        initialEnd.hour * 60 + initialEnd.minute,
+        classMinutes,
+        changedStart = true,
+    )
+    var startHour by remember { mutableIntStateOf(initialRange.first / 60) }
+    var startMinute by remember { mutableIntStateOf(initialRange.first % 60) }
+    var endHour by remember { mutableIntStateOf(initialRange.second / 60) }
+    var endMinute by remember { mutableIntStateOf(initialRange.second % 60) }
+    // 被联动列的滚动目标：-1 = 无。时刻由两列拼成，所以校正时要同时给出时和分。
+    var startHourSync by remember { mutableIntStateOf(-1) }
+    var startMinuteSync by remember { mutableIntStateOf(-1) }
+    var endHourSync by remember { mutableIntStateOf(-1) }
+    var endMinuteSync by remember { mutableIntStateOf(-1) }
+
+    fun applyStart(hour: Int, minute: Int) {
+        startHour = hour
+        startMinute = minute
+        val (_, e) = normalizeTimeRange(
+            hour * 60 + minute, endHour * 60 + endMinute, classMinutes, changedStart = true,
+        )
+        val currentEnd = endHour * 60 + endMinute
+        if (e != currentEnd) {
+            endHour = e / 60
+            endMinute = e % 60
+            endHourSync = endHour
+            endMinuteSync = endMinute
+        }
+    }
+
+    fun applyEnd(hour: Int, minute: Int) {
+        endHour = hour
+        endMinute = minute
+        val (s, _) = normalizeTimeRange(
+            startHour * 60 + startMinute, hour * 60 + minute, classMinutes, changedStart = false,
+        )
+        val currentStart = startHour * 60 + startMinute
+        if (s != currentStart) {
+            startHour = s / 60
+            startMinute = s % 60
+            startHourSync = startHour
+            startMinuteSync = startMinute
+        }
+    }
+
+    // 只撤掉「正在报值这一列」的待同步目标：另一列可能还在联动动画里，
+    // 连带撤掉会把它半路取消，两指同时滚时状态又会对不上滚轮。
+    fun onStartHourPicked(hour: Int) {
+        startHourSync = -1
+        applyStart(hour, startMinute)
+    }
+
+    fun onStartMinutePicked(minute: Int) {
+        startMinuteSync = -1
+        applyStart(startHour, minute)
+    }
+
+    fun onEndHourPicked(hour: Int) {
+        endHourSync = -1
+        applyEnd(hour, endMinute)
+    }
+
+    fun onEndMinutePicked(minute: Int) {
+        endMinuteSync = -1
+        applyEnd(endHour, minute)
+    }
 
     // 滚轮只显示两位纯数字（08 : 10），时分之间用冒号，起止之间用短横线。
     val hours = remember { (0..23).map { it.toString().padStart(2, '0') } }
     val minutes = remember { (0..59).map { it.toString().padStart(2, '0') } }
 
-    ModalBottomSheet(
+    StableBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = null,
     ) {
         Column(
             modifier = Modifier
@@ -326,7 +381,8 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = hours,
                     initialIndex = startHour,
-                    onSelect = { startHour = it },
+                    onSelect = ::onStartHourPicked,
+                    syncIndex = startHourSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -337,7 +393,8 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = minutes,
                     initialIndex = startMinute,
-                    onSelect = { startMinute = it },
+                    onSelect = ::onStartMinutePicked,
+                    syncIndex = startMinuteSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -349,7 +406,8 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = hours,
                     initialIndex = endHour,
-                    onSelect = { endHour = it },
+                    onSelect = ::onEndHourPicked,
+                    syncIndex = endHourSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -360,7 +418,8 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = minutes,
                     initialIndex = endMinute,
-                    onSelect = { endMinute = it },
+                    onSelect = ::onEndMinutePicked,
+                    syncIndex = endMinuteSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -415,68 +474,41 @@ private fun EditorCard(content: @Composable () -> Unit) {
     ) { Column { content() } }
 }
 
+/**
+ * 卡片里的一行「标题 + 值」：点整行改这个值。
+ *
+ * 值一律用正文黑，不再压成灰字——这些值都已经是设定好的作息（45 分钟、08:10 - 08:55），
+ * 不是待填的提示语。灰字只在「还没选」时出现，见添加课程页的「请选择课程周期」。
+ */
 @Composable
 private fun EditorValueRow(
     title: String,
     value: String,
-    enabled: Boolean = true,
-    valueColor: Color = TextPrimary,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = valueColor)
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
     }
 }
 
-/** 时间表名称就在卡片第一行改，不用再点开弹窗——新建时这里是空的，让用户自己起名。 */
-@Composable
-private fun TemplateNameRow(value: String, onValueChange: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "时间表名称",
-            style = MaterialTheme.typography.bodyLarge,
-            color = TextPrimary,
-            modifier = Modifier.padding(end = 16.dp),
-        )
-        InlineTextField(
-            value = value,
-            onValueChange = onValueChange,
-            placeholder = "自定义时间表",
-            modifier = Modifier.weight(1f),
-            imeAction = ImeAction.Done,
-        )
-    }
-}
-
-/** 分组图标：不再用「早/午/晚」两个字，直接画太阳、正午的太阳和月亮。 */
+/** 分组图标：日出 / 当顶太阳 / 月亮，直接落在白卡片上，不套底色块。 */
 @Composable
 private fun GroupIcon(icon: ImageVector) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                // 图标要当「图标」看，不能像淡淡的水印——直接用正文色。
-                tint = TextPrimary,
-                modifier = Modifier.size(17.dp),
-            )
-        }
-    }
+    // 去掉 surfaceContainerHighest 的圆角灰块，图标直接贴白卡片，放大到 20dp 补回视觉分量。
+    // 图标要当「图标」看，不能像淡淡的水印——直接用正文色。
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = TextPrimary,
+        modifier = Modifier.size(20.dp),
+    )
 }
 
 /** 节数加减按钮：圆底 + 可点的 Box，不再用 Material IconButton。 */

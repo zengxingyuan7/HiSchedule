@@ -21,16 +21,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * 滚轮选择器的外框：固定三行高，中间一圈细描边标出「选中的是这一行」。
+ * 滚轮选择器的外框：默认三行高（可用 [visibleRows] 放宽到五行等），
+ * 中间一圈细描边标出「选中的是这一行」。
  *
  * 用法是往里放若干 [WheelColumn]，每列 `Modifier.weight(1f)`：
  * ```
@@ -45,9 +53,11 @@ import kotlinx.coroutines.launch
 fun WheelFrame(
     modifier: Modifier = Modifier,
     itemHeight: Dp = 46.dp,
+    // 一次能看到几行（含正中一行）：3 行最紧凑，5 行左右各露两行，挑长列表时不盲滚。
+    visibleRows: Int = 3,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Box(modifier = modifier.height(itemHeight * 3)) {
+    Box(modifier = modifier.height(itemHeight * visibleRows)) {
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -69,8 +79,9 @@ fun WheelFrame(
 
 /**
  * 可手势滑动的单列滚轮：LazyColumn + snap 吸附，松手自动对齐整行。
- * 选中项只由滚轮自己维护并向上报，不接收外部反向同步，避免数据流来回打架；
- * 需要联动（比如「结束不得早于开始」）由调用方在确认时统一收敛。
+ * 选中项由滚轮自己维护并向上报；需要联动（比如「结束不得早于开始」）时，
+ * 调用方把校正后的目标下标放进 [syncIndex]，滚轮会动画滚过去。
+ * 动画期间的中间项不向上报，否则两端会互相校正、来回打架。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -80,8 +91,14 @@ fun WheelColumn(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     itemHeight: Dp = 46.dp,
+    // 与所在 [WheelFrame] 的 visibleRows 保持一致，否则首尾项到不了正中、选中项会偏。
+    visibleRows: Int = 3,
     centerColor: Color = MaterialTheme.colorScheme.onSurface,
     sideColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+    // 时间等长文本列把选中行放大、旁行缩小，读起来才不会一片同样粗的数字糊在一起。
+    centerStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+    sideStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+    syncIndex: Int? = null,
 ) {
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialIndex.coerceIn(values.indices),
@@ -98,13 +115,40 @@ fun WheelColumn(
             ?: initialIndex.coerceIn(values.indices)
     }
 
-    LaunchedEffect(centerIndex) { onSelect(centerIndex) }
+    // 外部联动：只在目标下标变化时滚一次。传 null 表示这一列不需要同步。
+    // 两指同时滚时这一列可能还在手指下，此时先等着，停稳后再校正；否则动画和手势互抢，
+    // 滚轮最终停在哪一行会和调用方的状态脱钩，保存出去的值就跟看到的不一样。
+    var syncing by remember { mutableStateOf(false) }
+    LaunchedEffect(syncIndex) {
+        val target = syncIndex ?: return@LaunchedEffect
+        if (target !in values.indices) return@LaunchedEffect
+        snapshotFlow { listState.isScrollInProgress }.first { !it }
+        if (!isActive || target == centerIndex) return@LaunchedEffect
+        syncing = true
+        try {
+            listState.animateScrollToItem(target)
+        } finally {
+            syncing = false
+        }
+        // 动画被打断（用户中途又按住）时不补报，交给下面的停稳回调；
+        // 正常结束则补报一次，确保状态一定等于最终停下的那一行。
+        if (isActive) onSelect(target)
+    }
 
-    Box(modifier = modifier.height(itemHeight * 3)) {
+    LaunchedEffect(centerIndex, listState.isScrollInProgress) {
+        // isScrollInProgress 从 true 变 false 就是「松手停稳」：
+        // 哪怕中间行没变，也要补报一次，避免动画期间被抑制的回调把最终值丢掉。
+        if (!syncing && !listState.isScrollInProgress) onSelect(centerIndex)
+    }
+
+    // 正中一行两侧各留 (visibleRows - 1) / 2 行空白：首项、末项也能被拖到正中，
+    // 选中项永远停在描边框里。
+    val sidePadding = itemHeight * ((visibleRows - 1) / 2)
+    Box(modifier = modifier.height(itemHeight * visibleRows)) {
         LazyColumn(
             state = listState,
             flingBehavior = rememberSnapFlingBehavior(lazyListState = listState),
-            contentPadding = PaddingValues(vertical = itemHeight),
+            contentPadding = PaddingValues(vertical = sidePadding),
             modifier = Modifier.fillMaxSize(),
         ) {
             itemsIndexed(values) { index, value ->
@@ -123,10 +167,13 @@ fun WheelColumn(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
+                    val selected = index == centerIndex
                     Text(
                         text = value,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (index == centerIndex) centerColor else sideColor,
+                        style = (if (selected) centerStyle else sideStyle).copy(
+                            color = if (selected) centerColor else sideColor,
+                        ),
+                        maxLines = 1,
                     )
                 }
             }

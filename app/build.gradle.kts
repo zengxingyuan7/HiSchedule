@@ -40,13 +40,21 @@ android {
         // versionCode 只增不减：每装一次新的都要能盖住旧的，退回一个小号会让用户装不上。
         // 阶段约定：alpha = 内测（功能还在改），beta = 公测（功能冻结、开始收反馈），
         // 正式发版去掉后缀并接着往下排（1.0.0 → 1.0.1 …），versionCode 永远只加 1。
-        versionCode = 12
-        versionName = "1.0.0-beta09"
+        versionCode = 13
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            // debug 也用正式签名：手机上装的多半是 release 包，默认的调试签名与之冲突，
+            // 覆盖安装会 INSTALL_FAILED_UPDATE_INCOMPATIBLE，只能卸载重装（课表数据全丢）。
+            // 统一签名后 `adb install -r` 可直接覆盖，验证改动不必反复导课表。
+            if (keystoreProps.isNotEmpty()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             if (keystoreProps.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")

@@ -1,11 +1,15 @@
 package com.hischedule.app.ui.settings
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,16 +25,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import com.hischedule.app.ui.components.AppSwitch
 import com.hischedule.app.ui.components.AnimatedPopupMenu
-import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,14 +51,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.hischedule.app.R
 import com.hischedule.app.domain.UpdateChannel
 import com.hischedule.app.update.Updater
@@ -65,22 +66,28 @@ import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.openUrl
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.PageTopBar
-import com.hischedule.app.ui.components.PillButton
+import com.hischedule.app.ui.components.settings.SettingsCard
+import com.hischedule.app.ui.components.settings.SettingsDivider
+import com.hischedule.app.ui.components.settings.SettingsRow
+import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.components.settings.SettingsSwitchRow
 import com.hischedule.app.ui.theme.AppSurface
-import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 组间灰缝宽度，与「课程提醒」一致。 */
+/** 顶部文案区与第一张卡片之间的留白。 */
 private val GROUP_GAP = 16.dp
 
+/** 版本胶囊右侧的安装圆钮：直径，以及它和胶囊之间的间距。 */
+private val INSTALL_BUTTON_SIZE = 28.dp
+private val INSTALL_BUTTON_GAP = 8.dp
+
 /**
- * 关于页：与「课程提醒」同一套版式——PageTopBar + 通栏白底分组 + 组内细分割线。
+ * 关于页：与「课程提醒」同一套版式——PageTopBar + 圆角卡片分组 + 组内缩进细线。
  *
- * 顶部居中放图标和名字，名字下方是版本号胶囊；下面两张白底分组：第一组是自动检测更新开关；
+ * 顶部居中放图标和名字，名字下方是版本号胶囊；下面两张卡片：第一张是自动检测更新开关；
  * GitHub 项目地址单独一组，点击直达仓库主页。
  * 「检查更新」按钮保留在顶部：真实请求 GitHub Releases，弹更新卡片。
  */
@@ -104,8 +111,6 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     var newRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
     // 后台下载更新包的全局状态：卡片关了也继续下，这里随时显示进度 / 安装入口。
     val downloadState by UpdateDownloadManager.state.collectAsState()
-    // 删除安装包前先问一句：误触红字不该直接把包删掉。
-    var confirmDiscard by remember { mutableStateOf(false) }
 
     fun onCheckUpdate() {
         if (checking) return
@@ -144,7 +149,7 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = GROUP_GAP),
-            verticalArrangement = Arrangement.spacedBy(GROUP_GAP),
+            verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap),
         ) {
             item {
                 HeroBlock(
@@ -154,47 +159,41 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                     onChangelog = { openUrl(context, "${Updater.REPO_URL}/releases") },
                     downloadState = downloadState,
                     onInstallUpdate = { UpdateDownloadManager.install(context) },
-                    onDiscardRequest = { confirmDiscard = true },
                 )
             }
 
+            // 更新相关：自动检测开关 + 更新渠道，同一块卡片里两行。
             item {
-                Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        SwitchRow(
-                            title = "自动检测更新",
-                            checked = settings.autoCheckUpdate,
-                            onCheckedChange = { vm.setAutoCheckUpdate(it) },
-                        )
-                        ChannelRow(
-                            channel = settings.releaseChannel,
-                            onSelect = { vm.setReleaseChannel(it) },
-                        )
-                    }
+                SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
+                    SettingsSwitchRow(
+                        title = "自动检测更新",
+                        checked = settings.autoCheckUpdate,
+                        onCheckedChange = { vm.setAutoCheckUpdate(it) },
+                    )
+                    SettingsDivider()
+                    ChannelRow(
+                        channel = settings.releaseChannel,
+                        onSelect = { vm.setReleaseChannel(it) },
+                    )
                 }
             }
 
-            // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
+            // 项目主页与问题反馈：都是「点出去看一眼」的外链，合成一块两行。
             item {
-                Surface(
-                    color = Color.White,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { openUrl(context, Updater.REPO_URL) },
-                ) {
-                    LinkRow(title = "项目", value = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}")
-                }
-            }
-
-            // 问题反馈：直达仓库 Issues，报错 / 提需求都在这里，不需要另开渠道。
-            item {
-                Surface(
-                    color = Color.White,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { openUrl(context, "${Updater.REPO_URL}/issues") },
-                ) {
-                    LinkRow(title = "问题反馈", value = "GitHub Issues")
+                SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
+                    // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
+                    SettingsRow(
+                        title = "项目",
+                        value = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}",
+                        onClick = { openUrl(context, Updater.REPO_URL) },
+                    )
+                    SettingsDivider()
+                    // 问题反馈：直达仓库 Issues，报错 / 提需求都在这里，不需要另开渠道。
+                    SettingsRow(
+                        title = "问题反馈",
+                        value = "GitHub Issues",
+                        onClick = { openUrl(context, "${Updater.REPO_URL}/issues") },
+                    )
                 }
             }
         }
@@ -202,62 +201,6 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
 
     newRelease?.let { release ->
         UpdateAvailableDialog(release = release, onDismiss = { newRelease = null })
-    }
-
-    // 删除安装包确认：与删除学期的确认卡同一套语言——白底圆角 + 黑/红胶囊。
-    if (confirmDiscard) {
-        Dialog(onDismissRequest = { confirmDiscard = false }) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color.White,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp)) {
-                    Text(
-                        text = "删除已下载的安装包？",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "安装包会从缓存中删掉，下次要装得重新下载。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
-                    )
-                    Spacer(Modifier.height(20.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PillButton(
-                            text = "取消",
-                            container = Color.Transparent,
-                            content = TextSecondary,
-                            border = BorderStroke(1.dp, Divider),
-                            onClick = { confirmDiscard = false },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            onClick = {
-                                confirmDiscard = false
-                                UpdateDownloadManager.discard()
-                            },
-                            shape = RoundedCornerShape(percent = 50),
-                            color = MaterialTheme.colorScheme.error,
-                            contentColor = Color.White,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = "删除",
-                                style = MaterialTheme.typography.labelLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -270,7 +213,6 @@ private fun HeroBlock(
     onChangelog: () -> Unit,
     downloadState: UpdateDownloadManager.State,
     onInstallUpdate: () -> Unit,
-    onDiscardRequest: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -320,18 +262,11 @@ private fun HeroBlock(
         )
         // 版本号从设置分组挪到名字正下方：黑底白字胶囊，和「更改」「使用」等胶囊同款。
         Spacer(Modifier.height(8.dp))
-        Surface(
-            shape = CircleShape,
-            color = InteractionInk,
-        ) {
-            Text(
-                text = "v$version",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
-        }
+        VersionPillRow(
+            version = version,
+            showInstall = downloadState is UpdateDownloadManager.State.Done,
+            onInstall = onInstallUpdate,
+        )
         Spacer(Modifier.height(6.dp))
         // 一行 slogan：说清这是个什么软件，灰色小字不抢名字的风头。
         Text(
@@ -382,94 +317,119 @@ private fun HeroBlock(
             )
         }
 
-        // 更新包后台下载状态：关掉「发现新版本」卡片后，进度和安装入口都在这里接力。
-        when (val state = downloadState) {
-            is UpdateDownloadManager.State.Downloading -> {
-                Spacer(Modifier.height(12.dp))
-                LinearProgressIndicator(
-                    progress = { state.progress / 100f },
-                    modifier = Modifier.width(160.dp),
-                    trackColor = AppSurface,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "更新包下载中 ${state.progress}%",
-                    fontSize = 12.sp,
-                    color = TextSecondary,
-                )
-            }
-            is UpdateDownloadManager.State.Done -> {
-                Spacer(Modifier.height(12.dp))
-                // 安装按钮 + 右侧红字「删除安装包」：后者与「更新日志」同款纯文字样式，
-                // 不想装的话点一下就把包删掉，这行整体消失。
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        onClick = onInstallUpdate,
-                        shape = CircleShape,
-                        color = InteractionInk,
-                    ) {
-                        Text(
-                            text = "安装更新 v${displayVersion(state.versionName)}",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = "删除安装包",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onDiscardRequest,
-                        ),
-                    )
-                }
-            }
-            else -> Unit
+        // 更新包在后台下载时，进度条还在原处接力；下载完成后安装入口换成胶囊右侧的圆钮。
+        val downloading = downloadState as? UpdateDownloadManager.State.Downloading
+        if (downloading != null) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { downloading.progress / 100f },
+                modifier = Modifier.width(160.dp),
+                trackColor = AppSurface,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "更新包下载中 ${downloading.progress}%",
+                fontSize = 12.sp,
+                color = TextSecondary,
+            )
         }
     }
 }
 
-/** 开关行：56dp 高、左右 20dp，右侧是开关本体。 */
+/**
+ * 版本胶囊，下载完成后右侧多一颗安装圆钮。
+ *
+ * 自己量、自己摆，而不是用 Row 或 Box 叠放：Row 会把行高撑到圆钮那么高，胶囊跟着
+ * 竖直挪几像素；Box + offset 又会把圆钮挪到父容器边界外，点击事件收不到。这里让
+ * 左侧和右侧各留出等宽的「间距 + 圆钮」空位，胶囊就永远停在这行的正中间（Reported
+ * 高度也只按胶囊算），圆钮出现 / 消失都不会动胶囊一个像素。
+ *
+ * 单独抽成一个 composable（而不是写进 HeroBlock 的 Column）是因为 ColumnScope 也有
+ * 一个 AnimatedVisibility 重载，会挡掉普通版本。
+ */
 @Composable
-private fun SwitchRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+private fun VersionPillRow(
+    version: String,
+    showInstall: Boolean,
+    onInstall: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            // 开关本身就是状态反馈，整行再闪一层灰色反而多余：去掉 ripple，只保留点击。
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) { onCheckedChange(!checked) }
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = TextPrimary,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(12.dp))
-        AppSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    Layout(
+        content = {
+            Surface(
+                shape = CircleShape,
+                color = InteractionInk,
+            ) {
+                Text(
+                    text = "v$version",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showInstall,
+                enter = fadeIn() + scaleIn(initialScale = 0.6f),
+                exit = fadeOut() + scaleOut(targetScale = 0.6f),
+            ) {
+                InstallCircleButton(onClick = onInstall)
+            }
+        },
+    ) { measurables, constraints ->
+        val pill = measurables[0].measure(constraints)
+        // 圆钮隐藏时 AnimatedVisibility 一个子节点都不产出，measurables 里就只剩胶囊一个，
+        // 所以这里必须可空取；显示出来时它是个固定直径的方框。
+        val button = measurables.getOrNull(1)?.measure(Constraints())
+        val gap = INSTALL_BUTTON_GAP.roundToPx()
+        // 左右对称的预留位，保证胶囊居中；高度只报胶囊的高度，下方内容不跟着跳。
+        val slot = gap + (button?.width ?: 0)
+        layout(pill.width + slot * 2, pill.height) {
+            pill.place(slot, 0)
+            button?.place(
+                x = slot + pill.width + gap,
+                y = (pill.height - button.height) / 2,
+            )
+        }
     }
 }
 
 /**
- * 更新渠道行：左侧标题，右侧显示当前渠道，只点右侧的版本文字 + 上下三角弹出菜单二选一。
+ * 安装更新圆钮：白底 + 黑色更新符号，只有胶囊那么大一颗，挂在版本号旁边。
  *
- * 菜单式比按钮式分段选择器更轻：平时只占一行文字，展开才列出「正式版 / 预览版」，
- * 选中项右侧打勾，和课表页的下拉菜单是同一套白底圆角浮层。
+ * 白是本页的主色（白底白卡），黑是唯一的重色，所以这颗按钮不涂黑底——黑底会和
+ * 旁边的版本胶囊抢同一个视觉层级；改用白底 + 细黑描边 + 黑图标，既点得出来，也
+ * 不会盖过胶囊。点一下直接进系统安装器。
+ */
+@Composable
+private fun InstallCircleButton(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.White,
+        contentColor = InteractionInk,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, Color(0x1A000000)),
+        modifier = Modifier.size(INSTALL_BUTTON_SIZE),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdateAlt,
+                contentDescription = "安装更新",
+                tint = InteractionInk,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 更新渠道行：左侧标题，右侧当前渠道 + 上下双三角，点整行弹出菜单二选一。
+ *
+ * 以前只有右侧「文字 + 三角」那一小块可点，标题区域点了没反应，
+ * 和同页其它「整行可点」的入口不一致；现在整行按下就有一层浅灰，菜单也从行尾展开。
+ * 三角沿用 UnfoldMore（紧挨着的上下双三角，表示「这里可以展开选一个」），
+ * 颜色与右侧渠道文字完全一致——两者是一句话，不该一个深一个浅。
  */
 @Composable
 private fun ChannelRow(
@@ -477,64 +437,27 @@ private fun ChannelRow(
     onSelect: (UpdateChannel) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    // 点开菜单后 Popup 立即抢走焦点，按压态会瞬间结束、灰胶囊来不及看清。
-    // 用独立的高亮状态在点击后保持一小段时间，确保反馈真的看得见。
-    var highlight by remember { mutableStateOf(false) }
-    LaunchedEffect(highlight) {
-        if (highlight) {
-            delay(160)
-            highlight = false
-        }
-    }
+    // 渠道文字的灰：三角取同一个值，读起来是「预览版 ⌄」一整块。
+    val valueColor = TextSecondary
 
-    Box(modifier = Modifier.fillMaxWidth().height(48.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "更新渠道",
-                style = MaterialTheme.typography.bodyLarge,
-                color = TextPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            // 只有右侧「版本文字 + 上下三角」这一小块可点开菜单，点左侧标题不响应。
-            // 按下/点击后包一层灰胶囊反馈（无涟漪，避免和背景色叠加闪两下）：
-            // 灰色和课表菜单项统一用 InteractionPale，并用 highlight 覆盖「弹窗抢焦点」的瞬间。
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (pressed || highlight) InteractionPale else Color.Transparent)
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                    ) {
-                        highlight = true
-                        expanded = true
-                    }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = channelLabel(channel),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-                Spacer(Modifier.width(2.dp))
-                // UnfoldMore 本身就是紧挨着的上下双三角，比单独叠两个箭头更紧凑。
+    Box {
+        // 直接复用设置行：整行可点、按压灰、行高与其它行由同一份规范决定，
+        // 不再手写一套「只有右半边能点」的布局。
+        SettingsRow(
+            title = "更新渠道",
+            value = channelLabel(channel),
+            valueColor = valueColor,
+            showChevron = false,
+            trailing = {
                 Icon(
                     imageVector = Icons.Filled.UnfoldMore,
                     contentDescription = null,
-                    tint = TextSecondary,
+                    tint = valueColor,
                     modifier = Modifier.size(18.dp),
                 )
-            }
-        }
+            },
+            onClick = { expanded = true },
+        )
 
         if (expanded) {
             ChannelMenuPopup(
@@ -574,52 +497,18 @@ private fun ChannelMenuPopup(
             ) { onSelect(UpdateChannel.PRE_RELEASE) },
         ),
         onDismiss = onDismiss,
-        width = 120.dp,
-        offsetY = 46.dp,
-        // 卡片整体左移，抵消这一行的 20dp 右内边距，让菜单右边缘对齐到右侧符号处。
-        offsetX = (-20).dp,
+        // 之前收窄到 120dp，两个三字选项挤在一起显得很袖珍；给到 160dp、行高 44dp，
+        // 和整页 54dp 的设置行排在一起才不显小。
+        width = 160.dp,
+        rowHeight = 44.dp,
+        // 锚点现在是整行（行高 54dp）：往下让开一整行，菜单才不会压在行上。
+        // 右边缘本来就和卡片内容右缘对齐，不用再补 offsetX。
+        offsetY = SettingsStyle.RowHeight,
     )
 }
 
 private fun channelLabel(channel: UpdateChannel): String =
     if (channel == UpdateChannel.STABLE) "正式版" else "预览版"
-
-/** 外链行：左标题 + 右灰值 + 箭头，供「项目」「问题反馈」共用。 */
-@Composable
-private fun LinkRow(title: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = TextPrimary,
-            maxLines = 1,
-            softWrap = false,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(6.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = Color(0xFFB8BEC7),
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
 
 /**
  * 把 versionName 的渠道后缀整理成统一写法：

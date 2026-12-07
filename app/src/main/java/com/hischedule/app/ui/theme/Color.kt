@@ -4,12 +4,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 
 /**
- * 交互主题统一为黑 / 白 / 中性灰，按 Material 3 的色彩角色（color roles）组织，
+ * 交互主题以黑 / 白 / 中性灰为主，按 Material 3 的色彩角色（color roles）组织，
  * 方便官方组件（Card / ListItem / TopAppBar 等）直接取用。
  *
- * 课程卡片仍保留各自柔和色，方便区分课程；按钮、选中态、开关等交互元素不再用蓝色。
+ * 课程卡片保留各自柔和色，方便区分课程。界面本身几乎不上色，唯一的例外是 [Accent]：
+ * 只给「开 / 关」这类二态控件（见 AppSwitch）当区别色，按钮、导航、选中胶囊仍是黑。
+ * 蓝色用在按钮上会立刻从「区别色」变成「主色」，整页的克制感就没了，别扩散。
  */
-val AppBackground = Color(0xFFF7F9FB)
+/**
+ * 页面底色：中性白（纯灰阶、不带色相）。
+ *
+ * 卡片是纯白 #FFFFFF，底色必须和它拉开一档，卡片才浮得起来。之前用的 #F7F9FB
+ * 只比纯白低 4~8 个色阶、还带一点蓝，肉眼几乎分不出背景和卡片，整屏看着是一层白。
+ * 现在低到 11 个色阶：仍然是「白」，但和卡片形成清楚的一层差。
+ */
+val AppBackground = Color(0xFFF4F4F5)
 val AppSurface = Color(0xFFFFFFFF)
 val SurfaceLow = Color(0xFFF2F6FA)
 val SurfaceContainer = Color(0xFFEDF2F8)
@@ -22,11 +31,33 @@ val DockInk = Color(0xFF17191D)
 /** 底部 dock 未选中图标色：中性灰，压在白玻璃上清晰但不抢眼。 */
 val DockIdleIcon = Color(0xFF6F7885)
 
-/** 交互主色：黑（选中/按钮/开关）。 */
+/**
+ * 区别色 / 强调色：只用于二态控件（开关开启态、将来的勾选框），不参与按钮与导航。
+ *
+ * 为什么是这一档蓝：`#4A7CF0` 白底对比度 3.9:1 —— 再浅（`#5B93FA` 只有 3.0:1，
+ * 落在 F4F4F5 页底上 2.9:1）白色圆钮就和轨道糊在一起了；再深就回到「系统蓝」的分量。
+ * 它和课程色里的天蓝 `#2A6FBC`（更灰、更暗）、长春花 `#5147BE`（更偏紫）都能分开。
+ *
+ * [AccentPressed] 是按下 / 激活的加深档，[AccentPale] 给需要浅底的地方（选中行、图标底）。
+ */
+val Accent = Color(0xFF4A7CF0)
+val AccentPressed = Color(0xFF3D6FE5)
+val AccentPale = Color(0xFFEAF1FE)
+
+/** 交互主色：黑（按钮、选中胶囊、底部 dock 滑块）。 */
 val InteractionInk = Color(0xFF17191D)
 
 /** 交互浅色底：中性浅灰，给容器类角色用。 */
 val InteractionPale = Color(0xFFEDEEF0)
+
+/**
+ * 可点按钮的浅色底：比 [InteractionPale] 再深一档。
+ *
+ * [InteractionPale] 放在 [AppBackground] 页底上只差 7 个色阶，胶囊轮廓糊进背景，
+ * 看着和禁用态的灰块没区别——用户会以为点不了。这一档差 17 个色阶，
+ * 仍然不是黑块，但一眼能看出是个实心、可按的按钮。
+ */
+val InteractionFill = Color(0xFFE3E4E7)
 
 /** 交互次级文字/图标：中灰。 */
 val InteractionMuted = Color(0xFF5F646C)

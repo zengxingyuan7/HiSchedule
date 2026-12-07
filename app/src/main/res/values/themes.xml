@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.HiSchedule" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.HiSchedule" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- 窗口底色跟 Compose 的 AppBackground 对齐，冷启动那一两帧不再闪另一种白。 -->
+        <item name="android:windowBackground">@color/app_background</item>
+    </style>
 </resources>

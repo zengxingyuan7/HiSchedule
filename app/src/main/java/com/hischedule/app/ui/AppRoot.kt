@@ -1,14 +1,16 @@
 package com.hischedule.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,29 +22,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +57,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -70,21 +76,23 @@ import com.hischedule.app.glass.LocalLiquidBottomTabCoverage
 import com.hischedule.app.glass.LocalLiquidBottomTabPressProgress
 import com.hischedule.app.glass.WaterDropTint
 import com.hischedule.app.scraper.ImportScreen
+import com.hischedule.app.scraper.JwSchool
+import com.hischedule.app.scraper.SchoolPickerScreen
+import com.hischedule.app.scraper.SchoolSearchScreen
 import com.hischedule.app.ui.components.PromptCard
 import com.hischedule.app.ui.course.AddCourseScreen
-import com.hischedule.app.ui.home.HomeScreen
 import com.hischedule.app.ui.semester.SemesterScreen
 import com.hischedule.app.ui.settings.AboutScreen
 import com.hischedule.app.ui.settings.NotificationSettingsScreen
-import com.hischedule.app.ui.settings.ScheduleTemplateEditorScreen
-import com.hischedule.app.ui.settings.ScheduleTemplateScreen
-import com.hischedule.app.ui.settings.SettingsScreen
+import com.hischedule.app.ui.settings.TimetableSettingsScreen
+import com.hischedule.app.ui.settings.MineScreen
 import com.hischedule.app.ui.settings.SemesterWeeksScreen
 import com.hischedule.app.ui.settings.StartDateScreen
 import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.DockIdleIcon
 import com.hischedule.app.ui.theme.DockInk
-import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.week.WeekScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -92,25 +100,68 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 /** 二级页导航栈的根：本身不画任何东西，tab 页面由常驻容器负责。 */
 private const val ROUTE_TABS = "tabs"
 private const val ROUTE_IMPORT = "import"
+private const val ROUTE_SCHOOL_PICKER = "schoolPicker"
+private const val ROUTE_SCHOOL_SEARCH = "schoolSearch"
 private const val ROUTE_SEMESTERS = "semesters"
 private const val ROUTE_NOTIFICATIONS = "notifications"
-private const val ROUTE_TEMPLATES = "scheduleTemplates"
-private const val ROUTE_TEMPLATE_EDITOR = "scheduleTemplate/{templateId}"
+private const val ROUTE_TIMETABLE = "timetableSettings"
 private const val ROUTE_START_DATE = "startDate"
 private const val ROUTE_SEMESTER_WEEKS = "semesterWeeks"
 private const val ROUTE_ADD_COURSE = "addCourse"
 private const val ROUTE_COURSE_EDITOR = "courseEditor/{courseId}"
 private const val ROUTE_ABOUT = "about"
 
-private const val TAB_HOME = 0
-private const val TAB_WEEK = 1
-private const val TAB_SETTINGS = 2
-private const val TAB_COUNT = 3
+private const val TAB_WEEK = 0
+private const val TAB_MINE = 1
+private const val TAB_COUNT = 2
 
-private fun templateEditorRoute(id: String?) = "scheduleTemplate/${id ?: "new"}"
+/**
+ * 当前 tab 是否在前台。两个 tab 常驻组合树，后台页照样会收到 settings 等流的变化；
+ * 课表页用它把这类变化冻到「切回来」那一刻，避免用户在我的页点开关时，
+ * 后台那张常驻课表当场把三页网格全量重算一遍（卡顿就出在这）。
+ * 默认值 true：脱离 TabHost 单独显示时（预览等）按正常可见处理。
+ */
+val LocalTabVisible = compositionLocalOf { true }
+
+/** 二级页进出的统一时长：子页滑入/滑出、tab 层让位/归位共用，两段动画才咬得准。 */
+private const val SUB_PAGE_DURATION = 320
+
+/**
+ * 子页盖上来时 tab 内容让出的屏宽比例。
+ *
+ * 只让 22%：子页 320ms 走完一整屏，我的页同一时长只走两成，速度差就是「被挤压」的手感；
+ * 让得太多会变成两页并排，反而像翻页器。
+ */
+private const val TAB_PARALLAX = 0.22f
+
 
 /** 修改课程：只带 id 过去，编辑页自己从课程流里取当前值。 */
 private fun courseEditorRoute(id: Long) = "courseEditor/$id"
+
+/**
+ * 注册一个二级页。
+ *
+ * 除了挂路由，还在外面套一层不透明底色：[SubPage]。二级页滑入/滑出时，
+ * 如果页面本身是透明的，正在移动的我的页会从它身上透出来（像两页叠在一起）；
+ * 有了这层底色，子页就是一整块实心画面，滑到哪盖到哪。
+ */
+private fun NavGraphBuilder.subPage(route: String, content: @Composable () -> Unit) {
+    composable(route) {
+        SubPage(content)
+    }
+}
+
+/** 二级页的不透明底：颜色和窗口底色一致，滑入时不会先闪一帧白。 */
+@Composable
+private fun SubPage(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppBackground),
+    ) {
+        content()
+    }
+}
 
 @Composable
 fun AppRoot(vm: ScheduleViewModel) {
@@ -120,14 +171,23 @@ fun AppRoot(vm: ScheduleViewModel) {
     val subRoute = backStackEntry?.destination?.route?.takeIf { it != ROUTE_TABS }
     val hasSubPage = subRoute != null
 
+    // 二级页 push 时，整块 tab 内容往左让出 22% 屏宽：
+    // 子页用 320ms 从右边滑进来盖满屏幕，我的页同一时长里只走 22%，
+    // 速度慢于子页，视觉上就是「子页推着我的页往左挤」，而不是我的页自己淡掉。
+    // 返回时同一段动画倒放：子页滑出去、我的页从左边缘回到原位。
+    val tabShift = remember { Animatable(0f) }
+    // 子页完全盖住之后才把 tab 层 park（只测量、不放置），省掉整屏的重复绘制。
+    // 动画期间必须保持绘制，否则「被挤到左边」的那部分露出来是空白。
+    var tabParked by remember { mutableStateOf(false) }
+
     // 当前 tab 只存在一个 Int 里，不再走导航栈：切 tab 只是换显示对象，
     // 页面不会被销毁重建，所以没有整页重新组合的开销。
-    var tabIndex by rememberSaveable { mutableIntStateOf(TAB_HOME) }
+    var tabIndex by rememberSaveable { mutableIntStateOf(TAB_WEEK) }
     // 已经进入过组合的 tab。放进快照状态：切 tab 时和 tabIndex 一起写，同一帧生效。
     // 周课表从第一帧起就参与组合与绘制（alpha=0，看不见），因为它是冷启动后最可能被
     // 点开的一页：让它在启动那一帧里把「首次布局 + 首次绘制文字」的成本一起付掉，
     // 用户点进来时就只剩一次很轻的显示切换。付在启动里比付在点击里便宜得多。
-    var composedTabs by remember { mutableStateOf(setOf(TAB_HOME, TAB_WEEK)) }
+    var composedTabs by remember { mutableStateOf(setOf(TAB_WEEK)) }
     var warmingTab by remember { mutableIntStateOf(TAB_WEEK) }
 
     // 空课表导入完要提醒一次开学日期：
@@ -136,6 +196,8 @@ fun AppRoot(vm: ScheduleViewModel) {
     // 只在「导入前课表是空的」这一种情况下问，老用户重新导一次课不再被打扰。
     var importStartedEmpty by remember { mutableStateOf(false) }
     var askStartDate by remember { mutableStateOf(false) }
+    // 学校选择页选中的学校：选学校传该校（导入页不显示地址栏），自定义传 null（保留地址栏）。
+    var importSchool by remember { mutableStateOf<JwSchool?>(null) }
     val semester by vm.currentSemester.collectAsState(initial = null)
     // 切 tab 只写两个状态：选中的 Int + 需要组合的 tab 集合。两者在一次事件里改完，
     // 同一帧就生效，点下去不会出现「先空白一帧再出现内容」。
@@ -150,10 +212,12 @@ fun AppRoot(vm: ScheduleViewModel) {
     }
 
     val snackbarState = remember { SnackbarHostState() }
-    val message by vm.messages.collectAsState(initial = null)
-
-    LaunchedEffect(message) {
-        message?.let { snackbarState.showSnackbar(it) }
+    // 按事件逐条收集，不再用 collectAsState：后者按值比较，同样文案连发两次时
+    // 第二次不会重组，提示就被吞了。每条消息各自 launch，后一条自然替换前一条。
+    LaunchedEffect(Unit) {
+        vm.messages.collect { text ->
+            launch { snackbarState.showSnackbar(text) }
+        }
     }
 
     // dock 的出现时机单独用一份状态控制，不能再直接跟 hasSubPage 走。
@@ -178,8 +242,9 @@ fun AppRoot(vm: ScheduleViewModel) {
         if (hasSubPage) {
             dockVisible = false
         } else {
-            // popExit 是「160ms 淡出 + 220ms 下滑」，等二级页淡到看不见了再让 dock 出现。
-            kotlinx.coroutines.delay((200f * animationScale).toLong().coerceAtLeast(1L))
+            // 二级页 popExit 现在是整屏右滑、SUB_PAGE_DURATION 才走完；
+            // 等它彻底滑出屏幕再让 dock 出现，否则玻璃会把退场中的页面文字折射出来。
+            kotlinx.coroutines.delay((SUB_PAGE_DURATION.toFloat() * animationScale).toLong().coerceAtLeast(1L))
             dockVisible = true
         }
     }
@@ -203,12 +268,36 @@ fun AppRoot(vm: ScheduleViewModel) {
         kotlinx.coroutines.delay(400)
         glassSkipContent.value = false
     }
+    // 二级页进出：tab 内容让位/归位，和子页的滑入滑出同一时长、同一条缓动曲线。
+    // 这条 effect 必须放在 glassSkipContent 之后——它要在动画期间把 backdrop 摘掉。
+    LaunchedEffect(hasSubPage) {
+        // 进和出都先把 tab 层放出来：返回时它本来停在 park 状态，
+        // 不先恢复绘制的话，子页往右退出的过程中左边是空的（窗口底色）。
+        tabParked = false
+        // 这段动画里 tab 内容一直在动，backdrop 每帧重录会拖慢过渡，先摘掉。
+        glassSkipContent.value = true
+        tabShift.animateTo(
+            targetValue = if (hasSubPage) -TAB_PARALLAX else 0f,
+            animationSpec = tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+        )
+        glassSkipContent.value = false
+        tabParked = hasSubPage
+    }
     val glassBackdrop = rememberLayerBackdrop {
         drawRect(AppBackground)
         if (!glassSkipContent.value) drawContent()
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // 整个 App 自己在最底下铺一层 AppBackground。
+    // 以前只有二级页（SubPage）铺这层色，tab 页面（课表/我的）是透明的，
+    // 露出来的是窗口默认底色 #FAFAFA —— 中性白、不带蓝调，
+    // 于是「我的页」和「从我的进子页」两张页面的灰看起来不一样。
+    // 现在统一由这里铺底，两边取的是同一个色值。
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(AppBackground),
+    ) {
         Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -219,36 +308,27 @@ fun AppRoot(vm: ScheduleViewModel) {
                     // 是「创建新学期」黑胶囊，删除学期后的「已删除…」提示原来贴着底边，
                     // 正好把它盖住。二级页用 navigationBarsPadding 对齐按钮的基准线，
                     // 再留 76dp（按钮高约 50dp + 下边距 14dp）把提示抬到按钮上方。
-                    modifier = Modifier
-                        .then(
-                            if (hasSubPage) Modifier
-                                .navigationBarsPadding()
-                                .padding(bottom = 76.dp)
-                            else Modifier.padding(bottom = 104.dp)
-                        ),
+                    modifier = Modifier.then(
+                        if (hasSubPage) Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = 76.dp)
+                        else Modifier.padding(bottom = 104.dp),
+                    ),
                 ) { data ->
-                    // 提示条和 PromptCard（开学日提醒、空课表提示）是同一套浮层语言：
-                    // 纯白底、22dp 圆角、3dp 轻阴影。Material 默认 Snackbar 的灰蓝色 tonal
-                    // 底和这套全白卡片系统完全对不上，所以不直接用 Snackbar 组件，
-                    // 自己用 Surface 拼一张同款小卡片。消息都没有动作按钮，只画正文即可。
+                    // 纯文字轻提示：不画卡片、不加底色和阴影，只留一行居中的灰字。
+                    // 保留 SnackbarHost 只是复用它的显示时长和队列，视觉上尽量不打扰页面。
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
+                            .padding(horizontal = 32.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = Color.White,
-                            shadowElevation = 3.dp,
-                        ) {
-                            Text(
-                                text = data.visuals.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextPrimary,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                            )
-                        }
+                        Text(
+                            text = data.visuals.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             },
@@ -256,9 +336,12 @@ fun AppRoot(vm: ScheduleViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    // 二级页打开时整块 tab 内容只测量不放置：不绘制、不接收触摸，
+                    // 子页盖上来时整块 tab 内容往左让 22%：位移在 graphicsLayer 上做，
+                    // 不触发布局，每帧只改一个图层属性。
+                    .graphicsLayer { translationX = tabShift.value * size.width }
+                    // 二级页完全盖住之后才只测量不放置：不绘制、不接收触摸，
                     // 但组合一直保留，返回时状态还在、也不需要重新组合。
-                    .then(if (hasSubPage) Modifier.parked() else Modifier)
+                    .then(if (tabParked) Modifier.parked() else Modifier)
                     // 移动中先摘掉 backdrop：这块 layer 每帧都要把整屏内容重录一次，
                     // 翻周时等于每帧多画一整屏（低分辨率实测 34ms → 18ms）。
                     // dock 这时退化成「白玻璃」，几乎看不出来；手一停就挂回去。
@@ -268,17 +351,13 @@ fun AppRoot(vm: ScheduleViewModel) {
                     tabIndex = { tabIndex },
                     composedTabs = composedTabs,
                     warmingTab = warmingTab,
-                    home = {
-                        // 首页的课程行只是摘要：点它不弹详情卡，改课去周课表里点。
-                        HomeScreen(vm = vm)
-                    },
                     week = {
                         WeekScreen(
                             vm = vm,
                             onImport = {
                                 // 记下「这次导入之前有没有课」：导入完成后据此决定要不要问开学日期。
                                 importStartedEmpty = vm.courses.value.isEmpty()
-                                navController.navigate(ROUTE_IMPORT)
+                                navController.navigate(ROUTE_SCHOOL_PICKER)
                             },
                             onOpenSemester = { navController.navigate(ROUTE_SEMESTERS) },
                             onOpenAddCourse = { navController.navigate(ROUTE_ADD_COURSE) },
@@ -287,14 +366,14 @@ fun AppRoot(vm: ScheduleViewModel) {
                             },
                         )
                     },
-                    settings = {
-                        SettingsScreen(
+                    mine = {
+                        MineScreen(
                             vm = vm,
                             onOpenSemester = { navController.navigate(ROUTE_SEMESTERS) },
                             onOpenStartDate = { navController.navigate(ROUTE_START_DATE) },
                             onOpenWeeks = { navController.navigate(ROUTE_SEMESTER_WEEKS) },
                             onOpenNotifications = { navController.navigate(ROUTE_NOTIFICATIONS) },
-                            onOpenTemplates = { navController.navigate(ROUTE_TEMPLATES) },
+                            onOpenTimetable = { navController.navigate(ROUTE_TIMETABLE) },
                             onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
                         )
                     },
@@ -306,34 +385,77 @@ fun AppRoot(vm: ScheduleViewModel) {
                 navController = navController,
                 startDestination = ROUTE_TABS,
                 modifier = Modifier.fillMaxSize(),
-                // 二级页统一走水平 push/pop（iOS 设置页那种）：
-                // 新页从右滑入、旧页向左退一段视差，返回时反向。
-                // 原来旧页是「原地淡出」，新页滑入的 140–280ms 里两页叠在同一位置，
-                // 这就是之前看到的「两个页面短暂重叠」。
+                // 二级页统一走水平 push/pop：
+                // 子页从右边整屏滑入、盖住我的页；我的页同时被挤到左边（tab 页用 tabShift，
+                // 二级页叠二级页时用 exitTransition 让同样一段 22%），返回时两者一起倒放。
+                // 这里不淡入：子页一旦半透明，底下的我的页会透出来，看起来像两页叠在一起。
                 enterTransition = {
-                    slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
-                        fadeIn(tween(200))
+                    slideInHorizontally(
+                        tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                    ) { it }
                 },
                 exitTransition = {
-                    slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 5 } +
-                        fadeOut(tween(160))
+                    if (initialState.destination.route == ROUTE_TABS) {
+                        // 上一页是空根（tab 内容在 NavHost 外面），让位由 tab 层的 tabShift 负责。
+                        ExitTransition.None
+                    } else {
+                        // 二级页叠二级页（学校选择页 → 搜索页 / 导课页）：上一页也要往左让 22%。
+                        // 和新页同一时长、同一条曲线，视觉才是「被新页推着挤出屏幕」，
+                        // 而不是老老实实站在原处被整屏盖住——那样只有新页在动，像换了个页面。
+                        slideOutHorizontally(
+                            tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                        ) { -(it * TAB_PARALLAX).toInt() }
+                    }
                 },
                 popEnterTransition = {
-                    // 返回时导航库会把「返回到的页」画在「正在退出的页」上层，
-                    // 如果还用 -it/5 视差，设置页动画一开始就直接盖在二级页上
-                    // （表现为「二级页还没消失，设置页已经显示出来」）。
-                    // 改成从完整屏幕左侧外滑入，两页像推挤一样交换，不会凭空压上来。
-                    slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it }
+                    if (targetState.destination.route == ROUTE_TABS) {
+                        // 返回的是空根，同理交给 tab 层自己归位。
+                        EnterTransition.None
+                    } else {
+                        // 返回时被压到左边的那一页再滑回来，和上层页滑出同时倒放。
+                        slideInHorizontally(
+                            tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                        ) { -(it * TAB_PARALLAX).toInt() }
+                    }
                 },
                 popExitTransition = {
-                    // 全程不透明滑出：一旦带 fadeOut，二级页半透明时下面的设置页会透出来。
-                    slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it }
+                    // 全程不透明滑出：一旦带 fadeOut，二级页半透明时下面的我的页会透出来。
+                    slideOutHorizontally(
+                        tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                    ) { it }
                 },
             ) {
                 composable(ROUTE_TABS) { /* 空根：tab 内容在 NavHost 外面常驻 */ }
-                composable(ROUTE_IMPORT) {
+                subPage(ROUTE_SCHOOL_PICKER) {
+                    SchoolPickerScreen(
+                        onBack = { navController.popBackStack() },
+                        // 搜索独立成子页：返回时回到学校列表，搜索框不挤占入口页。
+                        onSearch = { navController.navigate(ROUTE_SCHOOL_SEARCH) },
+                        // 选学校：导入页收起地址栏，直接进入该校教务页。
+                        onPickSchool = { picked ->
+                            importSchool = picked
+                            navController.navigate(ROUTE_IMPORT)
+                        },
+                        // 自定义入口传 null：导入页保留地址栏、WebView 停在空白页，由用户自己输。
+                        onCustom = {
+                            importSchool = null
+                            navController.navigate(ROUTE_IMPORT)
+                        },
+                    )
+                }
+                subPage(ROUTE_SCHOOL_SEARCH) {
+                    SchoolSearchScreen(
+                        onBack = { navController.popBackStack() },
+                        onPickSchool = { picked ->
+                            importSchool = picked
+                            navController.navigate(ROUTE_IMPORT)
+                        },
+                    )
+                }
+                subPage(ROUTE_IMPORT) {
                     ImportScreen(
                         vm = vm,
+                        school = importSchool,
                         onBack = { navController.popBackStack() },
                         // 导入完成直接落到周课表：清空二级页栈。tab 内容本来就常驻，
                         // 不用再导航一次，也就不会出现导入页「复活」的问题。
@@ -346,50 +468,47 @@ fun AppRoot(vm: ScheduleViewModel) {
                         },
                     )
                 }
-                composable(ROUTE_SEMESTERS) {
+                subPage(ROUTE_SEMESTERS) {
                     // 创建新学期只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。
                     SemesterScreen(vm = vm, onBack = { navController.popBackStack() })
                 }
-                composable(ROUTE_NOTIFICATIONS) {
+                subPage(ROUTE_NOTIFICATIONS) {
                     NotificationSettingsScreen(vm) { navController.popBackStack() }
                 }
-                composable(ROUTE_TEMPLATES) {
-                    ScheduleTemplateScreen(
-                        vm = vm,
-                        onBack = { navController.popBackStack() },
-                        onCreate = { navController.navigate(templateEditorRoute(null)) },
-                        onEdit = { id -> navController.navigate(templateEditorRoute(id)) },
-                    )
+                subPage(ROUTE_TIMETABLE) {
+                    // 全 App 只有一套作息，入口直接落在编辑页，没有再套一层列表。
+                    TimetableSettingsScreen(vm = vm, onBack = { navController.popBackStack() })
                 }
-                composable(ROUTE_TEMPLATE_EDITOR) { entry ->
-                    val raw = entry.arguments?.getString("templateId")
-                    ScheduleTemplateEditorScreen(
-                        vm = vm,
-                        templateId = raw?.takeIf { it != "new" },
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable(ROUTE_START_DATE) {
+                subPage(ROUTE_START_DATE) {
                     StartDateScreen(vm) { navController.popBackStack() }
                 }
-                composable(ROUTE_SEMESTER_WEEKS) {
+                subPage(ROUTE_SEMESTER_WEEKS) {
                     SemesterWeeksScreen(vm) { navController.popBackStack() }
                 }
-                composable(ROUTE_ADD_COURSE) {
+                subPage(ROUTE_ADD_COURSE) {
                     AddCourseScreen(vm) { navController.popBackStack() }
                 }
                 composable(ROUTE_COURSE_EDITOR) { entry ->
                     // 编辑页只认 id；课被别处删掉时 id 找不到，页面按空表单兜底，返回即可。
                     val id = entry.arguments?.getString("courseId")?.toLongOrNull()
-                    AddCourseScreen(vm, editingId = id) { navController.popBackStack() }
+                    SubPage {
+                        AddCourseScreen(vm, editingId = id) { navController.popBackStack() }
+                    }
                 }
-                composable(ROUTE_ABOUT) {
+                subPage(ROUTE_ABOUT) {
                     AboutScreen(
                         vm = vm,
                         onBack = { navController.popBackStack() },
                     )
                 }
             }
+        }
+
+        // dock 宽度按「三 tab 时代单个格子的宽度」反推：每格宽度保持不变，
+        // 少一个 tab 就只让整条变窄，而不是把剩下两个图标拉开、水滴撑大。
+        // 以后把今日页加回来时，TAB_COUNT 变回 3，宽度会自动恢复成原来的整条。
+        val dockWidth = with(LocalConfiguration.current) {
+            ((screenWidthDp.dp - 144.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
         }
 
         // 直接使用 Kyant0/AndroidLiquidGlass 官方示例的 LiquidBottomTabs 组件源码，
@@ -404,11 +523,10 @@ fun AppRoot(vm: ScheduleViewModel) {
         ) {
             Box(
                 modifier = Modifier
-                    .padding(horizontal = 72.dp)
+                    .width(dockWidth)
                     .navigationBarsPadding()
                     // 和 DOCK_HEIGHT 一起定义在 DockMetrics：周课表要靠这两个数把内容停在 dock 上沿。
-                    .padding(bottom = DOCK_BOTTOM_MARGIN)
-                    .fillMaxWidth(),
+                    .padding(bottom = DOCK_BOTTOM_MARGIN),
                 contentAlignment = Alignment.Center,
             ) {
                 LiquidBottomTabs(
@@ -421,16 +539,8 @@ fun AppRoot(vm: ScheduleViewModel) {
                     repeat(TAB_COUNT) { index ->
                         LiquidBottomTab(onClick = { selectTab(index) }) {
                             NavIcon(
-                                icon = when (index) {
-                                    TAB_HOME -> Icons.Filled.Home
-                                    TAB_WEEK -> Icons.Filled.CalendarMonth
-                                    else -> Icons.Filled.Settings
-                                },
-                                label = when (index) {
-                                    TAB_HOME -> "主页"
-                                    TAB_WEEK -> "课表"
-                                    else -> "设置"
-                                },
+                                icon = if (index == TAB_WEEK) Icons.Filled.CalendarMonth else Icons.Filled.Person,
+                                label = if (index == TAB_WEEK) "课表" else "我的",
                             )
                         }
                     }
@@ -485,28 +595,21 @@ fun AppRoot(vm: ScheduleViewModel) {
 }
 
 /**
- * 三个 tab 的容器。选中项通过 lambda 延迟读取，让「换 tab」引起的失效只发生在这个
+ * 两个 tab 的容器。选中项通过 lambda 延迟读取，让「换 tab」引起的失效只发生在这个
  * 小容器里 —— 否则 AppRoot 整个函数体（Scaffold、NavHost、dock）都要跟着重组一遍。
  *
- * 三个页面从启动起就一直放在这里，谁被选中只是 alpha / 层级不同，没有组合与销毁。
+ * 两个页面从启动起就一直放在这里，谁被选中只是 alpha / 层级不同，没有组合与销毁。
  */
 @Composable
 private fun TabHost(
     tabIndex: () -> Int,
     composedTabs: Set<Int>,
     warmingTab: Int,
-    home: @Composable () -> Unit,
     week: @Composable () -> Unit,
-    settings: @Composable () -> Unit,
+    mine: @Composable () -> Unit,
 ) {
     val selected = tabIndex()
     Box(Modifier.fillMaxSize()) {
-        TabSlot(
-            composed = composedTabs.contains(TAB_HOME),
-            visible = selected == TAB_HOME,
-            warming = warmingTab == TAB_HOME,
-            content = home,
-        )
         TabSlot(
             composed = composedTabs.contains(TAB_WEEK),
             visible = selected == TAB_WEEK,
@@ -514,10 +617,10 @@ private fun TabHost(
             content = week,
         )
         TabSlot(
-            composed = composedTabs.contains(TAB_SETTINGS),
-            visible = selected == TAB_SETTINGS,
-            warming = warmingTab == TAB_SETTINGS,
-            content = settings,
+            composed = composedTabs.contains(TAB_MINE),
+            visible = selected == TAB_MINE,
+            warming = warmingTab == TAB_MINE,
+            content = mine,
         )
     }
 }
@@ -546,8 +649,8 @@ private fun TabSlot(
                     warming -> Modifier
                         .zIndex(-1f)
                         .graphicsLayer { alpha = 0f }
-                        // 看不见的预热页必须拦掉所有触摸：它在最底层，首页空白处
-                        // 没有可命中节点时事件会穿过来，用户等于隔空点了课表。
+                        // 看不见的预热页必须拦掉所有触摸：它在最底层，当前页空白处
+                        // 没有可命中节点时事件会穿过来，用户等于隔空点了预热页。
                         .pointerInput(Unit) {
                             awaitPointerEventScope {
                                 while (true) {
@@ -559,7 +662,11 @@ private fun TabSlot(
                 },
             ),
     ) {
-        content()
+        // 把「是否在前台」传给页面内容：后台页可据此冻结重量级刷新，
+        // 等用户切回来那一帧再一次性应用，避免我的页点开关时后台课表全量重算。
+        CompositionLocalProvider(LocalTabVisible provides (visible || warming)) {
+            content()
+        }
     }
 }
 

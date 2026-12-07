@@ -23,7 +23,10 @@ class ScheduleRepository(
 ) {
     val semesters: Flow<List<Semester>> = dao.semesters().map { list -> list.map(SemesterEntity::toDomain) }
     val userSettings: Flow<com.hischedule.app.domain.UserSettings> = settings.settings
-    val templates: Flow<List<ScheduleTemplate>> = dao.templates().map { list -> list.map(ScheduleTemplateEntity::toDomain) }
+    /** 全 App 唯一的那套作息；旧库里还留着多行时优先取内置那行。 */
+    val timetable: Flow<ScheduleTemplate?> = dao.templates().map { list ->
+        list.firstOrNull { it.id == DEFAULT_TEMPLATE_ID }?.toDomain() ?: list.firstOrNull()?.toDomain()
+    }
 
     fun courses(semesterId: String): Flow<List<Course>> =
         dao.courses(semesterId).map { list -> list.map(CourseEntity::toDomain) }
@@ -60,18 +63,20 @@ class ScheduleRepository(
     suspend fun courseCount(semesterId: String): Int = dao.courseCount(semesterId)
 
     /**
-     * 保证「广海时间表」存在并处于使用中（App 默认作息）。
+     * 保证「唯一那套作息」存在，并把旧库里的多行收敛成一行。
      *
-     * 只有一套都没建过时才从当前作息固化；如果用户把内置那套删了，
-     * 这里会凭 [DEFAULT_TEMPLATE_ID] 按同一份作息重建，并重新标为使用中。
+     * 旧版本允许多套时间表并存，用户库里可能躺着好几行。这里按优先级留一行：
+     * 正在用的那套 → 内置那套 → 随便一行；留下的统一改成 [DEFAULT_TEMPLATE_ID]，
+     * 其余全部删掉。一行都没有时用当前作息建出来（新装用户走这条）。
      */
-    suspend fun ensureDefaultTemplate() {
-        val all = dao.templates().first()
+    suspend fun ensureTimetable() {
+        val rows = dao.templates().first()
         val settingsNow = settings.settings.first()
-        val builtin = all.firstOrNull { it.id == DEFAULT_TEMPLATE_ID }
+        val keep = rows.firstOrNull { it.id == settingsNow.activeTemplateId }
+            ?: rows.firstOrNull { it.id == DEFAULT_TEMPLATE_ID }
+            ?: rows.firstOrNull()
 
-        if (builtin == null) {
-            val periods = settingsNow.periodTimes
+        if (keep == null) {
             dao.upsertTemplate(
                 ScheduleTemplateEntity(
                     id = DEFAULT_TEMPLATE_ID,
@@ -80,43 +85,50 @@ class ScheduleRepository(
                     classMinutes = 45,
                     breakMinutes = 5,
                     groupSizes = "4,4,2",
-                    periods = encodeTemplatePeriods(periods),
+                    periods = encodeTemplatePeriods(settingsNow.periodTimes),
                 ),
             )
+        } else {
+            rows.filter { it.id != keep.id }.forEach { dao.deleteTemplate(it.id) }
+            if (keep.id != DEFAULT_TEMPLATE_ID) {
+                // 把留下的那行改挂到固定 id 上：之后所有读写都只认这一行。
+                dao.upsertTemplate(keep.copy(id = DEFAULT_TEMPLATE_ID))
+                dao.deleteTemplate(keep.id)
+            }
         }
 
-        // 用户在别的套之间切换过就尊重他的选择；没选（null）时默认用广海时间表。
-        if (settingsNow.activeTemplateId == null) {
-            dao.templates().first().firstOrNull { it.id == DEFAULT_TEMPLATE_ID }
-                ?.let { settings.setActiveTemplate(DEFAULT_TEMPLATE_ID) }
-        }
-    }
-
-    /** 保存一套时间表；activate=true 时同时切成当前使用。 */
-    suspend fun saveTemplate(template: ScheduleTemplate, activate: Boolean = false) {
-        dao.upsertTemplate(template.toEntity())
-        if (activate) applyTemplate(template)
-    }
-
-    /** 切换使用某套时间表：节次同步写入 settings，供课表与提醒读取。 */
-    suspend fun useTemplate(id: String) {
-        val entity = dao.templates().first().firstOrNull { it.id == id } ?: return
-        applyTemplate(entity.toDomain())
-    }
-
-
-    /** 删一套时间表；删掉的正好在用，就回落到默认的「广海时间表」，不留「没有在用的时间表」这种状态。 */
-    suspend fun deleteTemplate(id: String) {
-        dao.deleteTemplate(id)
-        if (settings.settings.first().activeTemplateId == id) {
-            settings.setActiveTemplate(null)
-            ensureDefaultTemplate()
+        if (settingsNow.activeTemplateId != DEFAULT_TEMPLATE_ID) {
+            settings.setActiveTemplate(DEFAULT_TEMPLATE_ID)
         }
     }
 
-    private suspend fun applyTemplate(template: ScheduleTemplate) {
-        settings.setPeriodTimes(template.periodTimes)
-        settings.setActiveTemplate(template.id)
+    /**
+     * 保存那唯一一套作息，并立刻生效。
+     *
+     * 节次同时写进 settings：课表、课前提醒、导入解析都读 settings.periodTimes，
+     * 不能只改库里的那一行。
+     */
+    suspend fun saveTimetable(
+        classMinutes: Int,
+        breakMinutes: Int,
+        groupSizes: List<Int>,
+        periodTimes: List<PeriodTime>,
+    ) {
+        val createdAt = dao.templates().first().firstOrNull()?.createdAt
+            ?: LocalDateTime.now().format(TEMPLATE_TIME_FORMAT)
+        dao.upsertTemplate(
+            ScheduleTemplateEntity(
+                id = DEFAULT_TEMPLATE_ID,
+                name = DEFAULT_TEMPLATE_NAME,
+                createdAt = createdAt,
+                classMinutes = classMinutes,
+                breakMinutes = breakMinutes,
+                groupSizes = groupSizes.joinToString(","),
+                periods = encodeTemplatePeriods(periodTimes),
+            ),
+        )
+        settings.setPeriodTimes(periodTimes)
+        settings.setActiveTemplate(DEFAULT_TEMPLATE_ID)
     }
 
     suspend fun setNotifications(enabled: Boolean) = settings.setNotifications(enabled)
@@ -166,24 +178,11 @@ private fun Semester.toEntity() = SemesterEntity(id, name, startDate.toString(),
 
 private fun ScheduleTemplateEntity.toDomain() = ScheduleTemplate(
     id = id,
-    name = name,
-    createdAt = runCatching { LocalDateTime.parse(createdAt, TEMPLATE_TIME_FORMAT) }
-        .getOrDefault(LocalDateTime.now()),
     classMinutes = classMinutes,
     breakMinutes = breakMinutes,
     groupSizes = groupSizes.split(",").mapNotNull { it.trim().toIntOrNull() }
         .takeIf { it.size == 3 } ?: listOf(4, 4, 2),
     periodTimes = decodeTemplatePeriods(periods),
-)
-
-private fun ScheduleTemplate.toEntity() = ScheduleTemplateEntity(
-    id = id,
-    name = name,
-    createdAt = createdAt.format(TEMPLATE_TIME_FORMAT),
-    classMinutes = classMinutes,
-    breakMinutes = breakMinutes,
-    groupSizes = groupSizes.joinToString(","),
-    periods = encodeTemplatePeriods(periodTimes),
 )
 
 private fun encodeTemplatePeriods(list: List<PeriodTime>): String = list.joinToString(";") {

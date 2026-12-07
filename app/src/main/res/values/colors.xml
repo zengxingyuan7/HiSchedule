@@ -7,4 +7,7 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- 与 Compose 里的 AppBackground 同一个值：窗口底色也就是 App 的页面底色，
+         冷启动到首帧之间不会先闪一下默认的 #FAFAFA。 -->
+    <color name="app_background">#FFF4F4F5</color>
 </resources>

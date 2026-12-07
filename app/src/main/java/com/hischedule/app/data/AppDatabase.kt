@@ -121,8 +121,12 @@ interface ScheduleDao {
 }
 
 @Database(
-    entities = [SemesterEntity::class, CourseEntity::class, ScheduleTemplateEntity::class],
-    version = 6,
+    entities = [
+        SemesterEntity::class,
+        CourseEntity::class,
+        ScheduleTemplateEntity::class,
+    ],
+    version = 9,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -186,9 +190,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v6 → v7：新增待办两张表。
+         *
+         * 只有建表，没有任何数据搬运：老库里的课程、学期、作息原样不动。
+         * 建表语句必须和 Room 生成的期望结构一致（列类型、NOT NULL、主键），
+         * 否则升级后第一次打开会直接抛 schema 不匹配。
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tasks` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`title` TEXT NOT NULL, `tag` TEXT NOT NULL, `date` TEXT, " +
+                        "`startTime` TEXT, `endTime` TEXT, `repeat` TEXT NOT NULL, " +
+                        "`weekdays` TEXT NOT NULL, `repeatUntil` TEXT, `createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_date` ON `tasks` (`date`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `task_completions` (" +
+                        "`taskId` INTEGER NOT NULL, `date` TEXT NOT NULL, PRIMARY KEY(`taskId`, `date`))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_task_completions_date` " +
+                        "ON `task_completions` (`date`)"
+                )
+            }
+        }
+
+        /**
+         * v7 → v8：待办加「地点 / 备注」两个选填文本列。
+         *
+         * 用非空 + 空串默认值，老数据读出来就是「没填」，编辑页显示「选填」；
+         * 不需要回填、也不会让旧待办在列表里多出空行。
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN location TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /** v8 → v9：移除「今日页 + 待办」模块使用的两张表；学期、课程、作息不动。 */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `task_completions`")
+                db.execSQL("DROP TABLE IF EXISTS `tasks`")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "hischedule.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_6, MIGRATION_5_6)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_6,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                )
                 .build()
                 .also { instance = it }
         }

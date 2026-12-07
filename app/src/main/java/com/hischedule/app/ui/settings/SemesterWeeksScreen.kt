@@ -1,5 +1,6 @@
 package com.hischedule.app.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
@@ -32,7 +31,8 @@ import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelFrame
-import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.components.settings.SettingsDivider
+import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -65,98 +65,100 @@ private fun SemesterWeeksContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PageTopBar(title = "教学周数", onBack = onBack)
+        PageTopBar(
+            title = "教学周数",
+            onBack = onBack,
+            // 与「开学日期」页、学期管理页同一颗顶栏白胶囊。
+            actionText = "保存",
+            actionEnabled = semester != null,
+            onAction = {
+                vm.setTotalWeeks(pick)
+                onBack()
+            },
+        )
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top,
         ) {
-            Spacer(Modifier.height(44.dp))
-            Text(
-                text = "这个学期一共安排",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.height(12.dp))
-            // 固定高度：数字从个位涨到两位会撑高布局，下方滚轮跟着跳就稳不住了。
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "${pick}周",
-                    fontSize = 52.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            Spacer(Modifier.height(44.dp))
-            Text(
-                text = "选择${semester?.name ?: "当前学期"}的教学周数：",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextPrimary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 28.dp),
-            )
-            Spacer(Modifier.height(14.dp))
-
+            // 与开学日页一致：卡片顶到顶栏下方定距处起排，两页翻动时卡片顶边不动。
+            Spacer(Modifier.height(SettingsStyle.FirstCardGap))
+            // 与「开学日期」页同构：一张白卡收住「学期总周数 + 滚轮 + 说明」。
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.padding(horizontal = 28.dp),
+                shape = RoundedCornerShape(SettingsStyle.CardCorner),
+                color = Color.White,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SettingsStyle.ScreenPadding),
             ) {
-                WheelFrame(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    itemHeight = 52.dp,
+                        .padding(vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    WheelColumn(
-                        values = weeks.map { "${it}周" },
-                        initialIndex = weeks.indexOf(pick),
-                        onSelect = { pick = weeks[it] },
-                        modifier = Modifier.fillMaxWidth(),
-                        itemHeight = 52.dp,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = "调小周数后，排在新范围之外的课程不会显示（数据仍在，改回来就恢复）。",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 32.dp),
-            )
-
-            Spacer(Modifier.height(36.dp))
-            // 确认按钮与开学日页同一颗：黑底白字大胶囊；没有学期时压灰并锁死点击。
-            Surface(
-                onClick = {
-                    vm.setTotalWeeks(pick)
-                    onBack()
-                },
-                enabled = semester != null,
-                shape = RoundedCornerShape(percent = 50),
-                color = if (semester != null) InteractionInk else TextSecondary.copy(alpha = 0.22f),
-                contentColor = Color.White,
-                shadowElevation = if (semester != null) 10.dp else 0.dp,
-                modifier = Modifier
-                    .width(220.dp)
-                    .height(52.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
                     Text(
-                        "确认",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 2.sp,
+                        text = "这个学期一共安排",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    // 固定高度：数字从个位涨到两位、或系统字号调大时会撑高布局，
+                    // 下方滚轮跟着跳就稳不住了。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(84.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "${pick}周",
+                            fontSize = 52.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+                    SettingsDivider(start = 20.dp, end = 20.dp)
+                    Spacer(Modifier.height(22.dp))
+
+                    Text(
+                        text = "选择${semester?.name ?: "当前学期"}的教学周数",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                    )
+                    Spacer(Modifier.height(14.dp))
+
+                    WheelFrame(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        itemHeight = 56.dp,
+                    ) {
+                        WheelColumn(
+                            values = weeks.map { "${it}周" },
+                            initialIndex = weeks.indexOf(pick),
+                            onSelect = { pick = weeks[it] },
+                            modifier = Modifier.fillMaxWidth(),
+                            itemHeight = 56.dp,
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "调小周数后，排在新范围之外的课程不会显示（数据仍在，改回来就恢复）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
                     )
                 }
             }

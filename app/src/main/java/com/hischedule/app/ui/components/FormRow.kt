@@ -6,42 +6,53 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.theme.Accent
 
 /**
- * 表单行：左边标签、右边内容，右侧可带箭头。
+ * 表单行：左边标签、右边内容，右侧可带箭头。行高与设置页单行一致，
+ * 取 [SettingsStyle.RowHeight]，不随行尾部件的尺寸浮动。
  *
  * 行内不画分隔线——整页每行一条线会让表单看起来碎成一格一格。
- * 需要分组时由页面自己插一条缩进线（见 AddCourseScreen 的 GroupDivider）。
+ * 需要分组时由页面自己插一条缩进线；放进白卡里的页面（AddCourseScreen）改用卡片间的分组，
+ * 行与行之间是卡片内那条发丝线，见 [horizontalPadding]。
+ *
+ * @param horizontalPadding 行首/行尾留白。平铺在页面上时是 20dp（离屏幕边就是 20dp）；
+ * 放进白卡（卡外再留 16dp）时传 16dp，文字最终距屏幕边 32dp，和设置页的分组列表对齐。
  */
 @Composable
 fun FormRow(
     label: String,
     chevron: Boolean = false,
     onClick: (() -> Unit)? = null,
+    horizontalPadding: Dp = 20.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 20.dp, vertical = 19.dp),
+            // 和设置页单行一样定死 54dp：原来用 vertical = 19.dp 撑高度，
+            // 行内放 40dp 的下箭头时整行被顶到 78dp，放 30dp 的普通箭头又只有 68dp，
+            // 同一张卡里的行高忽高忽低。固定之后不管尾部件多大都落在同一行高上。
+            .height(SettingsStyle.RowHeight)
+            .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -58,28 +69,23 @@ fun FormRow(
             )
         }
         if (chevron) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(20.dp),
+            Chevron(
+                direction = ChevronDirection.Right,
+                tint = ChevronStyle.Tint,
             )
         }
     }
 }
 
-/** 行内的输入框：右对齐、无边框，空值时在右侧显示灰色提示语。 */
+/** 行内的输入框：右对齐、无边框。空值时右侧留白，不显示任何占位文字。 */
 @Composable
 fun InlineTextField(
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String,
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
-    // 提示语与「请选择课程周期」这类选择行的空态字同用 TextSecondary，整页灰字只有一种色。
-    placeholderColor: Color = com.hischedule.app.ui.theme.TextSecondary,
-    // 输入文字色：默认跟随主题黑色，手动添课页传 TextSecondary 让填好的值也保持灰字。
+    // 输入文字色：默认跟随主题黑色（和左侧标签同色）。
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     BasicTextField(
@@ -91,20 +97,8 @@ fun InlineTextField(
             textAlign = TextAlign.End,
         ),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
-        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+        // 光标统一用 App 区别色蓝（和搜索框、地址栏一致），不用主题黑。
+        cursorBrush = SolidColor(Accent),
         modifier = modifier,
-        decorationBox = { inner ->
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                if (value.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = placeholderColor,
-                        maxLines = 1,
-                    )
-                }
-                inner()
-            }
-        },
     )
 }

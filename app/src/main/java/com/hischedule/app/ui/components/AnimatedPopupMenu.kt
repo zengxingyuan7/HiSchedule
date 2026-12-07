@@ -30,6 +30,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -43,6 +44,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.hischedule.app.glass.inspectDragGestures
 import com.hischedule.app.glass.rememberGlassHaptics
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -79,6 +81,9 @@ fun AnimatedPopupMenu(
     width: Dp = 172.dp,
     offsetY: Dp = 44.dp,
     offsetX: Dp = 0.dp,
+    // 行高可调：课表那种「图标 + 四字」的行用 38dp 正合适，
+    // 只有两个「三字 + 勾」的渠道菜单 38dp 显得很扁，可以单独给大一点。
+    rowHeight: Dp = POPUP_MENU_ROW_HEIGHT,
 ) {
     var shown by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -119,19 +124,23 @@ fun AnimatedPopupMenu(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 10.dp,
             modifier = Modifier.graphicsLayer {
-                alpha = progress
-                // 从右上角那个点缩放扩散/收拢，锚点钉在触发按钮处。
-                scaleX = progress
-                scaleY = progress
+                // 从触发按钮那个角「一个点展开」：只有缩放，锚点钉在右上角。
+                // 注意别在这里加 alpha —— alpha < 1 会先把整层画进离屏缓冲再混合，
+                // 缓冲按卡片矩形裁一刀，而 10dp 阴影画在矩形之外，于是动画期间阴影变直角
+                //（之前那个「先直角后圆角」就是它）。只做缩放则阴影跟着一起缩放，
+                // 始终是圆角，缩小时模糊半径同比变小，看着也自然。
+                val s = progress.coerceAtLeast(0.02f)
+                scaleX = s
+                scaleY = s
                 transformOrigin = TransformOrigin(1f, 0f)
             },
         ) {
-            PopupMenuList(items, width, requestClose)
+            PopupMenuList(items, width, rowHeight, requestClose)
         }
     }
 }
 
-/** 菜单行高 38dp，容器按这个高度把手指 y 坐标换算成命中行。 */
+/** 菜单默认行高 38dp，容器按这个高度把手指 y 坐标换算成命中行（可按菜单覆盖）。 */
 private val POPUP_MENU_ROW_HEIGHT = 38.dp
 
 /**
@@ -143,13 +152,20 @@ private val POPUP_MENU_ROW_HEIGHT = 38.dp
 private fun PopupMenuList(
     items: List<PopupMenuItem>,
     width: Dp,
+    rowHeight: Dp,
     requestClose: (after: () -> Unit) -> Unit,
 ) {
     var activeIndex by remember { mutableIntStateOf(-1) }
     val haptics = rememberGlassHaptics()
-    val rowHeightPx = with(LocalDensity.current) { POPUP_MENU_ROW_HEIGHT.roundToPx() }
-    // 手势坐标相对列表顶部（不含 Column 上下 6dp padding），直接按行高换算命中行。
-    fun indexAt(y: Float): Int {
+    val rowHeightPx = with(LocalDensity.current) { rowHeight.roundToPx() }
+    val menuWidthPx = with(LocalDensity.current) { width.roundToPx() }
+    // 手势坐标相对列表左上角（不含 Column 上下 6dp padding）。
+    // 除了按 y 换算行号，还要判 x/上下越界：手指移出菜单外要判成「未命中任何行」，
+    // 这样高亮胶囊才会消失、松手才不会误触发最后停留的那一项。
+    fun indexAt(position: Offset): Int {
+        val x = position.x
+        val y = position.y
+        if (x < 0f || x > menuWidthPx || y < 0f) return -1
         val i = (y / rowHeightPx).toInt()
         return i.takeIf { it in items.indices } ?: -1
     }
@@ -161,22 +177,25 @@ private fun PopupMenuList(
             .pointerInput(items) {
                 inspectDragGestures(
                     onDragStart = {
-                        activeIndex = indexAt(it.position.y)
+                        activeIndex = indexAt(it.position)
                         // 手指按下（开始长按拖动）就给一次轻触反馈。
                         haptics.press()
                     },
                     onDrag = { change, _ ->
-                        val next = indexAt(change.position.y)
-                        // 高亮胶囊换到另一行时给一次轻拨震动；按下（onDragStart 那次
-                        // onDrag）next 与 activeIndex 相同，不会误触发。
-                        if (next >= 0 && next != activeIndex) {
+                        val next = indexAt(change.position)
+                        // 移出菜单时 next == -1，这里要同步清掉高亮胶囊；
+                        // 之前只在 next >= 0 时才写，导致手指移出后胶囊停在最后一行。
+                        if (next != activeIndex) {
                             activeIndex = next
-                            haptics.tick(0.45f)
+                            // 只有落在有效行才轻拨一下；移出时静默。
+                            if (next >= 0) haptics.tick(0.45f)
                         }
                         if (change.position != change.previousPosition) change.consume()
                     },
                     onDragEnd = { change ->
-                        val hit = indexAt(change.position.y).takeIf { it >= 0 } ?: activeIndex
+                        // 只认松手那一刻命中的行，不再用 activeIndex 兜底。
+                        // 移出菜单松手时 indexAt 返回 -1，不触发任何选项。
+                        val hit = indexAt(change.position)
                         activeIndex = -1
                         if (hit in items.indices) requestClose(items[hit].onClick)
                     },
@@ -185,17 +204,17 @@ private fun PopupMenuList(
             },
     ) {
         items.forEachIndexed { index, item ->
-            PopupMenuRow(item, highlighted = activeIndex == index)
+            PopupMenuRow(item, rowHeight, highlighted = activeIndex == index)
         }
     }
 }
 
 /** 单行菜单项：按下时整行等宽灰胶囊；点击由容器统一处理，这里只画样式。 */
 @Composable
-private fun PopupMenuRow(item: PopupMenuItem, highlighted: Boolean) {
+private fun PopupMenuRow(item: PopupMenuItem, rowHeight: Dp, highlighted: Boolean) {
     Row(
         modifier = Modifier
-            .height(POPUP_MENU_ROW_HEIGHT)
+            .height(rowHeight)
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(50))
@@ -214,10 +233,12 @@ private fun PopupMenuRow(item: PopupMenuItem, highlighted: Boolean) {
             modifier = Modifier.weight(1f),
         )
         if (item.showCheck && item.checked) {
+            // 勾选标记用全局区别色 Accent：它是「已选中」的意思，和开关的「已开启」同义，
+            // 都用同一管颜色，用户不用学第二套语义。其余文字仍是黑，勾只是旁注。
             Icon(
                 Icons.Filled.Check,
                 contentDescription = null,
-                tint = TextPrimary,
+                tint = Accent,
                 modifier = Modifier.size(20.dp),
             )
         }

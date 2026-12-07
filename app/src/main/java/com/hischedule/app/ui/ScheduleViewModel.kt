@@ -5,9 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
-import com.hischedule.app.domain.DEFAULT_TEMPLATE_ID
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
-import com.hischedule.app.domain.ScheduleTemplate
+import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.domain.WeekExpression
@@ -15,8 +14,11 @@ import com.hischedule.app.domain.parseScheduleJson
 import com.hischedule.app.domain.scheduleToJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
@@ -29,6 +31,17 @@ import java.time.LocalTime
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
 
+    /**
+     * 首屏数据是否就绪：设置、学期、当前学期的课程都各读过一次之后才变 true。
+     *
+     * 课表页靠它决定「现在就画」还是「再等一帧」。冷启动的头几十毫秒里学期还在
+     * 从库里读，这段时间算不出当前教学周，Pager 只能先建在第 1 页，等学期到了再
+     * 滚到本周——用户看到的就是「打开先闪一下第一周，再变成本周」。等数据齐了
+     * 再建 Pager，第一帧画出来的就是本周。
+     */
+    private val _dataReady = MutableStateFlow(false)
+    val dataReady: StateFlow<Boolean> = _dataReady.asStateFlow()
+
     init {
         // App 打开时按当前日期推断学年学期，自动建一个默认空课表并切换过去。
         // 这样主页的周次、日期胶囊从第一屏就是对的，不用先去「课表管理」手动建学期。
@@ -38,21 +51,55 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         // 自动重建——删光多半是想清空重来，自作主张反而添乱。已经有学期时（老用户
         // 升级、导入、手动建过）顺手补写标记，效果一致。
         viewModelScope.launch {
-            val prefs = repo.userSettings.first()
-            if (repo.semesters.first().isNotEmpty()) {
-                if (!prefs.defaultSemesterCreated) repo.setDefaultSemesterCreated()
-                return@launch
+            try {
+                val prefs = repo.userSettings.first()
+                val list = ensureDefaultSemester(prefs)
+                // 再把课表页第一帧要用的最后一份数据读一次（当前学期的课程）。
+                // 读完这一轮，UI 那几条流也都已经拿到真实值了。
+                val semester = list.find { it.id == prefs.currentSemesterId } ?: list.firstOrNull()
+                if (semester != null) repo.courses(semester.id).first()
+            } finally {
+                // 哪怕中途抛错或被取消也要放行：宁可先画一张空表，
+                // 也不能让课表页一直停在白屏上。
+                _dataReady.value = true
             }
-            if (prefs.defaultSemesterCreated) return@launch
-            val (name, startDate) = inferDefaultSemester(LocalDate.now())
-            val id = "$startDate-$name"
-            repo.ensureSemester(Semester(id, name, startDate))
-            repo.setCurrentSemester(id)
-            repo.setDefaultSemesterCreated()
         }
     }
 
-    val semesters = repo.semesters.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /**
+     * 没有学期时按当前日期自动建一个，返回之后库里实际有的学期列表。
+     *
+     * 抽成函数只为了一件事：让「首屏就绪」排在它后面——默认学期是它建的，
+     * 建完之前算出的学期是空的，那几帧课表页就只能画成「还没有学期」。
+     */
+    private suspend fun ensureDefaultSemester(prefs: UserSettings): List<Semester> {
+        val list = repo.semesters.first()
+        if (list.isNotEmpty()) {
+            if (!prefs.defaultSemesterCreated) repo.setDefaultSemesterCreated()
+            return list
+        }
+        if (prefs.defaultSemesterCreated) return list
+        val (name, startDate) = inferDefaultSemester(LocalDate.now())
+        val id = "$startDate-$name"
+        repo.ensureSemester(Semester(id, name, startDate))
+        repo.setCurrentSemester(id)
+        repo.setDefaultSemesterCreated()
+        return repo.semesters.first()
+    }
+
+    /**
+     * 学期列表：**null 表示还没从库里读到**，空列表表示确实没有学期。
+     *
+     * 这两种情况在界面上必须分开：冷启动那几十毫秒里，课表页要知道自己是
+     * 「还不知道该停在第几周」（再等一帧）还是「压根没有学期」（照常画一周预览）。
+     * 只看 `List` 是分不出来的——两者都是空列表，于是课表页会先按「第 1 周」画一屏，
+     * 等学期到了再跳到本周，看起来就是「打开先闪一下第一周」。
+     */
+    val semesters: StateFlow<List<Semester>?> = repo.semesters.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        null,
+    )
     val settings = repo.userSettings.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -60,7 +107,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     )
 
     val currentSemester: Flow<Semester?> = combine(semesters, settings) { list, prefs ->
-        list.find { it.id == prefs.currentSemesterId } ?: list.firstOrNull()
+        list?.find { it.id == prefs.currentSemesterId } ?: list?.firstOrNull()
     }
 
     /**
@@ -79,9 +126,12 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         if (semester == null) flowOf(emptyList()) else repo.courses(semester.id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val templates = repo.templates.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** 全 App 唯一那套作息；还没建出来时为 null，[ensureTimetable] 会补上。 */
+    val timetable = repo.timetable.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    // 缓冲区给足：短时连续操作（如连续导入）不能把中间那条提示挤掉。
+    // 收集端按事件逐条处理，所以这里发同样的文案两次也会弹两次。
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages = _messages.asSharedFlow()
 
     /**
@@ -107,27 +157,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             val id = "$startDate-$name"
             repo.ensureSemester(Semester(id, name, startDate, totalWeeks))
             repo.setCurrentSemester(id)
-            _messages.tryEmit("已创建并切换到 $name")
-        }
-    }
-
-    /**
-     * 手动创建/重建学期：「手动创建空白课表」专用。
-     * 同名学期已存在时先删掉旧学期（课程一并删除）再建空白学期并切换，
-     * 保证结果一定是空课表；不存在时行为与 [addSemester] 一致。
-     */
-    fun recreateSemester(name: String, startDate: LocalDate, totalWeeks: Int = DEFAULT_SEMESTER_WEEKS) {
-        viewModelScope.launch {
-            val existing = repo.semesters.first().firstOrNull { it.name == name }
-            val replaced = existing != null
-            if (existing != null) repo.deleteSemester(existing.id)
-            val id = "$startDate-$name"
-            repo.ensureSemester(Semester(id, name, startDate, totalWeeks))
-            repo.setCurrentSemester(id)
-            _messages.tryEmit(
-                if (replaced) "已删除「$name」原课表，已重建空白学期"
-                else "已创建并切换到 $name",
-            )
         }
     }
 
@@ -135,8 +164,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     fun setSemesterWeeks(id: String, weeks: Int) {
         viewModelScope.launch {
             repo.setSemesterWeeks(id, weeks)
-            val name = semesters.value.firstOrNull { it.id == id }?.name ?: "该学期"
-            _messages.tryEmit("「$name」已设为 $weeks 周")
         }
     }
 
@@ -147,12 +174,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      */
     fun updateSemesterSettings(id: String, startDate: LocalDate, weeks: Int) {
         viewModelScope.launch {
-            val name = semesters.value.firstOrNull { it.id == id }?.name ?: "该学期"
             repo.setStartDate(id, startDate)
             repo.setSemesterWeeks(id, weeks)
-            _messages.tryEmit(
-                "「$name」已改为 ${startDate.monthValue}月${startDate.dayOfMonth}日开学，共 $weeks 周",
-            )
         }
     }
 
@@ -165,8 +188,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch {
             // 以设置里的真实值判断是不是当前学期，别用可能还没更新的缓存状态。
             val currentId = repo.userSettings.first().currentSemesterId
-            val wasCurrent = currentId == id || (currentId == null && semesters.value.firstOrNull()?.id == id)
-            val removedName = semesters.value.firstOrNull { it.id == id }?.name
+            val wasCurrent = currentId == id || (currentId == null && semesters.value.orEmpty().firstOrNull()?.id == id)
+            val removedName = semesters.value.orEmpty().firstOrNull { it.id == id }?.name
             repo.deleteSemester(id)
             if (wasCurrent) {
                 val next = repo.semesters.first().firstOrNull()
@@ -205,10 +228,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 repo.replaceCourses(target.id, list.map { it.copy(semesterId = target.id) })
                 repo.setCurrentSemester(target.id)
                 Triple(target.name, needWeeks, needWeeks > wasWeeks)
-            }.onSuccess { (name, weeks, widened) ->
+            }.onSuccess { (_, weeks, widened) ->
                 _messages.tryEmit(
-                    if (widened) "已导入 ${list.size} 门课程到「$name」，教学周数扩到 $weeks 周"
-                    else "已导入 ${list.size} 门课程到「$name」",
+                    if (widened) "已导入 ${list.size} 门课程，周数扩至 $weeks"
+                    else "已导入 ${list.size} 门课程",
                 )
                 onDone(true)
             }.onFailure { error ->
@@ -262,8 +285,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     repo.setCurrentSemester(id)
                     target.name to imported.courses.size
                 }
-                .onSuccess { (name, count) ->
-                    _messages.tryEmit("已导入「$name」的 $count 门课程，并切换到该学期")
+                .onSuccess { (_, count) ->
+                    _messages.tryEmit("已导入 $count 门课程")
                 }
                 .onFailure { error ->
                     _messages.tryEmit(
@@ -300,7 +323,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch {
             val semester = resolveTargetSemester()
             repo.addCourse(course.copy(semesterId = semester.id))
-            _messages.tryEmit("已添加课程：${course.name}")
         }
     }
 
@@ -313,11 +335,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             // 否则手动添加的课程永远存不进去。
             val semester = resolveTargetSemester()
             courses.forEach { repo.addCourse(it.copy(semesterId = semester.id)) }
-            val name = courses.first().name
-            _messages.tryEmit(
-                if (courses.size == 1) "已添加课程：$name"
-                else "已添加课程：$name（${courses.size} 个上课时间）",
-            )
         }
     }
 
@@ -336,14 +353,12 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         repo.ensureSemester(semester)
         repo.setCurrentSemester(semester.id)
         repo.setDefaultSemesterCreated()
-        _messages.tryEmit("已创建学期「$name」，开学日默认 ${startDate.monthValue}月${startDate.dayOfMonth}日，可在设置里调整")
         return semester
     }
 
     fun deleteCourse(course: Course) {
         viewModelScope.launch {
             repo.deleteCourse(course)
-            _messages.tryEmit("已删除课程：${course.name}")
         }
     }
 
@@ -376,7 +391,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     repo.addCourse(course.copy(id = 0))
                 }
             }
-            _messages.tryEmit("已保存：${base.name}")
             onDone()
         }
     }
@@ -387,7 +401,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             repo.courses(course.semesterId).first()
                 .filter { it.name == course.name }
                 .forEach { repo.deleteCourse(it) }
-            _messages.tryEmit("已删除课程：${course.name}")
             onDone()
         }
     }
@@ -396,7 +409,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     fun updateCourse(course: Course, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repo.updateCourse(course)
-            _messages.tryEmit("已保存：${course.name}")
             onDone()
         }
     }
@@ -441,33 +453,19 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch { repo.setPeriodTime(period, start, end) }
     }
 
-    fun ensureDefaultTemplate() {
-        viewModelScope.launch { repo.ensureDefaultTemplate() }
+    /** 进「上课时间」前先确保那唯一一套作息已经在库里（旧库也在这里收敛成一行）。 */
+    fun ensureTimetable() {
+        viewModelScope.launch { repo.ensureTimetable() }
     }
 
-    fun saveTemplate(template: ScheduleTemplate, activate: Boolean = true) {
+    fun saveTimetable(
+        classMinutes: Int,
+        breakMinutes: Int,
+        groupSizes: List<Int>,
+        periodTimes: List<PeriodTime>,
+    ) {
         viewModelScope.launch {
-            // 内置时间表是只读的：界面已经不给保存，这里再挡一层。
-            if (template.id == DEFAULT_TEMPLATE_ID) return@launch
-            repo.saveTemplate(template, activate)
-            _messages.tryEmit(if (activate) "已保存并使用「${template.name}」" else "已保存「${template.name}」")
-        }
-    }
-
-    fun useTemplate(id: String) {
-        viewModelScope.launch {
-            repo.useTemplate(id)
-            val name = templates.value.firstOrNull { it.id == id }?.name ?: "该时间表"
-            _messages.tryEmit("已使用「$name」")
-        }
-    }
-
-    fun deleteTemplate(id: String) {
-        viewModelScope.launch {
-            // 内置时间表是课表兜底的作息，任何时候都不删：
-            // 删掉只会被 ensureDefaultTemplate 原样建回来，还容易让人以为课表坏了。
-            if (id == DEFAULT_TEMPLATE_ID) return@launch
-            repo.deleteTemplate(id)
+            repo.saveTimetable(classMinutes, breakMinutes, groupSizes, periodTimes)
         }
     }
 

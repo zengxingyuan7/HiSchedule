@@ -17,8 +17,8 @@ import kotlin.math.max
  * App 内不做安装器——省掉下载存储权限和 APK 完整性校验的两摊子事。
  *
  * 注意别用 `/releases/latest`：那个接口**只返回正式版**，标了 pre-release 的
- * （beta/rc 全都属于此列）一律被排除。本项目的 Release 恰恰都是预发布，
- * 请求 latest 会稳定拿到 404，被误判成「网络失败」。所以走列表接口自己挑。
+ * （beta/rc 全都属于此列）一律被排除。项目后续仍会发 Beta，请求 latest 会漏掉
+ * 预览通道的版本，所以走列表接口按用户选择的渠道自己挑。
  */
 object Updater {
 
@@ -72,7 +72,7 @@ object Updater {
      * 的首个连接最容易失败），一次失败就报错太脆。只有真失败才重试，空列表不重试。
      */
     suspend fun fetchLatestRelease(
-        channel: UpdateChannel = UpdateChannel.PRE_RELEASE,
+        channel: UpdateChannel = UpdateChannel.STABLE,
     ): FetchResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         var lastError: Throwable? = null
         repeat(ATTEMPTS) { attempt ->

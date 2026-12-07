@@ -53,7 +53,7 @@ class SettingsDataStore(private val context: Context) {
             // 没写过这个 key 时默认「开启」：更新检测只在启动后台静默查一次，不打扰；
             // 明确关过的用户（写了 false）保持关闭。
             autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] != false,
-            // 没写过这个 key 时是「预发布」：项目当前只发 beta，默认正式版会查不到任何更新。
+            // 没写过这个 key 时是「正式版」：默认只收正式渠道，预览版由用户自己切。
             releaseChannel = UpdateChannel.fromKey(prefs[Keys.RELEASE_CHANNEL]),
             // 没写过这个 key 时是「关闭」：触感是偏好不是默认体验。
             hapticsEnabled = prefs[Keys.HAPTICS] == true,

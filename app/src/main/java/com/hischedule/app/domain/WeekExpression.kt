@@ -67,6 +67,65 @@ object WeekExpression {
         format(parse(expr, totalWeeks), totalWeeks)
 
     /**
+     * 逐段可读显示：每段各自带「第」「周」，段间用空格分隔。
+     *
+     * 切段规则：连续周（间隔 1）并为一段；相邻的单周段若间隔 2，再并成
+     * 「第A-B周（单周 / 双周）」。例：{1,8,10} → 第1周 第8-10周（双周）。
+     */
+    fun displayEach(expr: String?, totalWeeks: Int): String {
+        val sorted = parse(expr, totalWeeks).sorted()
+        if (sorted.isEmpty()) return ""
+
+        // 先按连续周切段：Third 是单 / 双周标记，连续段留空。
+        val runs = mutableListOf<Triple<Int, Int, String?>>()
+        var start = sorted.first()
+        var prev = start
+        sorted.drop(1).forEach { week ->
+            if (week == prev + 1) {
+                prev = week
+            } else {
+                runs += Triple(start, prev, null)
+                start = week
+                prev = week
+            }
+        }
+        runs += Triple(start, prev, null)
+
+        // 相邻的单周段若同奇偶且间隔 2，合并成「单周 / 双周」段。
+        // 连续段（间隔 1）优先，不会被这里误并。
+        val merged = mutableListOf<Triple<Int, Int, String?>>()
+        var i = 0
+        while (i < runs.size) {
+            val cur = runs[i]
+            val next = runs.getOrNull(i + 1)
+            if (cur.first == cur.second && next != null &&
+                next.first == next.second && next.first == cur.second + 2
+            ) {
+                val label = if (cur.first % 2 == 1) "单周" else "双周"
+                var end = next.first
+                var j = i + 2
+                while (j < runs.size && runs[j].first == runs[j].second && runs[j].first == end + 2) {
+                    end = runs[j].first
+                    j++
+                }
+                merged += Triple(cur.first, end, label)
+                i = j
+            } else {
+                merged += cur
+                i++
+            }
+        }
+
+        return merged.joinToString(" ") { (from, to, label) ->
+            when {
+                from == to -> "第${from}周"
+                label != null -> "第${from}-${to}周（$label）"
+                else -> "第${from}-${to}周"
+            }
+        }
+    }
+
+    /**
      * 把一组周次写成表达式，供周次多选面板保存。
      *
      * 规则和 [display] 一致：整段等间隔 → `1-16周(单)`；连续段压成区间 → `1-8,10-16周`。

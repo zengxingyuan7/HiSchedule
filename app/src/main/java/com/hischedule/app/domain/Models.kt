@@ -45,15 +45,21 @@ data class Course(
 
 data class PeriodTime(val period: Int, val start: LocalTime, val end: LocalTime)
 
-/** 内置时间表的 id 与名字：App 默认就用这一套，删掉也能凭 id 重新建回来。 */
+/** 全 App 唯一那套作息的固定 id：库里只存这一行，不再有多套并存。 */
 const val DEFAULT_TEMPLATE_ID = "builtin-hi"
+
+/** 旧库那一行的名字，仅用于写库兼容；界面上已经没有「时间表名称」这个概念。 */
 const val DEFAULT_TEMPLATE_NAME = "广海时间表"
 
-/** 一套作息时间表：可被多套并存，切换使用时把它的节次写入 UserSettings.periodTimes。 */
+/**
+ * 作息时间表——整个 App 只有这一套。
+ *
+ * 只保留课表需要的东西：节次时长、分组、每节的起止时间。
+ * 原来还有 `name`，因为以前允许多套并存、要靠名字区分；现在只有一套，
+ * 名字既没有地方显示、也没有区分意义，已经去掉。
+ */
 data class ScheduleTemplate(
     val id: String,
-    val name: String,
-    val createdAt: LocalDateTime = LocalDateTime.now(),
     val classMinutes: Int = 45,
     val breakMinutes: Int = 5,
     /** 上午 / 下午 / 晚上各自的节数，决定课表里的分组边界。 */
@@ -74,9 +80,9 @@ enum class UpdateChannel {
     PRE_RELEASE;
 
     companion object {
-        /** DataStore 里存的字面值；读到不认识的就退回预发布（项目当前全是 beta）。 */
+        /** DataStore 里存的字面值；读到不认识的就退回正式版（默认通道）。 */
         fun fromKey(raw: String?): UpdateChannel =
-            entries.firstOrNull { it.name == raw } ?: PRE_RELEASE
+            entries.firstOrNull { it.name == raw } ?: STABLE
     }
 }
 
@@ -114,11 +120,8 @@ data class UserSettings(
     val showOtherWeekCourses: Boolean = false,
     /** 关于页的「自动检测更新」开关：打开后进设置页时自动检查新版本。默认开启。 */
     val autoCheckUpdate: Boolean = true,
-    /**
-     * 更新通道。默认预发布：项目目前的发布全是 beta，默认正式版会让所有人都
-     * 查不到更新；等发了第一个正式版，用户可以自己在关于页切过去。
-     */
-    val releaseChannel: UpdateChannel = UpdateChannel.PRE_RELEASE,
+    /** 更新通道。默认正式版；想提前收到 Beta 的用户可以在关于页切到预览版。 */
+    val releaseChannel: UpdateChannel = UpdateChannel.STABLE,
     /** 应用内震动反馈总开关（玻璃/按钮/开关/回弹的所有触感）。默认关闭。 */
     val hapticsEnabled: Boolean = false,
 )
@@ -192,9 +195,32 @@ fun semesterWeekOneMonday(startDate: LocalDate): LocalDate =
 /** 当前教学周，完全按开学日推算；超出范围返回 null（不显示高亮、不标假期）。 */
 fun currentTeachingWeek(semester: Semester?, today: LocalDate = LocalDate.now()): Int? {
     if (semester == null) return null
+    val week = teachingWeekOf(semester, today) ?: return null
+    return week.takeIf { it in 1..semester.totalWeeks }
+}
+
+/**
+ * 学期相对某一天的状态。
+ *
+ * [currentTeachingWeek] 只回答「本周第几周」，没开学和已结束都返回 null，
+ * 首页空状态却需要把这两种情况分开说清楚。判断口径与 [currentTeachingWeek] 完全一致：
+ * 同一个第一周周一锚点、同一个 1..totalWeeks 区间，不会出现「周次为 null 但状态是在读周」。
+ */
+enum class SemesterPhase { NOT_STARTED, ONGOING, ENDED }
+
+fun semesterPhase(semester: Semester, today: LocalDate = LocalDate.now()): SemesterPhase {
+    val week = teachingWeekOf(semester, today)
+    return when {
+        week == null -> SemesterPhase.NOT_STARTED
+        week > semester.totalWeeks -> SemesterPhase.ENDED
+        else -> SemesterPhase.ONGOING
+    }
+}
+
+/** 相对第一周周一的周次，早于第一周返回 null；不裁剪到 totalWeeks，便于区分「刚过完」和「刚要开始」。 */
+private fun teachingWeekOf(semester: Semester, today: LocalDate): Int? {
     val days = java.time.temporal.ChronoUnit.DAYS
         .between(semesterWeekOneMonday(semester.startDate), today)
     if (days < 0) return null
-    val week = (days / 7).toInt() + 1
-    return week.takeIf { it in 1..semester.totalWeeks }
+    return (days / 7).toInt() + 1
 }

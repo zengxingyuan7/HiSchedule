@@ -81,21 +81,6 @@ object UpdateDownloadManager {
         _state.value = State.Idle
     }
 
-    /** 丢弃已下载未安装的更新包：删文件、回到空闲态。不想装的时候省得占着缓存。 */
-    fun discard() {
-        val current = _state.value
-        job?.cancel()
-        job = null
-        _state.value = State.Idle
-        if (current is State.Done) {
-            scope.launch(Dispatchers.IO) {
-                current.file.delete()
-                // 顺手清掉目录里可能残留的其他文件（半截下载等）。
-                current.file.parentFile?.listFiles()?.forEach { it.delete() }
-            }
-        }
-    }
-
     /** 安装已下载的更新包；未授权「安装未知应用」时先引导去授权页。 */
     fun install(context: Context) {
         val current = _state.value

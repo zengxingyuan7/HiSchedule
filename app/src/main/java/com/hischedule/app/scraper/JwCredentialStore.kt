@@ -3,10 +3,11 @@ package com.hischedule.app.scraper
 import android.content.Context
 
 /**
- * 教务账号的本地副本：登录态意外失效掉回登录页时自动填回，省得每次重输。
+ * 本次导课会话内的账号副本：登录态意外失效掉回登录页时自动填回，省得每次重输。
  *
- * 落盘时机是「登录成功」那一刻（见 ImportScreen），不做任何开关。
- * 清除走底部「清除数据」（收藏的网址不受影响）。
+ * 落盘时机是「登录成功」那一刻（见 ImportScreen），只在本页停留期间有效：
+ * 退出导课页就会连同 Cookie、缓存一起清空（ImportScreen.clearLoginData），
+ * 所以下次进来一律是干净的登录页，不会「记住我」。
  *
  * 说明：这里是明文保存在 App 私有目录（其他应用读不到，但 root / 备份可见），
  * 对个人课表工具来说够用；如果以后要上架商店，需要换成加密存储。
@@ -34,7 +35,7 @@ object JwCredentialStore {
         prefs(context).edit().remove(KEY_USER).remove(KEY_PASSWORD).apply()
     }
 
-    /** 清除记住的账号密码（底部「清除数据」时调用）。 */
+    /** 清除记住的账号密码（退出导课页 / 进入时兜底清理都会调用）。 */
     fun clear(context: Context) = clearValues(context)
 
     private fun prefs(context: Context) =

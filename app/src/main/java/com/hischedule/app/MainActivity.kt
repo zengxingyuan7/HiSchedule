@@ -42,17 +42,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         CourseReminder.createChannel(this)
 
-        // 崩溃感知：读上一次是否异常退出（首页问候语会用它道歉并请用户反馈），
-        // 再挂上本进程的兜底异常处理器，崩溃现场先写标记再交给系统默认处理。
-        CrashMarker.consume(this)
-        // 首次启动感知：首页问候语会用它决定要不要说「Hi，初次见面」。
-        FirstRunMarker.consume(this)
-        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            CrashMarker.mark(applicationContext)
-            previousHandler?.uncaughtException(thread, error)
-        }
-
         setContent {
             HiScheduleTheme {
                 val context = LocalContext.current

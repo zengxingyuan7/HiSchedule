@@ -10,44 +10,31 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Autorenew
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -62,7 +49,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -73,22 +59,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.zIndex
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.components.PillButton
+import com.hischedule.app.ui.components.RoundBackButton
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONTokener
 
-/**
- * 导入页初始地址：教务系统的登录页。
- * 打开导入页先停在这里让用户自己登录；登录成功后不再自动跳课表，
- * 用户自己在教务里进到课表页，再点底部「识别导课」。
- */
-private const val JW_LOGIN_URL = "https://jw.gdou.edu.cn/xtgl/login_slogin.html"
 
 /** 读取登录页当前输入框的内容。 */
 private const val JS_READ_CREDENTIALS = """
@@ -267,21 +249,27 @@ private fun readCredentials(raw: String): Pair<String, String>? = runCatching {
     obj.optString("u") to obj.optString("p")
 }.getOrNull()
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImportScreen(
     vm: ScheduleViewModel,
     onBack: () -> Unit,
     onImported: () -> Unit,
+    /** 选中的已适配学校：直接进入该校教务页，顶栏不显示地址栏；null 表示自定义网址入口。 */
+    school: JwSchool? = null,
 ) {
+    // 已适配学校的入口固定，不需要地址栏；自定义入口没有预置网址，必须靠地址栏自己输。
+    val showAddressBar = school == null
     val context = LocalContext.current
+    // 记住的自定义入口地址：进入时回填并自动加载；用户点地址栏的 × 就忘掉它。
+    // 学校入口不读这条记录，固定走该校 loginUrl。
+    var rememberedUrl by remember {
+        mutableStateOf(if (school == null) JwLastUrlStore.load(context) else null)
+    }
+    // 学校传该校登录页；自定义入口回填上次手动打开的地址，没有就留空等用户输。
+    val startUrl = school?.loginUrl ?: rememberedUrl.orEmpty()
     val focusManager = LocalFocusManager.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var parsing by remember { mutableStateOf(false) }
-    // WebView 内部还能不能后退：教务系统里点错链接时，要让用户回得去。
-    var webCanGoBack by remember { mutableStateOf(false) }
-    // 收藏的网址：底部「收藏」按钮增删，地址栏获得焦点时列在它下面，点一下直接打开。
-    var favorites by remember { mutableStateOf(JwFavoriteStore.list(context)) }
     // 登录页里读到的最后一次输入；登录成功后才落盘，避免存到半截密码。
     var pendingUser by remember { mutableStateOf("") }
     var pendingPass by remember { mutableStateOf("") }
@@ -290,7 +278,7 @@ fun ImportScreen(
     // 自动登录只试一次：密码错了不能让它在登录页上反复重试，把账号锁了。
     var autoLoginTried by remember { mutableStateOf(false) }
     // 顶部地址栏：默认显示登录入口，随网页跳转同步；用户正在编辑（有焦点）时不去覆盖他的输入。
-    var addressText by remember { mutableStateOf(JW_LOGIN_URL) }
+    var addressText by remember { mutableStateOf(startUrl) }
     var addressFocused by remember { mutableStateOf(false) }
 
     fun toast(text: String) {
@@ -298,12 +286,12 @@ fun ImportScreen(
     }
 
     /**
-     * 清除数据：Cookie、登录态、记住的账号密码，连同 WebView 的缓存 / localStorage / 表单 / 历史，
-     * 相当于把这一页恢复成第一次打开的样子。
+     * 清除登录数据：Cookie、登录态、记住的账号密码，连同 WebView 的缓存 / localStorage / 表单 / 历史。
      *
-     * 收藏的网址不动——那是用户自己挑的入口，不是登录数据，清了还得重新输一遍。
+     * 退出导课页时自动执行（见下方 DisposableEffect），进入时再兜一次底：
+     * 上次进程被杀、没走到 onDispose 的情况下，也不会带着旧登录态进来。
      */
-    fun clearData() {
+    fun clearLoginData(then: (() -> Unit)? = null) {
         runCatching {
             WebStorage.getInstance().deleteAllData()
             webView?.apply {
@@ -317,13 +305,17 @@ fun ImportScreen(
         JwCredentialStore.clear(context)
         pendingUser = ""
         pendingPass = ""
-        addressText = JW_LOGIN_URL
-        toast("已清除登录数据，收藏保留")
-        // Cookie 是异步删的：等回调里再跳登录页，否则可能带着旧 Cookie 请求，清完还是登录态。
+        // Cookie 是异步删的：退出时页面已经在滑走，不用等；进入时要等清完再加载，
+        // 否则第一次请求可能带着旧 Cookie 发出，进来还是登录态。
         val cookies = CookieManager.getInstance()
-        cookies.removeAllCookies {
+        if (then == null) {
+            cookies.removeAllCookies(null)
             cookies.flush()
-            webView?.loadUrl(JW_LOGIN_URL)
+        } else {
+            cookies.removeAllCookies {
+                cookies.flush()
+                then.invoke()
+            }
         }
     }
 
@@ -412,15 +404,6 @@ fun ImportScreen(
     }
 
 
-    fun reloadPage() {
-        val wv = webView
-        if (wv == null) {
-            toast("网页还没加载好")
-            return
-        }
-        wv.reload()
-    }
-
     /** 地址栏里输入的网址：没写协议就按 https 补全，再交给当前 WebView 打开。 */
     fun loadFromAddress() {
         val raw = addressText.trim()
@@ -433,6 +416,9 @@ fun ImportScreen(
             else -> "https://$raw"
         }
         addressText = url
+        // 记住这次手动输入的入口，下次进自定义网址自动填回（只存一条，不做收藏列表）。
+        JwLastUrlStore.save(context, url)
+        rememberedUrl = url
         val page = webView
         if (page == null) {
             toast("网页还没准备好，稍等一下")
@@ -441,43 +427,12 @@ fun ImportScreen(
         page.loadUrl(url)
     }
 
-    /** 网页后退；没有历史时给个提示，退出导入请用左上角返回。 */
-    fun goBackInPage() {
+    // 系统返回手势走浏览器直觉：先在网页历史里后退一级，退到底了才退出导课页。
+    // 顶栏返回圆钮是「直接退出本页」，两级出口各管一件事，不会误退。
+    BackHandler(enabled = true) {
         val wv = webView
-        if (wv != null && wv.canGoBack()) wv.goBack() else toast("已经是第一页了")
+        if (wv != null && wv.canGoBack()) wv.goBack() else onBack()
     }
-
-    /** 收藏 / 取消收藏当前网页地址；只认 http(s) 页面，空白页收藏了也没用。 */
-    fun toggleFavorite() {
-        val url = webView?.url.orEmpty()
-        if (!url.startsWith("http")) {
-            toast("网页还没加载好，稍后再收藏")
-            return
-        }
-        // 满了就不硬塞：顶掉哪条都不一定合用户心意，让用户自己取消一个。
-        if (!JwFavoriteStore.isFavorite(context, url) &&
-            JwFavoriteStore.list(context).size >= JwFavoriteStore.MAX
-        ) {
-            toast("最多收藏 ${JwFavoriteStore.MAX} 条，先取消一个再收藏")
-            return
-        }
-        val added = JwFavoriteStore.toggle(context, url)
-        favorites = JwFavoriteStore.list(context)
-        toast(if (added) "已收藏，点地址栏就能直接打开" else "已取消收藏")
-    }
-
-    /** 从收藏列表打开某个地址：和手输网址走同一条路径，同样收起键盘。 */
-    fun openFavorite(url: String) {
-        // 真正清掉输入框焦点：只把 addressFocused 置 false 的话，输入框仍是「编辑中」，
-        // 描边一直发黑、键盘也不收。
-        focusManager.clearFocus()
-        addressText = url
-        webView?.loadUrl(url)
-    }
-
-    // 系统返回键/返回手势：只在网页历史里后退一级，绝不退出导入页（退出请用左上角返回箭头）；
-    // 没有历史时原地不动，弹和底部工具栏一样的提示。
-    BackHandler(enabled = true) { goBackInPage() }
 
     // 登录页停留时持续读取输入框，登录成功那一刻再落盘。
     LaunchedEffect(Unit) {
@@ -494,80 +449,97 @@ fun ImportScreen(
         }
     }
 
-    // 离开页面：把 Cookie 落盘，下次进来还在登录态（要清掉用底部「清除数据」）。
+    // 离开页面即清：Cookie、账号密码、缓存、localStorage 全部抹掉，下次进来是干净的登录页。
+    // 这是产品选择——导课是低频操作，隐私优先，不为「免登录」保留任何登录数据。
     DisposableEffect(Unit) {
-        onDispose {
-            runCatching {
-                JwSessionStore.save(context, CookieManager.getInstance())
-                CookieManager.getInstance().flush()
-                webView?.clearHistory()
-            }
-        }
+        onDispose { clearLoginData() }
     }
 
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            // 不再单独占一行标题：返回箭头和地址栏并排，省下的高度全给网页。
+            // 顶栏：返回圆钮 + 地址栏（或居中的校名）+ 右上角白色「识别」胶囊。
+            // 「识别」从整条底栏搬到这里之后，页面只剩网页本身，网页可视高度多出 70dp。
             Column(modifier = Modifier.statusBarsPadding()) {
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // 标题被去掉后返回入口不能跟着消失：系统返回键在网页里是「后退一级」。
+                if (showAddressBar) {
+                    // 自定义入口：地址栏要吃掉横向空间，用 Row 排——左返回、中间地址、右侧识别。
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RoundBackButton(onBack = onBack)
+                        Spacer(Modifier.width(12.dp))
+                        ImportAddressBar(
+                            value = addressText,
+                            onValueChange = { addressText = it },
+                            onGo = { loadFromAddress() },
+                            // × 是「清空并忘掉」：清输入框，同时删掉记住的地址，
+                            // 下次进自定义入口就是空白页，不再自动回到上次那个网页。
+                            // 只清记录不动网页——用户可能正在登录或已经翻到课表页。
+                            onClear = {
+                                addressText = ""
+                                if (rememberedUrl != null) {
+                                    JwLastUrlStore.clear(context)
+                                    rememberedUrl = null
+                                    toast("已清空，下次进入为空白页")
+                                }
+                            },
+                            // 地址栏被网页 URL 同步填满时靠文字显示；文字空了但记录还在时也要能清。
+                            showClear = addressText.isNotEmpty() || rememberedUrl != null,
+                            onFocus = { addressFocused = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        RecognizeButton(parsing = parsing, onClick = { recognize() })
+                    }
+                } else {
+                    // 学校入口：校名要真居中，用 Box 绝对居中（同 PageTopBar），
+                    // 否则右侧胶囊一变宽，标题就被挤偏。
                     Box(
                         modifier = Modifier
-                            .padding(start = 4.dp)
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .clickable(onClick = onBack),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .height(56.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
-                            tint = InteractionInk,
-                            modifier = Modifier.size(22.dp),
+                        RoundBackButton(
+                            onBack = onBack,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 14.dp),
+                        )
+                        Text(
+                            text = school.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            // 左右各留出按钮的宽度，长校名不会钻到胶囊底下。
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 88.dp),
+                        )
+                        RecognizeButton(
+                            parsing = parsing,
+                            onClick = { recognize() },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 14.dp),
                         )
                     }
-                // 地址栏：教务站的入口各校区/各年级不一样，允许直接输入或粘贴网址打开。
-                ImportAddressBar(
-                    value = addressText,
-                    onValueChange = { addressText = it },
-                    onGo = { loadFromAddress() },
-                    onFocus = { addressFocused = it },
-                    modifier = Modifier.weight(1f),
-                )
                 }
             }
         },
-        bottomBar = {
-            ImportBottomBar(
-                parsing = parsing,
-                // 收藏钮的实心/空心状态跟着地址栏走（地址栏与网页 URL 双向同步）。
-                favorited = addressText.startsWith("http") && favorites.any {
-                    it.substringBefore('#').trimEnd('/') ==
-                        addressText.substringBefore('#').trimEnd('/')
-                },
-                canGoBack = webCanGoBack,
-                onBack = { goBackInPage() },
-                onReload = { reloadPage() },
-                onRecognize = { recognize() },
-                onToggleFavorite = { toggleFavorite() },
-                onClearData = { clearData() },
-            )
-        },
     ) { innerPadding ->
-        // 网页直接铺满顶栏与底栏两条分割线之间的区域，不再套圆角描边卡片留白；
-        // 识别成功后直接导入并离开本页，不再叠任何校验页。
+        // 网页铺满顶栏以下的全部区域：底栏没了，网页可视高度多出 70dp，也就不存在
+        // 「底栏两条分割线」这回事了。Android 的导航条由 WebView 自己画在下面（浏览器习惯），
+        // 不再单独留一条白边。识别成功后直接导入并离开本页，不叠任何校验页。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(
-                    top = innerPadding.calculateTopPadding(),
-                    bottom = innerPadding.calculateBottomPadding(),
-                ),
+                .padding(top = innerPadding.calculateTopPadding()),
         ) {
             AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -597,7 +569,6 @@ fun ImportScreen(
                                         url: String?,
                                         isReload: Boolean
                                     ) {
-                                        webCanGoBack = view?.canGoBack() == true
                                         val target = url.orEmpty()
                                         // 地址栏跟着网页走；用户正在输入时不动他的光标和内容。
                                         if (!addressFocused && target.startsWith("http")) {
@@ -662,11 +633,6 @@ fun ImportScreen(
                                         // 修 WebVPN 裸路径：页面 JS 拼的请求/跳转地址改回包裹路径。
                                         // 必须在事件触发前（页面加载完）打上，验证码发送/提交才走得通。
                                         view?.evaluateJavascript(WEBVPN_AJAX_PATCH_JS, null)
-                                        // 每加载完一页就把 Cookie 落盘，掉线重进还能免登录。
-                                        runCatching {
-                                            JwSessionStore.save(ctx, CookieManager.getInstance())
-                                            CookieManager.getInstance().flush()
-                                        }
                                         val target = url.orEmpty()
                                         // 二次认证页正文基本是空的（要企业微信动态码），
                                         // 不给提示的话用户只会看到一片空白，以为卡死。
@@ -712,58 +678,37 @@ fun ImportScreen(
                                     android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                                 if (dbg) WebView.setWebContentsDebuggingEnabled(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                // 恢复上次落盘的 Cookie：登录态还在就免登录，
-                                // 失效则停在 WebVPN 登录页，再用记住的账号密码自动填回。
-                                JwSessionStore.restore(ctx, CookieManager.getInstance())
-                                loadUrl(JW_LOGIN_URL)
+                                // 进入时先把登录数据清干净再加载：上次进程被杀、onDispose 没走到，
+                                // 也不会带着旧 Cookie / 旧账号进来，一律从干净的登录页开始。
+                                clearLoginData {
+                                    // 自定义入口：有上次手动输入的地址就直接回填加载，没有则空页。
+                                    if (startUrl.isNotBlank()) loadUrl(startUrl)
+                                }
                                 webView = this
                             }
                         },
                     )
-
-            // 收藏列表浮在网页上面：它是浮层不是顶栏的一部分，网页不会被挤下去。
-            // 地址栏一聚焦就摊开，点任意空白处或选中一条即收起。
-            if (addressFocused && favorites.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(1f)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { focusManager.clearFocus() },
-                )
-                FavoriteList(
-                    urls = favorites,
-                    onOpen = { url -> openFavorite(url) },
-                    onRemove = { url ->
-                        JwFavoriteStore.toggle(context, url)
-                        favorites = JwFavoriteStore.list(context)
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .zIndex(2f),
-                )
-            }
         }
     }
 }
 
 /**
- * 导入页顶部的地址栏：白底胶囊 + 细描边，左边地球图标，右边「前往」。
+ * 导入页顶部的地址栏：和学校搜索页的搜索框同一套样式——中性浅灰底 46dp 圆角矩形（12dp），不加描边。
  *
  * 只做一件事——把用户手输/粘贴的网址交给 WebView 打开，
  * 不做搜索、不补全历史；网址与页面双向同步的逻辑在 [ImportScreen] 里。
+ * 右侧的「前往」只在有内容时出现；清空钮在 [showClear] 为 true 时出现（有文字或有记录）。
  */
 @Composable
 private fun ImportAddressBar(
     value: String,
     onValueChange: (String) -> Unit,
     onGo: () -> Unit,
+    onClear: () -> Unit,
+    showClear: Boolean,
     onFocus: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     // 打开网址后主动收焦点：否则输入框一直「正在编辑」，网页自己跳转时地址栏就不会跟着更新。
@@ -775,35 +720,28 @@ private fun ImportAddressBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 4.dp, end = 12.dp)
-            .padding(bottom = 8.dp)
-            .height(40.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(Color.White)
-            .border(
-                width = 1.dp,
-                color = if (focused) InteractionInk else Divider,
-                shape = RoundedCornerShape(percent = 50),
-            )
-            .padding(start = 13.dp, end = 5.dp),
+            // 左右留白由外面的顶栏 Row 统一给，这里不再自带边距。
+            .height(46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            // 灰底代替白底 + 描边：边界交给底色，页面上少一层线。
+            .background(InteractionPale),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Spacer(Modifier.width(12.dp))
         Icon(
             imageVector = Icons.Outlined.Language,
             contentDescription = null,
             tint = TextSecondary,
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(8.dp))
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
-            textStyle = MaterialTheme.typography.bodySmall.copy(
-                color = TextPrimary,
-                fontSize = 12.5.sp,
-            ),
-            cursorBrush = SolidColor(InteractionInk),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+            // 光标用 App 的区别色蓝，和其它输入框一致。
+            cursorBrush = SolidColor(Accent),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Go,
@@ -811,18 +749,15 @@ private fun ImportAddressBar(
             keyboardActions = KeyboardActions(onGo = { go() }),
             modifier = Modifier
                 .weight(1f)
-                .onFocusChanged {
-                    focused = it.isFocused
-                    onFocus(it.isFocused)
-                },
+                .onFocusChanged { onFocus(it.isFocused) },
             decorationBox = { inner ->
+                // 占位符要和内层输入框一起画，否则空值时连光标都没了。
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) {
                         Text(
                             text = "输入教务系统网址",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 12.5.sp,
-                            color = TextSecondary.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
                             maxLines = 1,
                         )
                     }
@@ -830,223 +765,64 @@ private fun ImportAddressBar(
                 }
             },
         )
-        Spacer(Modifier.width(8.dp))
-        Surface(
-            onClick = { go() },
-            shape = RoundedCornerShape(percent = 50),
-            color = InteractionInk,
-            contentColor = Color.White,
-        ) {
-            Text(
-                text = "前往",
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-            )
+        // 清空钮的显示条件放宽成「有文字 或有记住的地址」：后者保证在地址栏已经空掉、
+        // 但记录还在的情况下（比如上次的页面没加载成功），仍然有入口把记录清掉。
+        if (showClear) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .clickable { onClear() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "清空网址",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
+        if (value.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .clickable { go() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                    contentDescription = "前往",
+                    tint = Accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
     }
 }
 
 /**
- * 地址栏下方摊开的收藏列表：白底圆角卡片，一条一行，最多 [JwFavoriteStore.MAX] 条。
+ * 右上角的白色「识别」胶囊：和设置页子页右上那颗动作胶囊同一族（[PillButton] 白底黑字 + 轻投影）。
  *
- * 它是浮层（由调用方叠在网页上方），不占布局高度，网页不会被挤下去。
- * 左侧显示去掉协议的地址（完整 URL 挤不下），右侧实心书签点一下取消收藏。
+ * 识别中按钮压暗并换成「识别中」，避免重复点；不用转圈——胶囊太小，转圈会把文字挤没。
  */
 @Composable
-private fun FavoriteList(
-    urls: List<String>,
-    onOpen: (String) -> Unit,
-    onRemove: (String) -> Unit,
+private fun RecognizeButton(
+    parsing: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, Divider),
-        shadowElevation = 6.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .padding(top = 2.dp, bottom = 8.dp),
-    ) {
-        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-            urls.forEach { url ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpen(url) }
-                        .padding(start = 9.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Language,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(9.dp))
-                    Text(
-                        text = url.removePrefix("https://").removePrefix("http://").trimEnd('/'),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 12.sp,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable { onRemove(url) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Bookmark,
-                            contentDescription = "取消收藏",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
+    PillButton(
+        text = if (parsing) "识别中" else "识别",
+        container = Color.White,
+        content = InteractionInk,
+        border = null,
+        onClick = onClick,
+        enabled = !parsing,
+        shadowElevation = 2.dp,
+        modifier = modifier,
+    )
 }
 
-/** 底部工具栏：返回 / 刷新 / 识别导课（主操作）/ 收藏网址 / 清除数据。 */
-@Composable
-private fun ImportBottomBar(
-    parsing: Boolean,
-    favorited: Boolean,
-    canGoBack: Boolean,
-    onBack: () -> Unit,
-    onReload: () -> Unit,
-    onRecognize: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onClearData: () -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 8.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 2.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarAction(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                label = "返回",
-                enabled = canGoBack,
-                onClick = onBack,
-            )
-            BarAction(
-                icon = Icons.Filled.Autorenew,
-                label = "刷新",
-                onClick = onReload,
-            )
-            PrimaryAction(parsing = parsing, onClick = onRecognize)
-            BarAction(
-                icon = if (favorited) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                label = if (favorited) "已收藏" else "收藏",
-                active = favorited,
-                onClick = onToggleFavorite,
-            )
-            BarAction(
-                icon = Icons.Outlined.DeleteSweep,
-                label = "清除数据",
-                onClick = onClearData,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RowScope.BarAction(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    active: Boolean = false,
-    enabled: Boolean = true,
-) {
-    val tint = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-        active -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp, horizontal = 1.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            modifier = Modifier.size(20.dp),
-            tint = tint,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
-            color = tint,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            lineHeight = 12.sp,
-        )
-    }
-}
-
-@Composable
-private fun RowScope.PrimaryAction(
-    parsing: Boolean,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.weight(1f),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
-                .clickable(enabled = !parsing, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (parsing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.DocumentScanner,
-                    contentDescription = "识别导课",
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                )
-            }
-        }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = "识别导课",
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            lineHeight = 12.sp,
-        )
-    }
-}
