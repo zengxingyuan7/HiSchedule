@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
 /**
- * 创建新学期面板：底部弹出，左「学年」右「学期」两列滚轮分开挑。
+ * 新建课表面板：底部弹出，左「学年」右「学期」两列滚轮分开挑。
  *
  * 学年列选项多、学期列只有两档，拆开两列各管各的，改学期时不用滚过长串学年。
  *
@@ -57,7 +57,7 @@ internal fun CreateSemesterSheet(
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
         ) {
             SheetHeader(
-                title = "选择学期",
+                title = "新建课表",
                 confirmText = "创建",
                 onCancel = onDismiss,
                 onConfirm = { onCreate(picked.name, picked.startDate) },

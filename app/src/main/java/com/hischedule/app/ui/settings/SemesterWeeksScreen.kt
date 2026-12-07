@@ -37,7 +37,7 @@ import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
 /**
- * 教学周数：单列滚轮选 1..[MAX_SEMESTER_WEEKS]，确认后写回当前学期。
+ * 教学周数：单列滚轮选 1..[MAX_SEMESTER_WEEKS]，确认后写回当前课表。
  *
  * 与「开学日期」同一套版式（大号预览 + 滚轮 + 黑胶囊确认）：
  * 这两个值一起决定「今天是第几周」，放在相邻的两个入口里，操作手感也该一致。
@@ -68,7 +68,7 @@ private fun SemesterWeeksContent(
         PageTopBar(
             title = "教学周数",
             onBack = onBack,
-            // 与「开学日期」页、学期管理页同一颗顶栏白胶囊。
+            // 与「开学日期」页、课表管理页同一颗顶栏白胶囊。
             actionText = "保存",
             actionEnabled = semester != null,
             onAction = {
@@ -86,7 +86,7 @@ private fun SemesterWeeksContent(
         ) {
             // 与开学日页一致：卡片顶到顶栏下方定距处起排，两页翻动时卡片顶边不动。
             Spacer(Modifier.height(SettingsStyle.FirstCardGap))
-            // 与「开学日期」页同构：一张白卡收住「学期总周数 + 滚轮 + 说明」。
+            // 与「开学日期」页同构：一张白卡收住「课表总周数 + 滚轮 + 说明」。
             Surface(
                 shape = RoundedCornerShape(SettingsStyle.CardCorner),
                 color = Color.White,
@@ -101,7 +101,7 @@ private fun SemesterWeeksContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "这个学期一共安排",
+                        text = "这张课表一共安排",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                     )
@@ -127,7 +127,7 @@ private fun SemesterWeeksContent(
                     Spacer(Modifier.height(22.dp))
 
                     Text(
-                        text = "选择${semester?.name ?: "当前学期"}的教学周数",
+                        text = "选择${semester?.name ?: "当前课表"}的教学周数",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary,
                         modifier = Modifier

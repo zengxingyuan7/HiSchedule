@@ -39,7 +39,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * 开学日期：三列可手势滑动的滚轮选年月日，选完实时预览当前教学周数，确认后写回当前学期。
+ * 开学日期：三列可手势滑动的滚轮选年月日，选完实时预览当前教学周数，确认后写回当前课表。
  */
 @Composable
 fun StartDateScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
@@ -66,7 +66,7 @@ private fun StartDateContent(
     if (day > daysInMonth) day = daysInMonth
     val selected = LocalDate.of(year, month, day)
     // 固定年份范围，滚轮只滚动不改列表，避免选一年后列表重排把选中项跳回中间。
-    // 前后各 10 年，与「创建学期」「学期设置」保持一致；滚轮懒加载，列表变长不影响滑动。
+    // 前后各 10 年，与「新建课表」「课表设置」保持一致；滚轮懒加载，列表变长不影响滑动。
     val baseYear = LocalDate.now().year
     val years = remember(baseYear) { (baseYear - 10..baseYear + 10).toList() }
     val yearIndex = (year - years.first()).coerceIn(years.indices)
@@ -77,7 +77,7 @@ private fun StartDateContent(
         PageTopBar(
             title = "开学日期",
             onBack = onBack,
-            // 保存收进顶栏右侧的白胶囊：和学期管理页的「管理 / 完成」同一颗，
+            // 保存收进顶栏右侧的白胶囊：和课表管理页的「管理 / 完成」同一颗，
             // 页面主体就只剩一张卡，不再有一块压在页底、和卡片争注意力的按钮。
             actionText = "保存",
             actionEnabled = semester != null,
@@ -141,7 +141,7 @@ private fun StartDateContent(
                     Spacer(Modifier.height(22.dp))
 
                     Text(
-                        text = "选择${semester?.name ?: "当前学期"}的开学日期",
+                        text = "选择${semester?.name ?: "当前课表"}的开学日期",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary,
                         modifier = Modifier
