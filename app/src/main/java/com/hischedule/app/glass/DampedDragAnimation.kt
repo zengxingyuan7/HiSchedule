@@ -23,7 +23,11 @@ class DampedDragAnimation(
     val valueRange: ClosedRange<Float>,
     val visibilityThreshold: Float,
     val initialScale: Float,
-    val pressedScale: Float,
+    // 横纵拆成两个值，是因为透镜的长宽增长量不对称：横向按「一格宽 + 固定 dp」算，
+    // 纵向按「水滴高 + 上下各溢出 4dp」算，两者不是同一个倍数。
+    // （不是「只纵向放大」——透镜横向也会变宽，具体数值见 LiquidBottomTabs 里的说明。）
+    val pressedScaleX: Float,
+    val pressedScaleY: Float = pressedScaleX,
     val onDragStarted: DampedDragAnimation.(position: Offset) -> Unit,
     val onDragStopped: DampedDragAnimation.() -> Unit,
     val onDrag: DampedDragAnimation.(size: IntSize, dragAmount: Offset) -> Unit,
@@ -86,8 +90,8 @@ class DampedDragAnimation(
         velocityTracker.resetTracking()
         animationScope.launch {
             launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
-            launch { scaleXAnimation.animateTo(pressedScale, scaleXAnimationSpec) }
-            launch { scaleYAnimation.animateTo(pressedScale, scaleYAnimationSpec) }
+            launch { scaleXAnimation.animateTo(pressedScaleX, scaleXAnimationSpec) }
+            launch { scaleYAnimation.animateTo(pressedScaleY, scaleYAnimationSpec) }
         }
     }
 

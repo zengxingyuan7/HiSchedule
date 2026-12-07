@@ -31,9 +31,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 
-/** 按住水滴时的最大缩放（随按压进度 0~1 插值）；是否生效由每个格子按与水滴的重叠率决定。 */
+/** 按住水滴时的图标缩放（随按压进度插值）；所有格子同步，不随水滴位置变化。 */
 internal val LocalLiquidBottomTabScale =
     staticCompositionLocalOf { { 1f } }
 
@@ -96,9 +95,11 @@ fun RowScope.LiquidBottomTab(
                 // 触发图层更新，而 draw 阶段读取一定能重绘。
                 .onGloballyPositioned { coords = it }
                 .drawWithContent {
-                    // 只有被水滴压住的格子才放大：覆盖率做插值。此前是全局缩放——
-                    // 按住任意位置三个图标一起变大（用户反馈）。
-                    val s = lerp(1f, pressedScale(), coverage.value)
+                    // 图标只跟「按压进度」缩放，**不乘覆盖率**。
+                    // 之前是 lerp(1f, pressedScale(), coverage)：覆盖率随水滴位置逐帧变化，
+                    // 水滴一移动，每格图标就被拽着 1 → 1.18 → 1 来回鼓，看起来像一直在变大小
+                    // （用户反馈）。覆盖率只用来决定「染黑多少」，不该再参与尺寸。
+                    val s = pressedScale()
                     if (s != 1f) {
                         scale(s, s) { this@drawWithContent.drawContent() }
                     } else {
