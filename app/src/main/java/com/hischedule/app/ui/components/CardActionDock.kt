@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.AppBackground
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionInk
 
@@ -64,7 +65,7 @@ fun CardActionDock(
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(SettingsStyle.CardCorner),
-            color = Color.White,
+            color = AppSurface,
             contentColor = InteractionInk,
             border = BorderStroke(1.dp, Divider),
             modifier = Modifier

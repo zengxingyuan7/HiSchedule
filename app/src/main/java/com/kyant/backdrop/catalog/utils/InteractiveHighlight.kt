@@ -1,4 +1,4 @@
-package com.hischedule.app.glass
+package com.kyant.backdrop.catalog.utils
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -21,9 +21,7 @@ import kotlinx.coroutines.launch
 
 class InteractiveHighlight(
     val animationScope: CoroutineScope,
-    val position: (size: Size, offset: Offset) -> Offset = { _, offset -> offset },
-    /** 按压光斑颜色：跟 dock 强调色一致，黑玻璃上的「变色」才看得出来。 */
-    private val glowColor: Color = Color.White,
+    val position: (size: Size, offset: Offset) -> Offset = { _, offset -> offset }
 ) {
 
     private val pressProgressAnimationSpec =
@@ -61,28 +59,18 @@ half4 main(float2 coord) {
 
     val modifier: Modifier =
         Modifier.drawWithContent {
-            // 必须先画内层内容（玻璃本体），光斑再叠上去；
-            // 反过来写的话光斑会被玻璃表面整片盖住，表现就是「按下去一点反应都没有」。
-            drawContent()
-
             val progress = pressProgressAnimation.value
             if (progress > 0f) {
                 if (shader != null) {
-                    // 只留一层极淡的整体提亮，主要靠跟着手指走的光斑；
-                    // 之前整块 0.1 白会把黑玻璃糊成灰色，看起来像蒙了雾。
                     drawRect(
-                        glowColor.copy(alpha = 0.03f * progress),
+                        Color.White.copy(0.08f * progress),
                         blendMode = BlendMode.Plus
                     )
                     shader.apply {
                         val position = position(size, positionAnimation.value)
                         setFloatUniform("size", size.width, size.height)
-                        setColorUniform("color", glowColor.copy(alpha = 0.28f * progress))
-                        // 半径 minDimension*0.85：0.55 时被水滴本体盖住大半、只剩薄薄一圈
-                        // 弱光等于看不见（用户反馈）；1.1 时亮核太大、按在两图标中间把
-                        // 两边各洗白一半。0.85 折中——光斑露出一圈可感知的亮，衰减到相邻
-                        // 图标处已比较弱。
-                        setFloatUniform("radius", size.minDimension * 0.85f)
+                        setColorUniform("color", Color.White.copy(0.15f * progress))
+                        setFloatUniform("radius", size.minDimension * 1.5f)
                         setFloatUniform(
                             "position",
                             position.x.fastCoerceIn(0f, size.width),
@@ -95,11 +83,13 @@ half4 main(float2 coord) {
                     )
                 } else {
                     drawRect(
-                        glowColor.copy(alpha = 0.3f * progress),
+                        Color.White.copy(0.25f * progress),
                         blendMode = BlendMode.Plus
                     )
                 }
             }
+
+            drawContent()
         }
 
     val gestureModifier: Modifier =

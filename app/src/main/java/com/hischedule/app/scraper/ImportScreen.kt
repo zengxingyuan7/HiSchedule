@@ -60,10 +60,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.components.PillButton
+import com.hischedule.app.ui.components.LiquidActionButton
 import com.hischedule.app.ui.components.RoundBackButton
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.MenuOverlayFill
 import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -804,7 +805,12 @@ private fun ImportAddressBar(
 }
 
 /**
- * 右上角的白色「识别」胶囊：和设置页子页右上那颗动作胶囊同一族（[PillButton] 白底黑字 + 轻投影）。
+ * 右上角的「识别」胶囊：与各页顶栏同一套液态玻璃（[LiquidActionButton]）——
+ * vibrancy + blur(2dp) + lens(12dp, 24dp) + 库默认高光/阴影 + 4dp 按压缩放 + 跟手光斑。
+ *
+ * 唯一与纯玻璃不同的是给了一层偏白的表面：这颗按钮浮在网页上面，
+ * 网页底色不可控，完全透明的玻璃配黑字在深色页面上会看不见。
+ * 白表面留一点透（0.86），底下的网页仍能隐约透上来，玻璃感还在。
  *
  * 识别中按钮压暗并换成「识别中」，避免重复点；不用转圈——胶囊太小，转圈会把文字挤没。
  */
@@ -814,14 +820,12 @@ private fun RecognizeButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    PillButton(
+    LiquidActionButton(
         text = if (parsing) "识别中" else "识别",
-        container = Color.White,
-        content = InteractionInk,
-        border = null,
         onClick = onClick,
         enabled = !parsing,
-        shadowElevation = 2.dp,
+        surfaceColor = MenuOverlayFill,
+        contentColor = InteractionInk,
         modifier = modifier,
     )
 }

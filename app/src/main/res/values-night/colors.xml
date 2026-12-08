@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与 DarkAppColors.background 对齐：冷启动到首帧之间不闪浅色。 -->
+    <color name="app_background">#FF111317</color>
+</resources>

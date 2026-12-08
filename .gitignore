@@ -9,6 +9,7 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+/backdrop/build
 /captures
 .externalNativeBuild
 .cxx
@@ -19,6 +20,9 @@ local.properties
 
 # 工作区本地数据
 .workbuddy/
+
+# 素材生成目录（临时产物，不入库）
+/generated-images/
 # IDE（Android Studio 会自己重建）
 .idea/
 hi-schedule.jks

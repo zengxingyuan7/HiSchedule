@@ -33,6 +33,7 @@ import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -89,7 +90,7 @@ private fun SemesterWeeksContent(
             // 与「开学日期」页同构：一张白卡收住「课表总周数 + 滚轮 + 说明」。
             Surface(
                 shape = RoundedCornerShape(SettingsStyle.CardCorner),
-                color = Color.White,
+                color = AppSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SettingsStyle.ScreenPadding),

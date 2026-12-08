@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -62,7 +63,7 @@ fun ReleaseNotes(
                             modifier = Modifier.width(12.dp),
                         )
                         Text(
-                            text = inlineStyled(block.text),
+                            text = inlineStyled(block.text, TextPrimary, SurfaceLow),
                             fontSize = fontSize,
                             lineHeight = lineHeight,
                             color = TextSecondary,
@@ -72,7 +73,7 @@ fun ReleaseNotes(
                 is NoteBlock.Paragraph -> {
                     if (index > 0) Spacer(Modifier.height(8.dp))
                     Text(
-                        text = inlineStyled(block.text),
+                        text = inlineStyled(block.text, TextPrimary, SurfaceLow),
                         fontSize = fontSize,
                         lineHeight = lineHeight,
                         color = TextSecondary,
@@ -117,21 +118,25 @@ private fun parseNoteBlocks(notes: String): List<NoteBlock> = buildList {
  */
 private val INLINE_TOKEN = Regex("""\*\*(.+?)\*\*|`([^`]+)`""")
 
-private fun inlineStyled(raw: String): AnnotatedString = buildAnnotatedString {
+private fun inlineStyled(
+    raw: String,
+    ink: Color,
+    codeBackground: Color,
+): AnnotatedString = buildAnnotatedString {
     var cursor = 0
     for (match in INLINE_TOKEN.findAll(raw)) {
         if (match.range.first > cursor) append(raw.substring(cursor, match.range.first))
         val bold = match.groupValues[1]
         if (bold.isNotEmpty()) {
-            withStyle(SpanStyle(color = TextPrimary, fontWeight = FontWeight.SemiBold)) {
+            withStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold)) {
                 append(bold)
             }
         } else {
             withStyle(
                 SpanStyle(
-                    color = TextPrimary,
+                    color = ink,
                     fontFamily = FontFamily.Monospace,
-                    background = SurfaceLow,
+                    background = codeBackground,
                 )
             ) {
                 append(match.groupValues[2])

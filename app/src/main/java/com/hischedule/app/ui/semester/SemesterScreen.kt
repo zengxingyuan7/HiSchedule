@@ -62,8 +62,10 @@ import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
@@ -202,7 +204,7 @@ fun SemesterScreen(
         Dialog(onDismissRequest = { pendingDelete = null }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White,
+                color = AppSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
@@ -256,7 +258,7 @@ fun SemesterScreen(
                             },
                             shape = RoundedCornerShape(percent = 50),
                             color = MaterialTheme.colorScheme.error,
-                            contentColor = Color.White,
+                            contentColor = MaterialTheme.colorScheme.onError,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(
@@ -307,7 +309,7 @@ fun SemesterScreen(
         Dialog(onDismissRequest = { existingSemesterName = null }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White,
+                color = AppSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
@@ -336,7 +338,7 @@ fun SemesterScreen(
                         onClick = { existingSemesterName = null },
                         shape = RoundedCornerShape(percent = 50),
                         color = InteractionInk,
-                        contentColor = Color.White,
+                        contentColor = OnInteractionInk,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
@@ -382,7 +384,7 @@ private fun SemesterSettingsDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
+            color = AppSurface,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
@@ -459,7 +461,7 @@ private fun SemesterSettingsDialog(
                         onClick = { onSave(pickDate, pickWeeks) },
                         shape = RoundedCornerShape(percent = 50),
                         color = InteractionInk,
-                        contentColor = Color.White,
+                        contentColor = OnInteractionInk,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(
@@ -550,7 +552,7 @@ private fun SemesterRow(
             modifier = Modifier
                 .size(CardActionSize)
                 .clip(RoundedCornerShape(percent = 50))
-                .background(Color.White)
+                .background(AppSurface)
                 .border(1.dp, actionColor, RoundedCornerShape(percent = 50))
                 .clickable(onClick = if (deleting) onDelete else onEditSettings),
             contentAlignment = Alignment.Center,
@@ -582,7 +584,7 @@ private fun CurrentSemesterBadge() {
             // 把当前学期那行（连同卡片）顶高 4dp。显式给一行紧的行高，和其它行齐平。
             lineHeight = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = Color.White,
+            color = AppSurface,
         )
     }
 }
@@ -590,8 +592,9 @@ private fun CurrentSemesterBadge() {
 /** 行最小高度：16sp 标题 + 11sp 副信息 + 上下各 12dp，够两行字站稳。 */
 private val SemesterRowMinHeight = 62.dp
 
-/** 卡片里的黑：标题、当前标记、圆钮描边共用，和全局 ink 同值。 */
-private val CardInk = Color(0xFF17191D)
+/** 卡片里的重色：标题、当前标记、圆钮描边共用，和全局 ink 同值。 */
+private val CardInk: Color
+    @Composable get() = InteractionInk
 
 /** 行尾圆钮的直径与图标尺寸。 */
 private val CardActionSize = 32.dp

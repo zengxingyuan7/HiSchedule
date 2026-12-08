@@ -1,29 +1,28 @@
 package com.hischedule.app.ui.week
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -34,7 +33,6 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,20 +42,17 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.automirrored.outlined.Reply
-import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +62,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -95,18 +91,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -121,6 +122,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -139,6 +141,7 @@ import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.shortLocation
+import com.hischedule.app.glass.liquidPressTransform
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.CourseDetailSheet
@@ -151,13 +154,25 @@ import com.hischedule.app.ui.components.sortCoursesForDetail
 import com.hischedule.app.ui.DOCK_BOTTOM_MARGIN
 import com.hischedule.app.ui.DOCK_HEIGHT
 import com.hischedule.app.ui.LocalTabVisible
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.DimmedCourseTone
 import com.hischedule.app.ui.theme.CourseTones
+import com.hischedule.app.ui.theme.IdleCell
+import com.hischedule.app.ui.theme.LightAppColors
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.theme.TopScrim
 import com.hischedule.app.ui.theme.courseToneMap
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.catalog.utils.InteractiveHighlight
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -172,6 +187,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import java.time.LocalDate
 
@@ -179,8 +195,15 @@ private const val PICKER_COLUMNS = 5
 private val CELL_HEIGHT = 62.dp
 private val TIME_COLUMN_WIDTH = 44.dp
 
+/**
+ * 周标题反白 / 顶部灰幕的滚动阈值：标题在 64dp 顶栏里垂直居中，
+ * 滚过 16dp 时表头已经顶到文字下沿。两个组件共用同一个值，颜色和灰幕才会同步。
+ */
+private val TitleOverlapThreshold = 16.dp
+
 /** 周次格子未选中的底色：和添加课程页的周次面板同一个浅灰。 */
-private val PickerCellIdle = Color(0xFFF3F4F6)
+private val PickerCellIdle: Color
+    @Composable get() = IdleCell
 
 private val WEEKDAYS = listOf("一", "二", "三", "四", "五", "六", "日")
 
@@ -195,21 +218,42 @@ private fun periodTimeStyle(): TextStyle =
     MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp)
 
 /**
- * 课表页整页纯白：不做整页浅灰底 + 每列再铺一层近白竖条的两层底色——
- * 两层白差一两个色阶，看起来就是「有的地方白、有的地方灰」。
- * 列与列之间只靠虚线分隔，和纸质课表一样。
+ * 列与列之间只靠虚线分隔，和纸质课表一样。虚线颜色由绘制调用方传入：
+ * 屏幕上取主题分割线，分享图片固定取浅色（导出图始终白底）。
  */
-private val GridDividerLine = Color(0xFFEBEBEE)
 /** 分隔虚线的画笔复用一份：原来每帧每列都新建一个，切周重绘时白白分配几十个对象。 */
 private val DividerDash = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))
+
+/**
+ * 课表页与 dock 之间唯一的一条连线：dock 左端那颗「切换周次」被点时，把这次点击
+ * 转发给课表页去开周次面板。
+ *
+ * 为什么周次面板的开关状态不提升到 AppRoot：它是 `weekSheetVisible` 这个纯 UI 状态，
+ * 提到 AppRoot 意味着面板一开一关 AppRoot 整个函数体（Scaffold / NavHost / dock /
+ * 两个 tab 页）都要重组一遍。方向反过来就成了：状态留在课表页，dock 只拿一个回调。
+ *
+ * 用普通 var 而不是 mutableStateOf：dock 只在手指抬起那一刻读它，
+ * 写它不该让任何一方重组。
+ */
+class WeekDockBridge {
+    /** dock 左端「切换周次」的点击去向。课表页组合时把它指向自己的周次面板。 */
+    var openWeekPicker: () -> Unit = {}
+
+    /**
+     * 同一颗钮的长按去向：回到当前教学周。
+     *
+     * 两个动作共用一颗钮是因为它们本来就互为镜像——「切周」是离开本周，「回本周」是回到本周；
+     * 后者低频到不值得单独占一格，也不值得再占顶栏一颗圆钮。
+     */
+    var backToThisWeek: () -> Unit = {}
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeekScreen(
     vm: ScheduleViewModel,
-    onImport: () -> Unit = {},
+    weekDock: WeekDockBridge,
     onOpenSemester: () -> Unit = {},
-    onOpenAddCourse: () -> Unit = {},
     onEditCourse: (Course) -> Unit = {},
 ) {
     val courses by vm.courses.collectAsState()
@@ -287,7 +331,7 @@ fun WeekScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.White),
+                .background(AppSurface),
         )
         return
     }
@@ -298,6 +342,9 @@ fun WeekScreen(
         pageCount = { totalWeeks },
     )
     val scope = rememberCoroutineScope()
+    // 顶栏「更多」的按压状态由这里持有：按钮自己用它做形变，下面的灰幕用同一个实例
+    // 把挖的洞跟着按钮一起偏移，洞边才不会在拖动时露出来。
+    val moreHighlight = remember(scope) { InteractiveHighlight(scope) }
     // 当前周不要在顶层直接读 currentPage：它每跨过半页就变一次，顶层读会让整个
     // WeekScreen（含 pager 与所有已组合的页）重新组合一遍，手指刚滑到一半就掉帧。
     // 改成派生值，谁需要谁在很小的范围里读。
@@ -320,6 +367,19 @@ fun WeekScreen(
         if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
     }
 
+    // dock 左端那颗「切换周次」点下来就开这张面板。只登记一次：面板的显隐仍是本页的
+    // remember 状态，dock 那边只是拿到一个「去开面板」的动作，不持有任何周次状态。
+    LaunchedEffect(Unit) {
+        weekDock.openWeekPicker = { weekSheetVisible = true }
+    }
+    // 长按那颗钮回本周。这里不能和上面合并成 LaunchedEffect(Unit)：todayWeek 在冷启动时
+    // 还是 null（学期没读出来），动作要是那时候就登记死，之后永远跳不动。
+    // 它一天才变一次、学期换了才变，重启键的开销可以忽略。已经在当周时 goToWeek 会自己
+    // 判空（target == currentPage 就不滚），长按等于无事发生，不用另加守卫。
+    LaunchedEffect(todayWeek, totalWeeks) {
+        weekDock.backToThisWeek = { todayWeek?.let(goToWeek) }
+    }
+
     // ── 课表 JSON 分享 / 导入 ──────────────────────────────────────────────
     // 导出走系统「另存为」面板（CreateDocument），用户自己挑存到哪——
     // 既能存本机也能存到网盘，比 FileProvider + ACTION_SEND 少一套 paths.xml 配置。
@@ -328,7 +388,6 @@ fun WeekScreen(
     // 有些文件管理器会把 .json 标成普通文本，只认 application/json 会灰掉选不了。
     val context = LocalContext.current
     var pendingExportJson by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var shareMenuExpanded by remember { mutableStateOf(false) }
     val exportJsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
@@ -341,22 +400,6 @@ fun WeekScreen(
                 } ?: error("无法写入所选位置")
             }.onFailure {
                 vm.postMessage("导出失败：${it.message ?: "无法写入所选位置"}")
-            }
-        }
-    }
-    val importJsonLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    stream.readBytes().toString(Charsets.UTF_8)
-                } ?: error("读不到文件内容")
-            }.onSuccess { text ->
-                vm.importScheduleJson(text)
-            }.onFailure {
-                vm.postMessage("导入失败：读不到文件内容")
             }
         }
     }
@@ -437,7 +480,10 @@ fun WeekScreen(
             }
         }
     }
-    val toneMap = remember(courses) { courseToneMap(courses.sortedBy { it.id }.map { it.name }) }
+    val currentCourseTones = CourseTones
+    val toneMap = remember(courses, currentCourseTones) {
+        courseToneMap(courses.sortedBy { it.id }.map { it.name }, currentCourseTones)
+    }
     // 所有 Pager 页共用一个 TextMeasurer：同一门课的名字/教室在不同周其实是同一段文字，
     // 共享后排版结果能跨页命中缓存。每页各建一个的话，滑进新页那一帧要重新排全部文字，
     // 那正是翻周掉帧的主要来源。这里只换缓存归属，不改文字样式与动画。
@@ -467,6 +513,7 @@ fun WeekScreen(
     var savingImage by remember { mutableStateOf(false) }
     val fontResolver = LocalFontFamilyResolver.current
     // 样式在组合阶段取好：点击回调不在组合环境里，那里读不到 MaterialTheme。
+    // 颜色固定用浅色一套：导出的 PNG 会发到聊天软件、存进相册，不能跟着系统暗色变暗。
     val imageStyles = WeekImageStyles(
         title = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
         caption = MaterialTheme.typography.labelMedium,
@@ -475,13 +522,20 @@ fun WeekScreen(
         weekday = headerWeekdayStyle,
         month = headerMonthStyle,
         date = headerDateStyle,
-        titleColor = TextPrimary,
-        captionColor = TextSecondary,
-        numberColor = MaterialTheme.colorScheme.onSurface,
-        timeColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        monthColor = MaterialTheme.colorScheme.onSurface,
-        todayTextColor = MaterialTheme.colorScheme.surface,
+        titleColor = LightAppColors.textPrimary,
+        captionColor = LightAppColors.textSecondary,
+        numberColor = LightAppColors.textPrimary,
+        timeColor = LightAppColors.textSecondary,
+        monthColor = LightAppColors.textPrimary,
+        weekdayColor = LightAppColors.textPrimary,
+        dateColor = LightAppColors.textSecondary,
+        todayTextColor = Color.White,
+        dividerColor = Color(0xFFEBEBEE),
     )
+    // 课程色同样固定浅色一套：深色课程块画在白底导出图上会糊成一团。
+    val exportToneMap = remember(courses) {
+        courseToneMap(courses.sortedBy { it.id }.map { it.name }, LightAppColors.courseTones)
+    }
     // 现画一张再弹预览：画的就是手指停住的这一页，不是今天所在的周。
     val shareWeekImage: () -> Unit = {
         val week = selectedWeekState.value
@@ -493,7 +547,7 @@ fun WeekScreen(
                 today = today,
                 semesterName = semester?.name,
                 coursesByDay = data?.byDay.orEmpty(),
-                toneMap = toneMap,
+                toneMap = exportToneMap,
                 periodTimes = periodTimes,
                 periodCount = periodCount,
             ),
@@ -542,12 +596,45 @@ fun WeekScreen(
     // 既不会被 dock 挡住，也不会被多留的空白顶得高高悬在 dock 上面。
     val bottomSpacer = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
         DOCK_BOTTOM_MARGIN + DOCK_HEIGHT
+    // 顶栏 = 状态栏 + 64dp 标题行。滚动区从屏幕顶端开始，表头可以一直滑进状态栏；
+    // 静止时用同高的 Spacer 把表头顶回标题行下方。
+    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarRowHeight = 64.dp
+    val topBarHeight = statusBarHeight + topBarRowHeight
+    // 所有周共享同一个纵向滚动位置：每周网格高度一致（固定节次 + 同一段底部留白），
+    // 翻周时新页天然落在上一周停住的地方。提到 Scaffold 外层是因为顶栏周标题
+    // 也要读这个偏移，用来判断课表有没有滑进文字范围、要不要反白。
+    val gridScrollState = rememberScrollState()
+    // 顶部模糊条的采样源：把课表区域录成一层，模糊条本身画在这层外面采样，
+    // 所以不会采到自己（Popup 里自采自那次的 native 崩溃就是这么来的）。
+    val weekSurface = AppSurface
+    val topBlurBackdrop = rememberLayerBackdrop {
+        // 必须垫一层不透明底色：课表页底色是 Scaffold 画的，不在录制范围里，
+        // 只录内容的话模糊出来的是一层「透明底的虚影」，叠在清晰的原文上几乎看不出来。
+        drawRect(weekSurface)
+        drawContent()
+    }
+    // 这层录制每帧都要把课表区域多画一遍，只在真的需要模糊时才挂上：
+    // 滚起来立刻挂，滚回顶部延迟 220ms 再摘 —— 等模糊条 120ms 的淡出走完，
+    // 不会在回顶的那一刻「啪」一下消失。
+    var topBlurAttached by remember { mutableStateOf(false) }
+    LaunchedEffect(gridScrollState) {
+        snapshotFlow { gridScrollState.value > 0 }
+            .collectLatest { scrolled ->
+                if (scrolled) {
+                    topBlurAttached = true
+                } else {
+                    delay(220)
+                    topBlurAttached = false
+                }
+            }
+    }
 
     Scaffold(
-        // 课表页整页纯白：和课程块、浮层用同一个白，整页是一张白纸，
-        // 不跟随其他页面的 AppBackground（中性白）——课表页的信息密度高，
-        // 底色再压一档会显得整屏发灰。网格列不再铺第二层白，避免「一块白一块灰」。
-        containerColor = Color.White,
+        // 课表页整页用 surface：和课程块、浮层同一档，整页是一张「纸」。
+        // 浅色是纯白、深色是近黑，不跟随其他页面的 AppBackground——信息密度高，
+        // 底色再压一档会显得整屏发沉。网格列不再铺第二层色，避免「一块深一块浅」。
+        containerColor = AppSurface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             // app 自绘顶栏：标题在左、「更多」在右，透明底，不再用 Material TopAppBar。
@@ -563,47 +650,22 @@ fun WeekScreen(
             ) {
                 Box(modifier = Modifier.weight(1f)) {
                     // 标题单独拎成一个 composable：只有它读当前周次，
-                    // 切周时不会牵连课表整页重组。
+                    // 切周时不会牵连课表整页重组。纯展示文字、不再可点、无下拉箭头 ——
+                    // 切周入口现在是 dock 左端那颗圆钮。
                     WeekTitle(
                         week = { selectedWeekState.value },
-                        semesterName = semester?.name,
-                        // 只要建了学期就有周次可切（哪怕一门课都还没加）：
-                        // 空课表也是 20 周的空表，周次面板照样给。
-                        onClick = if (semester != null) {
-                            { weekSheetVisible = true }
-                        } else {
-                            null
-                        },
+                        scrollState = gridScrollState,
                         showWeek = semester != null,
                     )
                 }
-                // 分享：转发式的弯箭头图标，点开弹出「导出为 JSON」选项菜单。
+                // 顶栏右侧只剩一颗「更多」。原来这里还有一颗「回到本周」：它已经并进
+                // dock 左端那颗切周圆钮的长按，不再单独占一格。
                 Box {
-                    RoundIconButton(onClick = { shareMenuExpanded = true }) {
-                        // Material 的 Forward 其实是直箭头；弯钩的 Reply 水平镜像后
-                        // 正是「转发」那种右弯箭头（用户参考图同款）。
-                        Icon(
-                            Icons.AutoMirrored.Outlined.Reply,
-                            contentDescription = "分享课表",
-                            tint = InteractionInk,
-                            modifier = Modifier
-                                .size(RoundButtonIconSize)
-                                .graphicsLayer { scaleX = -1f },
-                        )
-                    }
-                    if (shareMenuExpanded) {
-                        ShareMenuPopup(
-                            onDismiss = { shareMenuExpanded = false },
-                            onShareImage = shareWeekImage,
-                            onExportJson = exportScheduleJson,
-                        )
-                    }
-                }
-                // 两圆之间留 12dp：8dp 时投影会连在一起，看着像一个长条按钮。
-                Spacer(Modifier.width(12.dp))
-                Box {
-                    // 更多操作按钮：与分享、返回同一套白底圆钮。
-                    RoundIconButton(onClick = { menuExpanded = true }) {
+                    // 更多操作按钮：与切周、返回同一套液态玻璃圆钮。
+                    RoundIconButton(
+                        onClick = { menuExpanded = true },
+                        highlight = moreHighlight,
+                    ) {
                         Icon(
                             Icons.Filled.MoreVert,
                             contentDescription = "更多操作",
@@ -611,33 +673,40 @@ fun WeekScreen(
                             modifier = Modifier.size(RoundButtonIconSize),
                         )
                     }
-                    // 自绘下拉菜单：白底圆角浮层 + 纯文字行，不再用 Material DropdownMenu。
+                    // 自绘下拉菜单：分享图片 / 导出 JSON 已从原分享按钮并进来。
                     if (menuExpanded) {
                         WeekMenuPopup(
                             onDismiss = { menuExpanded = false },
                             onOpenSemester = onOpenSemester,
-                            onImport = onImport,
-                            onOpenAddCourse = onOpenAddCourse,
-                            onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                            onShareImage = shareWeekImage,
+                            onExportJson = exportScheduleJson,
                         )
                     }
                 }
             }
         },
-    ) { innerPadding ->
+    ) { _ ->
+        Box(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding()),
+            // 滚动区从屏幕顶端开始，表头可以一直滑进状态栏；
+            // 静止位置由内容里的 topBarHeight Spacer 保证。
+            modifier = Modifier.fillMaxSize(),
         ) {
             // 左右切周用 Pager：页内容提前组合好，滑动时只做整层位移（RenderThread 驱动），
             // 不再像 AnimatedContent 那样在切周瞬间同时组合新旧两份重课表而卡住 UI 线程。
             // 表头放在页内，跟着一起滑，不会出现「课程在动、日期突然跳」的割裂感。
-            Box(modifier = Modifier.weight(1f)) {
-                // 所有周共享同一个纵向滚动位置：每周网格高度一致（固定节次 + 同一段底部
-                // 留白），翻周时新页天然落在上一周停住的地方——拉到下面再翻周不会跳回顶部。
-                // 相邻页在滑动中同时挂着这一个状态，位置也是连续的，不会出现切换瞬间跳动。
-                val gridScrollState = rememberScrollState()
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    // 顶部模糊条的采样层。挂在课表视口这一层，录到的就是屏幕上看得到的
+                    // 那块内容；模糊条是它的兄弟节点，不在录制范围内。
+                    .then(
+                        if (topBlurAttached) Modifier.layerBackdrop(topBlurBackdrop)
+                        else Modifier,
+                    ),
+            ) {
+                // 相邻页在滑动中同时挂着同一个 gridScrollState，位置也是连续的，
+                // 不会出现切换瞬间跳动。
                 // 左右翻到第一周 / 最后一周后继续拉：给一段跟手的橡皮筋位移（松手弹回），
                 // 否则 Pager 在边界是硬夹住的，手指在动、画面不动，看着像手势失灵。
                 RubberBandPagerBox(
@@ -681,15 +750,6 @@ fun WeekScreen(
                             modifier = Modifier
                                 .fillMaxSize(),
                         ) {
-                            WeekHeader(
-                                weekOneMonday = weekOneMonday,
-                                today = today,
-                                selectedWeek = week,
-                                measurer = gridMeasurer,
-                                weekdayStyle = headerWeekdayStyle,
-                                monthStyle = headerMonthStyle,
-                                dateStyle = headerDateStyle,
-                            )
                             // 滚到尽头继续拖是一段橡皮筋位移，松手弹回；不用系统拉伸，
                             // 那玩意儿每帧都要把自绘的课表网格重新栅格化一遍。
                             Box(modifier = Modifier.weight(1f)) {
@@ -697,6 +757,20 @@ fun WeekScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 scrollState = gridScrollState,
                             ) {
+                                // 静止时把表头推到整个顶栏下方（状态栏 + 标题行）；
+                                // 往上滑时这段空白先滚走，表头再继续滑进标题行和状态栏。
+                                Spacer(Modifier.height(topBarHeight))
+                                // 表头随纵向滚动一起移动：往上滑时星期/日期和左侧节次列
+                                // 一并滑出视野，不再钉在网格上方。周次文字仍固定在顶栏。
+                                WeekHeader(
+                                    weekOneMonday = weekOneMonday,
+                                    today = today,
+                                    selectedWeek = week,
+                                    measurer = gridMeasurer,
+                                    weekdayStyle = headerWeekdayStyle,
+                                    monthStyle = headerMonthStyle,
+                                    dateStyle = headerDateStyle,
+                                )
                                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                                     WeekGrid(
                                         maxWidth = maxWidth,
@@ -708,6 +782,8 @@ fun WeekScreen(
                                         otherWeekByDay = weekData?.otherByDay.orEmpty(),
                                         showOtherWeeks = showOtherWeeks,
                                         toneMap = toneMap,
+                                        dimmedTone = DimmedCourseTone,
+                                        fallbackTone = currentCourseTones[0],
                                         periodTimes = periodTimes,
                                         periodCount = periodCount,
                                         onCourseClick = { stack, otherWeekIds ->
@@ -744,28 +820,44 @@ fun WeekScreen(
                                 Spacer(Modifier.height(bottomSpacer))
                             }
 
-                            // 上沿虚化：往上滑的时候课程是直接撞在表头下沿被切断的，
-                            // 补一层白→透明的渐变，让它淡进表头，而不是被刀切一刀。
-                            GridTopFade(scrollState = gridScrollState)
+                            // 不加上沿虚化层：星期/日期表头随滚动滑上去时保持原样显示，
+                            // 顶栏那颗玻璃圆钮底下的区域也照常透出内容，不做白→透明淡化。
                             }
                         }
                     }
 
-                    // 翻到别的周时，右下浮动「回到本周」，一键跳回。
-                    // 同样把「当前周次」的读取关在这个小组件里，避免拖累整页。
-                    if (semester != null) {
-                        BackToThisWeekSlot(
-                            week = { selectedWeekState.value },
-                            todayWeek = todayWeek,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .offset(y = 110.dp)
-                                .padding(end = 6.dp),
-                            onClick = { todayWeek?.let(goToWeek) },
-                        )
-                    }
+                    // 页面里不再有任何「回到本周」按钮：它现在挂在 dock 左端那颗切周圆钮的
+                    // 长按上（动作由上面的 LaunchedEffect 经 weekDock 交给 dock）。
                 }
             }
+        }
+        // 顶部模糊条：课表滑进顶栏 / 状态栏后，落在遮罩范围内的那一段先糊掉。
+        // 画在采样层外面、灰幕下面 —— 先糊再压暗，白字和状态栏图标都有底。
+        if (topBlurAttached) {
+            TopBlurStrip(
+                backdrop = topBlurBackdrop,
+                scrollState = gridScrollState,
+                modifier = Modifier.align(Alignment.TopCenter),
+                height = topBarHeight + TopScrimTail,
+            )
+        }
+        // 反白时从屏幕顶端（含状态栏）铺一道灰→透明的竖渐变：压住底下的课表，
+        // 白字才有对比度；静止时 alpha 为 0，不改变原来的纯白顶栏。
+        TopScrim(
+            scrollState = gridScrollState,
+            modifier = Modifier.align(Alignment.TopCenter),
+            height = topBarHeight + TopScrimTail,
+            // 圆钮圆心：顶栏行内垂直居中，距屏幕顶端 = 状态栏 + 32dp。
+            buttonCenterY = statusBarHeight + topBarRowHeight / 2,
+            // 洞的圆心与按压状态必须和顶栏那颗「更多」一一对应，位置差一点都不行。
+            // 距右：右边距 16dp + 半径 20dp = 36dp。
+            holes = listOf(ScrimHole(TopScrimHoleInset, moreHighlight)),
+        )
+        // 灰幕铺到状态栏之后，深色图标会糊在深色底上：反白期间转成白色图标。
+        StatusBarIconTone(
+            scrollState = gridScrollState,
+            pageVisible = tabVisible,
+        )
         }
     }
 
@@ -814,18 +906,19 @@ fun WeekScreen(
 private fun WeekMenuPopup(
     onDismiss: () -> Unit,
     onOpenSemester: () -> Unit,
-    onImport: () -> Unit,
-    onOpenAddCourse: () -> Unit,
-    onImportJson: () -> Unit,
+    onShareImage: () -> Unit,
+    onExportJson: () -> Unit,
 ) {
     // 每个条目都先收起菜单再执行动作：动画结束才切界面，
     // 否则切换后各 tab 页仍留在组合树里，这个 Popup 窗口会残留在新界面上。
+    // 三个「往课表里加东西」的入口（手动添课 / 教务导课 / JSON 导入）都已经挪到
+    // dock 右侧的「+」里，这里只剩「切课表」和「把课表拿出去」两类，按作用排：
+    // 切换课表（换上下文）→ 分享图片 / 导出 JSON（输出，从高频到低频）。
     AnimatedPopupMenu(
         items = listOf(
             PopupMenuItem("切换课表") { onOpenSemester() },
-            PopupMenuItem("教务导课") { onImport() },
-            PopupMenuItem("手动添课") { onOpenAddCourse() },
-            PopupMenuItem("JSON 导入") { onImportJson() },
+            PopupMenuItem("分享图片") { onShareImage() },
+            PopupMenuItem("导出为 JSON") { onExportJson() },
         ),
         onDismiss = onDismiss,
         // 40dp 圆钮 + 14dp 间隙：默认 44dp 时菜单顶边离圆底只有 4dp，
@@ -834,133 +927,334 @@ private fun WeekMenuPopup(
     )
 }
 
-/** 「分享」弹出的选项菜单：与「更多操作」菜单同一套白底圆角浮层视觉。 */
-@Composable
-private fun ShareMenuPopup(
-    onDismiss: () -> Unit,
-    onShareImage: () -> Unit,
-    onExportJson: () -> Unit,
-) {
-    // 条目先收起菜单再执行动作，理由同 WeekMenuPopup。
-    AnimatedPopupMenu(
-        items = listOf(
-            PopupMenuItem("分享图片") { onShareImage() },
-            PopupMenuItem("导出为 JSON") { onExportJson() },
-        ),
-        onDismiss = onDismiss,
-        // 与「更多操作」菜单同一个间距，两个菜单弹下来的位置感觉一致。
-        offsetY = 54.dp,
-    )
-}
-
 /**
- * 滚动区上沿的虚化层：白（不透明）→ 透明的一段竖向渐变，盖在课表最上面。
- *
- * 表头是固定在页内的，课程往上滑到表头下沿就会被硬生生截断；垫这一层之后，
- * 最后那 28dp 是渐渐淡进白色里的，看上去像从表头下面滑出去，而不是被刀切。
- *
- * 只在真滚动了才显形：停在顶部时第一节本来紧贴上沿，压一层白会像掉色。
- */
-@Composable
-private fun BoxScope.GridTopFade(scrollState: ScrollState) {
-    val scrolled by remember { derivedStateOf { scrollState.value > 0 } }
-    val alpha by animateFloatAsState(
-        targetValue = if (scrolled) 1f else 0f,
-        animationSpec = tween(durationMillis = 140),
-        label = "gridTopFade",
-    )
-    if (alpha <= 0.001f) return
-    Box(
-        modifier = Modifier
-            .align(Alignment.TopCenter)
-            .fillMaxWidth()
-            .height(GridTopFadeHeight)
-            .graphicsLayer { this.alpha = alpha }
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.White,
-                    0.5f to Color.White.copy(alpha = 0.82f),
-                    1f to Color.White.copy(alpha = 0f),
-                ),
-            ),
-    )
-}
-
-/** 上沿虚化的高度：比一行节次略高，够把被截断的那半行糊掉。 */
-private val GridTopFadeHeight = 28.dp
-
-/**
- * 顶栏标题：第几周 + 学期名。
+ * 顶栏标题：只显示粗体的「第 X 周」，不再挂学年 / 学期名。
  *
  * 单独成组件是为了把「当前周次」这个状态读取关在标题里 —— 读在 WeekScreen 顶层的话，
  * 每翻过半页都会让整个课表重新组合一轮。
  *
- * 没有学期时课表照样画（一周预览，见 [WeekScreen] 的 totalWeeks），但既没有周次也没有学期名，
- * 左上角就空出一块、像顶栏漏了东西，所以这里补一行同款小灰字「还没有学期」。
+ * 课表往上滑、进入文字范围后，标题从黑色切成白色：顶栏是透明的，文字就压在
+ * 课表内容之上，黑字遇到深色课程块会糊，反白之后始终能读。
+ * 用滚动偏移判断而不是像素取样：周标题在 64dp 标题行里垂直居中（约 16dp 起），
+ * 滚动超过 16dp 时表头就已经顶到文字下沿了。
+ *
+ * 没有学期时课表照样画（一周预览，见 [WeekScreen] 的 totalWeeks），但没有周次可言，
+ * 左上角补一行小灰字「还没有课表」，别让顶栏看起来漏了一块。
  */
 @Composable
 private fun WeekTitle(
     week: () -> Int,
-    semesterName: String?,
-    // 为 null 表示还没有学期（页数就一周）：不响应点击，也不显示下拉箭头。
-    onClick: (() -> Unit)?,
-    // 没有学期时没有周次可言，标题改显「还没有学期」，不再挂「第X周」。
+    scrollState: ScrollState,
+    // 没有学期时没有周次可言，标题改显「还没有课表」，不再挂「第X周」。
     showWeek: Boolean = true,
 ) {
-    Box {
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        ) {
-            if (showWeek && semesterName != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "第${week()}周",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    if (onClick != null) {
-                        // 只有周次这里用实心倒三角（不是全 App 通用的折角箭头）：
-                        // 它要像「下拉选择器」的标记，比细折角更像可展开的菜单。
-                        Icon(
-                            imageVector = Icons.Filled.ArrowDropDown,
-                            contentDescription = "选择周次",
-                            modifier = Modifier.padding(start = 2.dp).size(20.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = semesterName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                // 连课表都没有：一行 labelSmall 灰字「还没有课表」，字号颜色与导入后
-                // 那行副标题一致，别用 titleLarge 顶成一个大标题。
-                Text(
-                    text = semesterName ?: "还没有课表",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    val density = LocalDensity.current
+    val overlapThreshold = with(density) { TitleOverlapThreshold.toPx() }
+    // derivedStateOf 只在跨过阈值时通知重组，不在滚动每一帧都重绘标题。
+    val overTimetable by remember(scrollState, overlapThreshold) {
+        derivedStateOf { scrollState.value > overlapThreshold }
+    }
+    // 纯展示文字：固定在顶栏、浮在滚动内容之上，不响应点击、没有下拉箭头。
+    // 切周入口移到右上角第一颗圆钮。
+    Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
+        if (showWeek) {
+            // 深色页底本来就是暗的，标题不需要「滑进课表就反白」；
+            // 只有浅色页才需要在灰幕上切成白字。
+            val dark = isSystemInDarkTheme()
+            val titleColor by animateColorAsState(
+                targetValue = if (overTimetable && !dark) OnInteractionInk else InteractionInk,
+                animationSpec = tween(durationMillis = 120),
+                label = "weekTitleColor",
+            )
+            Text(
+                text = "第${week()}周",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+            )
+        } else {
+            Text(
+                text = "还没有课表",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
-/** 「回到本周」浮标：可见性依赖当前周次，所以状态读取也放在这里。 */
+/**
+ * 灰幕 / 模糊条在顶栏（状态栏 + 64dp 标题行）下面继续淡出的一小段。
+ * 两处共用同一个值，模糊和压暗的范围才会完全重合。
+ *
+ * 这段要给得够长：顶栏只占 64dp，暗→亮如果只隔着 24dp，最后那截会像被刀切，
+ * 看上去就是遮罩下沿有一条「上面暗、下面亮」的横线。现在给到 64dp，
+ * 相当于把整段淡出摊平在「一个顶栏」的高度里，斜率足够缓。
+ */
+private val TopScrimTail = 64.dp
+
+/** 灰幕颜色：浅色页用偏冷深灰压住白课表，深色页用纯黑继续压暗。 */
+private const val TopScrimPeakAlpha = 0.38f
+
+/**
+ * 灰幕色标：按余弦曲线细分成 25 段。
+ *
+ * 形状上要的是「顶部满浓度、中段还留得住灰、末端自然收 0」——
+ * 用 (1 + cos(πt)) / 2 正好：两端斜率都是 0，收尾不会留下拐角；
+ * 中点仍有峰值的一半，整片才够「灰」。
+ *
+ * 之前试过指数衰减（e^-3.8t），虽然也没有折点，但中点只剩 0.06，
+ * 整个顶栏看着发白、不如分段版有分量，所以换回这条。
+ */
+private val TopScrimStops: Array<Pair<Float, Color>>
+    @Composable get() {
+        val scrimColor = TopScrim
+        val steps = 24
+        return Array(steps + 1) { i ->
+            val t = i / steps.toFloat()
+            val a = TopScrimPeakAlpha * (1f + cos(Math.PI * t).toFloat()) / 2f
+            t to scrimColor.copy(alpha = a)
+        }
+    }
+
+/**
+ * 模糊条的渐隐蒙版：前 45% 全糊（盖住整个标题行），之后按 smoothstep 一路收到 0。
+ *
+ * 末端取 smoothstep 而不是直线，是因为直线收尾会留下一个「斜率突然变平」的拐角，
+ * 那一下就是模糊区和清晰区之间能看见的那道边。
+ */
+private val TopBlurMaskStops: Array<Pair<Float, Color>> = run {
+    val steps = 24
+    Array(steps + 1) { i ->
+        val t = i / steps.toFloat()
+        val v = if (t <= 0.45f) {
+            1f
+        } else {
+            val u = (t - 0.45f) / 0.55f
+            1f - u * u * (3f - 2f * u)
+        }
+        t to Color.Black.copy(alpha = v)
+    }
+}
+
+/**
+ * 灰幕在圆钮位置挖洞的半径。
+ *
+ * 必须和按钮半径（20dp）一模一样，收边只留半个 dp：洞比按钮大一点，按钮四周就浮出
+ * 一圈比远处更亮的「发光环」；洞的过渡带宽一点，边缘也会透出一条亮边。宁可让洞边界
+ * 恰好压在按钮的圆边上，被按钮自己的边缘盖住。
+ */
+private val TopScrimHoleRadius = 20.dp
+
+/** 圆钮圆心到屏幕右边缘的距离：右边距 16dp + 半径 20dp。 */
+private val TopScrimHoleInset = 36.dp
+
+/**
+ * 灰幕上的一个洞：圆心位置 + 驱动它偏转的按压状态。
+ *
+ * 洞不能只是「固定 20dp 的圆」——圆钮按下时会按 4dp/直径放大，拖动时会跟手偏移最多几个 dp，
+ * 洞要是钉死，玻璃一移开那道边就露出来，看着像一圈比周围亮的月牙。
+ */
+private data class ScrimHole(
+    /** 圆心到屏幕右边缘的距离（按钮静止时）。 */
+    val centerInset: Dp,
+    /** 和圆钮共用同一个实例，读它的按压进度与拖动偏移。 */
+    val highlight: InteractiveHighlight,
+)
+
+/**
+ * 反白时压在课表上的顶部灰幕：从屏幕顶端（含状态栏）开始，向下逐渐变透明。
+ * 只负责把背景压暗，保证白色周标题有对比度，不画文字、不做模糊（模糊在 [TopBlurStrip]）；
+ * 顶栏标题和那颗玻璃圆钮仍画在它上面。
+ *
+ * 圆钮的位置直接挖空（柔边圆洞）：玻璃是透明底子，灰幕会原样透上来把按钮染灰。
+ * 挖洞比给玻璃垫白底干净 —— 按钮底下就是「模糊过但没压暗」的内容，玻璃仍是那块玻璃，
+ * 只是周围变暗了，材质配方一个字都不用动。
+ */
 @Composable
-private fun BackToThisWeekSlot(
-    week: () -> Int,
-    todayWeek: Int?,
+private fun TopScrim(
+    scrollState: ScrollState,
+    height: Dp,
+    buttonCenterY: Dp,
+    holes: List<ScrimHole>,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
 ) {
-    BackToThisWeekButton(
-        visible = todayWeek != null && week() != todayWeek,
-        modifier = modifier,
-        onClick = onClick,
+    val density = LocalDensity.current
+    val threshold = with(density) { TitleOverlapThreshold.toPx() }
+    val visible by remember(scrollState, threshold) {
+        derivedStateOf { scrollState.value > threshold }
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        // 出现得慢一点：忽然冒出一片灰很突兀，慢慢浮上来才像「玻璃在身边变磨砂」。
+        animationSpec = tween(durationMillis = 240),
+        label = "topScrimAlpha",
     )
+    if (alpha <= 0.001f) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .graphicsLayer {
+                this.alpha = alpha
+                // 挖洞用的是 DstIn，必须单独离屏合成，否则会削到同一窗口里别的图层。
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .background(Brush.verticalGradient(*TopScrimStops))
+            .drawWithContent {
+                drawContent()
+                // 一个柔边圆洞，正好落在那颗玻璃圆钮底下：洞内灰幕彻底没有，
+                // 洞外 14dp 内缓缓回到满浓度，看不出圆的轮廓。
+                //
+                // 洞必须和玻璃「同形」：位置、两轴缩放都取自 `liquidPressTransform`——
+                // 和按钮那条 layerBlock 是同一个函数、同一组状态。只跟位移不跟缩放的话，
+                // 玻璃被横向拉长时洞还是正圆，边上就露出来。
+                // 这里在绘制阶段读，只触发重绘，不会重组整页。
+                val cy = buttonCenterY.toPx()
+                val holeRadius = TopScrimHoleRadius.toPx()
+                val diameter = holeRadius * 2f
+                holes.forEach { hole ->
+                    val t = liquidPressTransform(
+                        pressProgress = hole.highlight.pressProgress,
+                        dragOffset = hole.highlight.offset,
+                        width = diameter,
+                        height = diameter,
+                    )
+                    // 先在本层坐标里算好圆心和大矩形，再进 withTransform：
+                    // 那个 lambda 的接收者是 DrawTransform，不是 Density，里面取不到 dp.toPx()。
+                    val holeX = size.width - hole.centerInset.toPx() + t.translationX
+                    val holeY = cy + t.translationY
+                    val bigW = size.width
+                    val bigH = size.height
+                    withTransform({
+                        translate(holeX, holeY)
+                        // 绕洞心缩放：按钮的 graphicsLayer 也是绕自身中心缩放的。
+                        scale(t.scaleX, t.scaleY, Offset.Zero)
+                    }) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                // 实心部分正好是按钮的圆（半径 20dp），外面只留半根头发的收边，
+                                // 这一圈过渡会被按钮边缘自己盖住，不会透成亮边。
+                                0f to Color.White.copy(alpha = 0f),
+                                0.975f to Color.White.copy(alpha = 0f),
+                                1f to Color.White,
+                                center = Offset.Zero,
+                                radius = holeRadius,
+                            ),
+                            // 画一块远大于屏幕的矩形：渐变半径之外是「保留灰幕」的白，
+                            // 换色只在洞内发生，缩放之后也不会在边上留下没盖到的缺口。
+                            topLeft = Offset(-bigW, -bigH),
+                            size = Size(bigW * 2f, bigH * 2f),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                }
+            },
+    )
+}
+
+/**
+ * 顶部模糊条：把滑进顶栏 / 状态栏的那一段课表糊掉。
+ *
+ * 采样源是课表视口的 [LayerBackdrop]（见 `WeekScreen` 里的 `layerBackdrop`），
+ * 模糊条画在那层外面，所以不会采到自己。
+ *
+ * 向下用 DstIn 蒙版渐隐：上沿全糊、下沿慢慢露出清晰的课表，
+ * 和灰幕一起淡出，不会在模糊条下沿留下一道刀切似的接缝。
+ */
+@Composable
+private fun TopBlurStrip(
+    backdrop: Backdrop,
+    scrollState: ScrollState,
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val threshold = with(density) { TitleOverlapThreshold.toPx() }
+    val visible by remember(scrollState, threshold) {
+        derivedStateOf { scrollState.value > threshold }
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "topBlurAlpha",
+    )
+    if (alpha <= 0.001f) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .graphicsLayer {
+                this.alpha = alpha
+                // DstIn 蒙版只该吃掉这一条自己的像素，所以要单独离屏合成一层。
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { RectangleShape },
+                effects = { blur(TopBlurRadius.toPx()) },
+                // 不要高光 / 投影：这一条只是把下面的内容糊掉，不该看起来像一块玻璃。
+                highlight = null,
+                shadow = null,
+            )
+            .drawWithContent {
+                drawContent()
+                // 模糊的淡出用 [TopBlurMaskStops]：前段全糊、后段 smoothstep 收到 0，
+                // 末端斜率也归零，边界处没有拐角，也就没有那道「糊到这里为止」的接缝。
+                drawRect(
+                    brush = Brush.verticalGradient(*TopBlurMaskStops),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+    )
+}
+
+/**
+ * 模糊半径。
+ *
+ * 只求把背后的字迹化开、让白标题不吃内容的深浅，不要糊到认不出下面的课：
+ * 14dp 会把整块内容糊成一片色斑，看着发脏；9dp 刚好散开一行字的笔画。
+ */
+private val TopBlurRadius = 9.dp
+
+/**
+ * 灰幕铺到屏幕顶端后，状态栏那一截也是深色底：浅色主题默认的深色图标会糊没，
+ * 所以反白期间把状态栏图标转成白色。
+ *
+ * 只在「课表页在前台 + 已滚过阈值」时生效。离开任一条件都还原成深色 ——
+ * 课表页切到后台只是被停住、不会销毁，不跟着 pageVisible 走的话，
+ * 别的 tab 会顶着一排白图标。
+ */
+@Composable
+private fun StatusBarIconTone(
+    scrollState: ScrollState,
+    pageVisible: Boolean,
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val threshold = remember(density) { with(density) { TitleOverlapThreshold.toPx() } }
+    val over by remember(scrollState, threshold) {
+        derivedStateOf { scrollState.value > threshold }
+    }
+    val lightIcons = over && pageVisible
+    DisposableEffect(view, lightIcons) {
+        val controller = view.context.findActivity()?.window
+            ?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.isAppearanceLightStatusBars = !lightIcons
+        onDispose {
+            // 组件被移除（离开课表 / 进二级页）时还原，别让别的页面顶着白图标。
+            controller?.isAppearanceLightStatusBars = true
+        }
+    }
+}
+
+/** 状态栏图标的明暗要拿到 Activity 的 window：Compose 的 context 外面可能裹了几层。 */
+private fun Context.findActivity(): Activity? {
+    var context = this
+    while (context is ContextWrapper) {
+        if (context is Activity) return context
+        context = context.baseContext
+    }
+    return null
 }
 
 /** 周次选择：底部弹出的卡片，按 6 列网格排周次，点一下直接跳过去。 */
@@ -1022,7 +1316,7 @@ private fun WeekPickerSheet(
                                 onClick = { pick(week) },
                                 shape = shape,
                                 color = if (selected) InteractionInk else PickerCellIdle,
-                                contentColor = if (selected) Color.White else TextPrimary,
+                                contentColor = if (selected) OnInteractionInk else TextPrimary,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
@@ -1099,6 +1393,8 @@ private fun WeekHeader(
     val weekdayHeight = remember(header) { header.weekdays.maxOf { it.size.height }.toFloat() }
     val contentHeight = weekdayHeight + with(density) { 2.dp.toPx() + 26.dp.toPx() }
     val monthColor = MaterialTheme.colorScheme.onSurface
+    val weekdayColor = TextPrimary
+    val dateColor = TextSecondary
     val todayTextColor = MaterialTheme.colorScheme.surface
     // 自绘后没有真实 Text 节点，先拼好给读屏的一句话，不必每次重组再拼。
     val description = remember(monday, selectedWeek) {
@@ -1124,6 +1420,8 @@ private fun WeekHeader(
                         contentWidth = size.width,
                         contentHeight = size.height,
                         monthColor = monthColor,
+                        weekdayColor = weekdayColor,
+                        dateColor = dateColor,
                         todayTextColor = todayTextColor,
                     )
                 }
@@ -1143,6 +1441,8 @@ private fun DrawScope.drawWeekHeaderBody(
     contentWidth: Float,
     contentHeight: Float,
     monthColor: Color,
+    weekdayColor: Color,
+    dateColor: Color,
     todayTextColor: Color,
 ) {
     val timeW = TIME_COLUMN_WIDTH.toPx()
@@ -1163,7 +1463,7 @@ private fun DrawScope.drawWeekHeaderBody(
         val centerX = colCenters[index]
         drawText(
             weekday,
-            color = TextPrimary,
+            color = weekdayColor,
             topLeft = Offset(centerX - weekday.size.width / 2f, 0f),
         )
         val isToday = index == header.todayIndex
@@ -1177,7 +1477,7 @@ private fun DrawScope.drawWeekHeaderBody(
         val date = header.dates[index]
         drawText(
             date,
-            color = if (isToday) todayTextColor else TextSecondary,
+            color = if (isToday) todayTextColor else dateColor,
             topLeft = Offset(
                 centerX - date.size.width / 2f,
                 circleTop + (circleSize - date.size.height) / 2f,
@@ -1288,6 +1588,8 @@ private fun buildWeekGridModel(
     coursesByDay: Map<Int, List<Course>>,
     otherWeekByDay: Map<Int, List<Course>>,
     toneMap: Map<String, CourseTone>,
+    dimmedTone: CourseTone,
+    fallbackTone: CourseTone,
 ): WeekGridModel {
     return WeekGridModel(
         (1..7).map { day ->
@@ -1324,7 +1626,7 @@ private fun buildWeekGridModel(
                 val dimmedIds = dimmedCourses.map { it.id }.toSet()
                 WeekGridBlock(
                     course = drawn,
-                    tone = if (dimmed) DimmedCourseTone else toneMap[drawn.name] ?: CourseTones[0],
+                    tone = if (dimmed) dimmedTone else toneMap[drawn.name] ?: fallbackTone,
                     dimmed = dimmed,
                     // 时间上有别的课压着：右下角标数字，点开能看到整叠。
                     stacked = others.isNotEmpty(),
@@ -1436,6 +1738,8 @@ private fun WeekGrid(
     // 是否画灰块。模型与绘制结果按此缓存两套，翻转时零重算。
     showOtherWeeks: Boolean,
     toneMap: Map<String, CourseTone>,
+    dimmedTone: CourseTone,
+    fallbackTone: CourseTone,
     periodTimes: List<PeriodTime>,
     // 画几行节次格：由调用方统一给出，保证各周网格等高。
     periodCount: Int,
@@ -1455,6 +1759,8 @@ private fun WeekGrid(
             coursesByDay,
             if (showOtherWeeks) otherWeekByDay else emptyMap(),
             toneMap,
+            dimmedTone,
+            fallbackTone,
         )
     }
     val description = remember(model) { model.describe() }
@@ -1496,6 +1802,7 @@ private fun WeekGrid(
     val visuals = visualsCache.getOrPut(showOtherWeeks) {
         buildWeekGridVisuals(model, maxWidth, density, measurer, periodCount)
     }
+    val gridDividerColor = Divider
 
     Box(
         modifier = modifier
@@ -1507,7 +1814,9 @@ private fun WeekGrid(
             .drawWithCache {
                 // 绘制主体抽到 drawWeekGridBody：「分享图片」用同一份代码画到离屏 Bitmap 上，
                 // 两边不会各写一套画法而慢慢走样。
-                onDrawBehind { drawWeekGridBody(visuals, periodRows, numberColor, timeColor) }
+                onDrawBehind {
+                    drawWeekGridBody(visuals, periodRows, numberColor, timeColor, gridDividerColor)
+                }
             }
             // 课程块不再是真实节点，点击改为按坐标命中：位置本来就是公式算的。
             .pointerInput(model) {
@@ -1531,6 +1840,7 @@ private fun DrawScope.drawWeekGridBody(
     periodRows: List<PeriodRow>,
     numberColor: Color,
     timeColor: Color,
+    dividerColor: Color,
 ) {
     val cell = visuals.cell
     val timeW = visuals.timeW
@@ -1540,7 +1850,7 @@ private fun DrawScope.drawWeekGridBody(
     // clipPath 只按当前 Path 设置裁剪，不长期持有引用，所以可以安全复用。
     val blockPath = Path()
 
-    drawPath(visuals.dashPath, GridDividerLine, style = dashStroke)
+    drawPath(visuals.dashPath, dividerColor, style = dashStroke)
 
     // 节次列：第几节 + 起止时间，逐格垂直居中。
     val gap = 1.dp.toPx()
@@ -1777,46 +2087,6 @@ private fun buildWeekGridVisuals(
 private fun Course.overlaps(other: Course): Boolean =
     startPeriod <= other.endPeriod && endPeriod >= other.startPeriod
 
-/** 不在本周时出现的浮动按钮：横向胶囊，一键回到当前教学周。 */
-@Composable
-private fun BackToThisWeekButton(
-    visible: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 2 },
-        exit = fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { it / 2 },
-        modifier = modifier,
-    ) {
-        Surface(
-            onClick = onClick,
-            shape = RoundedCornerShape(percent = 50),
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.primary,
-            shadowElevation = 4.dp,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Today,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "回到本周",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-    }
-}
-
 /**
  * 本周没有课：课表里有课，只是这一周不上。
  *
@@ -1832,9 +2102,10 @@ private fun NoCourseThisWeekHint(modifier: Modifier = Modifier) {
     ) {
         // 日历线稿自己画，不用 Material 的 CalendarMonth：那一枚是实心填充、24dp 起步，
         // 放在一整片留白里比字还重，和首页那个日历线稿也不是同一套笔触。
+        val hintColor = TextSecondary.copy(alpha = 0.55f)
         Canvas(Modifier.size(width = 18.dp, height = 18.dp)) {
             val stroke = 1.2.dp.toPx()
-            val color = TextSecondary.copy(alpha = 0.55f)
+            val color = hintColor
             // 框体整体下移，给上方两条装订环留位置——Canvas 会裁掉画到边界外的部分。
             val top = 3.6.dp.toPx()
             drawRoundRect(
@@ -1912,7 +2183,10 @@ private class WeekImageStyles(
     val numberColor: Color,
     val timeColor: Color,
     val monthColor: Color,
+    val weekdayColor: Color,
+    val dateColor: Color,
     val todayTextColor: Color,
+    val dividerColor: Color,
 )
 
 /** 相册 / 分享里的文件名：课表名 + 第几周，文件系统不认的字符换成下划线。 */
@@ -1969,7 +2243,13 @@ private fun renderWeekImage(
     val headerHeight = weekdayHeight + with(density) { 28.dp.toPx() }
 
     // 灰块一律不画：这是分享图，只留本周真上的课。
-    val model = buildWeekGridModel(spec.coursesByDay, emptyMap(), spec.toneMap)
+    val model = buildWeekGridModel(
+        spec.coursesByDay,
+        emptyMap(),
+        spec.toneMap,
+        LightAppColors.dimmedCourseTone,
+        LightAppColors.courseTones[0],
+    )
     val visuals = buildWeekGridVisuals(model, widthDp, density, measurer, spec.periodCount)
 
     val periodRows = (1..spec.periodCount).map { period ->
@@ -2023,11 +2303,19 @@ private fun renderWeekImage(
                 contentWidth = contentWidth,
                 contentHeight = headerHeight,
                 monthColor = styles.monthColor,
+                weekdayColor = styles.weekdayColor,
+                dateColor = styles.dateColor,
                 todayTextColor = styles.todayTextColor,
             )
         }
         translate(left = padLeft, top = gridTop) {
-            drawWeekGridBody(visuals, periodRows, styles.numberColor, styles.timeColor)
+            drawWeekGridBody(
+                visuals,
+                periodRows,
+                styles.numberColor,
+                styles.timeColor,
+                styles.dividerColor,
+            )
         }
     }
     return image.asAndroidBitmap()
@@ -2096,7 +2384,7 @@ private fun WeekImagePreviewDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = Color.White,
+            color = AppSurface,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
@@ -2136,7 +2424,7 @@ private fun WeekImagePreviewDialog(
                 PillButton(
                     text = if (saving) "保存中…" else "保存到相册",
                     container = InteractionInk,
-                    content = Color.White,
+                    content = OnInteractionInk,
                     border = null,
                     enabled = !saving,
                     onClick = onSave,

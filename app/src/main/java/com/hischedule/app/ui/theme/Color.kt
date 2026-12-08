@@ -1,78 +1,65 @@
 package com.hischedule.app.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 
 /**
- * 交互主题以黑 / 白 / 中性灰为主，按 Material 3 的色彩角色（color roles）组织，
- * 方便官方组件（Card / ListItem / TopAppBar 等）直接取用。
+ * 全 App 的颜色真值：浅色 / 深色两套，由系统暗色模式选择。
  *
- * 课程卡片保留各自柔和色，方便区分课程。界面本身几乎不上色，唯一的例外是 [Accent]：
- * 只给「开 / 关」这类二态控件（见 AppSwitch）当区别色，按钮、导航、选中胶囊仍是黑。
- * 蓝色用在按钮上会立刻从「区别色」变成「主色」，整页的克制感就没了，别扩散。
+ * 这套 token 只描述语义，不描述具体控件。组件统一从 LocalAppColors 取色；
+ * 老代码里那些顶层颜色名保留为 @Composable getter，逐步把散落的硬编码收进来。
+ *
+ * 与 M3 colorScheme 的关系：
+ * - [ink] / [onInk] 分别对应 primary / onPrimary，即「高对比前景」与「实心块上的字」。
+ *   原来 InteractionInk 一个名字身兼二职，暗色下必然出错，所以在这里拆开。
+ * - 课程色独立于 M3，仍按正方课表的十二色相区分，但深浅各一套三件套。
  */
-/**
- * 页面底色：中性白（纯灰阶、不带色相）。
- *
- * 卡片是纯白 #FFFFFF，底色必须和它拉开一档，卡片才浮得起来。之前用的 #F7F9FB
- * 只比纯白低 4~8 个色阶、还带一点蓝，肉眼几乎分不出背景和卡片，整屏看着是一层白。
- * 现在低到 11 个色阶：仍然是「白」，但和卡片形成清楚的一层差。
- */
-val AppBackground = Color(0xFFF4F4F5)
-val AppSurface = Color(0xFFFFFFFF)
-val SurfaceLow = Color(0xFFF2F6FA)
-val SurfaceContainer = Color(0xFFEDF2F8)
-val SurfaceHigh = Color(0xFFE7EDF5)
-val SurfaceHighest = Color(0xFFE1E8F1)
+data class AppColors(
+    val background: Color,
+    val surface: Color,
+    val surfaceLowest: Color,
+    val surfaceLow: Color,
+    val surfaceContainer: Color,
+    val surfaceHigh: Color,
+    val surfaceHighest: Color,
 
-/** 底部 dock 的选中态颜色（黑色滑块 + 白色图标）。 */
-val DockInk = Color(0xFF17191D)
+    val ink: Color,
+    val onInk: Color,
+    val pale: Color,
+    val fill: Color,
+    val muted: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val divider: Color,
+    val outline: Color,
 
-/** 底部 dock 未选中图标色：中性灰，压在白玻璃上清晰但不抢眼。 */
-val DockIdleIcon = Color(0xFF6F7885)
+    val accent: Color,
+    val accentPressed: Color,
+    val accentPale: Color,
+    val onAccent: Color,
 
-/**
- * 区别色 / 强调色：只用于二态控件（开关开启态、将来的勾选框），不参与按钮与导航。
- *
- * 为什么是这一档蓝：`#4A7CF0` 白底对比度 3.9:1 —— 再浅（`#5B93FA` 只有 3.0:1，
- * 落在 F4F4F5 页底上 2.9:1）白色圆钮就和轨道糊在一起了；再深就回到「系统蓝」的分量。
- * 它和课程色里的天蓝 `#2A6FBC`（更灰、更暗）、长春花 `#5147BE`（更偏紫）都能分开。
- *
- * [AccentPressed] 是按下 / 激活的加深档，[AccentPale] 给需要浅底的地方（选中行、图标底）。
- */
-val Accent = Color(0xFF4A7CF0)
-val AccentPressed = Color(0xFF3D6FE5)
-val AccentPale = Color(0xFFEAF1FE)
+    val dockInk: Color,
+    val dockIdleIcon: Color,
+    val overlayFill: Color,
+    val overlayStroke: Color,
+    val menuOverlayFill: Color,
+    val glassContainer: Color,
+    val rowPressed: Color,
+    val idleCell: Color,
 
-/** 交互主色：黑（按钮、选中胶囊、底部 dock 滑块）。 */
-val InteractionInk = Color(0xFF17191D)
+    val warningBg: Color,
+    val warningInk: Color,
+    val dangerInk: Color,
+    val scrim: Color,
+    val topScrim: Color,
 
-/** 交互浅色底：中性浅灰，给容器类角色用。 */
-val InteractionPale = Color(0xFFEDEEF0)
+    val courseTones: List<CourseTone>,
+    val dimmedCourseTone: CourseTone,
+)
 
-/**
- * 可点按钮的浅色底：比 [InteractionPale] 再深一档。
- *
- * [InteractionPale] 放在 [AppBackground] 页底上只差 7 个色阶，胶囊轮廓糊进背景，
- * 看着和禁用态的灰块没区别——用户会以为点不了。这一档差 17 个色阶，
- * 仍然不是黑块，但一眼能看出是个实心、可按的按钮。
- */
-val InteractionFill = Color(0xFFE3E4E7)
-
-/** 交互次级文字/图标：中灰。 */
-val InteractionMuted = Color(0xFF5F646C)
-
-val TextPrimary = Color(0xFF1F2328)
-val TextSecondary = Color(0xFF666D76)
-val Divider = Color(0xFFE1E7EE)
-val Outline = Color(0xFF8A939D)
-
-/**
- * 课程色「三件套」：模仿正方教务课表的做法——同一色相三个浓度。
- *
- * [header] 卡片顶部那条较浓的色带，[body] 极浅的底色，[ink] 文字色（同色相最饱和的一档）。
- * 三方都取自正方课表的实际取色，保证「粉就是粉、不是玫红」这种观感一致。
- */
+/** 课程色「三件套」：顶部色带、极浅底色、同色相文字色。 */
 data class CourseTone(
     val header: Color,
     val body: Color,
@@ -80,70 +67,259 @@ data class CourseTone(
 )
 
 /**
- * 12 组课程色，按正方课表里出现的顺序排：天蓝、薰衣草、玫粉、长春花、杏黄、橙、
- * 薄荷青、珊瑚红、嫩绿、雾蓝、藕紫、陶土。
- * 明度接近、色相拉开，相邻格子一眼能分清；文字色都压到 4.5:1 以上，小字也读得清。
+ * 浅色十二色，取自正方课表实际取色。顺序固定：
+ * 天蓝、薰衣草、玫粉、长春花、杏黄、橙、薄荷青、珊瑚红、嫩绿、雾蓝、藕紫、陶土。
  */
-val CourseTones: List<CourseTone> = listOf(
-    CourseTone(header = Color(0xFFC6DCFB), body = Color(0xFFF0F7FF), ink = Color(0xFF2A6FBC)), // 天蓝
-    CourseTone(header = Color(0xFFD5C2FB), body = Color(0xFFF3F0FE), ink = Color(0xFF6B4FC8)), // 薰衣草
-    CourseTone(header = Color(0xFFFBC3EC), body = Color(0xFFFFF0FA), ink = Color(0xFFC22C85)), // 玫粉
-    CourseTone(header = Color(0xFFC5C4FC), body = Color(0xFFF0EFFE), ink = Color(0xFF5147BE)), // 长春花
-    CourseTone(header = Color(0xFFFBD98A), body = Color(0xFFFFFAE9), ink = Color(0xFFA87400)), // 杏黄
-    CourseTone(header = Color(0xFFFBC79A), body = Color(0xFFFFF4E8), ink = Color(0xFFC4600F)), // 橙
-    CourseTone(header = Color(0xFFA6E4DD), body = Color(0xFFEAF9F7), ink = Color(0xFF0E8C86)), // 薄荷青
-    CourseTone(header = Color(0xFFF9B4BE), body = Color(0xFFFDEDEF), ink = Color(0xFFC33A52)), // 珊瑚红
-    CourseTone(header = Color(0xFFCBE7A8), body = Color(0xFFF4FAEB), ink = Color(0xFF4F8A1E)), // 嫩绿
-    CourseTone(header = Color(0xFFBFDCEA), body = Color(0xFFEEF7FA), ink = Color(0xFF2C7391)), // 雾蓝
-    CourseTone(header = Color(0xFFE7CCEF), body = Color(0xFFFBF2FE), ink = Color(0xFF8A3FA8)), // 藕紫
-    CourseTone(header = Color(0xFFF7D3C4), body = Color(0xFFFFF5F0), ink = Color(0xFFB5502C)), // 陶土
+private val LightCourseTones: List<CourseTone> = listOf(
+    CourseTone(header = Color(0xFFC6DCFB), body = Color(0xFFF0F7FF), ink = Color(0xFF2A6FBC)),
+    CourseTone(header = Color(0xFFD5C2FB), body = Color(0xFFF3F0FE), ink = Color(0xFF6B4FC8)),
+    CourseTone(header = Color(0xFFFBC3EC), body = Color(0xFFFFF0FA), ink = Color(0xFFC22C85)),
+    CourseTone(header = Color(0xFFC5C4FC), body = Color(0xFFF0EFFE), ink = Color(0xFF5147BE)),
+    CourseTone(header = Color(0xFFFBD98A), body = Color(0xFFFFFAE9), ink = Color(0xFFA87400)),
+    CourseTone(header = Color(0xFFFBC79A), body = Color(0xFFFFF4E8), ink = Color(0xFFC4600F)),
+    CourseTone(header = Color(0xFFA6E4DD), body = Color(0xFFEAF9F7), ink = Color(0xFF0E8C86)),
+    CourseTone(header = Color(0xFFF9B4BE), body = Color(0xFFFDEDEF), ink = Color(0xFFC33A52)),
+    CourseTone(header = Color(0xFFCBE7A8), body = Color(0xFFF4FAEB), ink = Color(0xFF4F8A1E)),
+    CourseTone(header = Color(0xFFBFDCEA), body = Color(0xFFEEF7FA), ink = Color(0xFF2C7391)),
+    CourseTone(header = Color(0xFFE7CCEF), body = Color(0xFFFBF2FE), ink = Color(0xFF8A3FA8)),
+    CourseTone(header = Color(0xFFF7D3C4), body = Color(0xFFFFF5F0), ink = Color(0xFFB5502C)),
 )
 
-/** 兼容旧代码里只要一个底色色的场景（如首页圆形头像的底）。 */
-val CoursePalette: List<Color> = CourseTones.map { it.header }
-
 /**
- * 「非本周」课程的灰调：结构和彩色三件套完全一样，只是把色相抽掉了。
- *
- * 不能直接把彩色块整块调淡（alpha 一降，格子底色就从缝里透出来，看着像脏），
- * 所以另配一组实心灰：底色比格子浅灰再亮一档，色带是中性灰，文字压到中灰，
- * 一眼能读出来是哪门课，又明显比本周的彩块「退后一层」。
+ * 深色十二色：色相与浅色一一对应，明度整体下移。
+ * body 压到近黑但仍带色相，header 是同色相中间调，ink 提亮保证小字可读。
  */
-val DimmedCourseTone = CourseTone(
+private val DarkCourseTones: List<CourseTone> = listOf(
+    CourseTone(header = Color(0xFF2E4A6E), body = Color(0xFF172231), ink = Color(0xFFA9C9F5)),
+    CourseTone(header = Color(0xFF473B73), body = Color(0xFF211D33), ink = Color(0xFFC7B6F7)),
+    CourseTone(header = Color(0xFF6B3057), body = Color(0xFF2E1C29), ink = Color(0xFFF4AED6)),
+    CourseTone(header = Color(0xFF3E3A78), body = Color(0xFF1E1D36), ink = Color(0xFFB9B5FA)),
+    CourseTone(header = Color(0xFF6B531F), body = Color(0xFF2B2417), ink = Color(0xFFF1D38A)),
+    CourseTone(header = Color(0xFF6B4423), body = Color(0xFF2B2018), ink = Color(0xFFF3BE8F)),
+    CourseTone(header = Color(0xFF235A55), body = Color(0xFF152927), ink = Color(0xFF95DCD4)),
+    CourseTone(header = Color(0xFF6A3541), body = Color(0xFF2C1D22), ink = Color(0xFFF3AFBC)),
+    CourseTone(header = Color(0xFF3B5527), body = Color(0xFF1F2918), ink = Color(0xFFC0E39A)),
+    CourseTone(header = Color(0xFF2E5264), body = Color(0xFF17262E), ink = Color(0xFFA6D1E3)),
+    CourseTone(header = Color(0xFF573A66), body = Color(0xFF271D2E), ink = Color(0xFFDAB3ED)),
+    CourseTone(header = Color(0xFF67402F), body = Color(0xFF2A1F1A), ink = Color(0xFFF0BBA2)),
+)
+
+private val LightDimmedCourseTone = CourseTone(
     header = Color(0xFFD8DBE0),
     body = Color(0xFFF1F2F4),
     ink = Color(0xFF818892),
 )
 
+private val DarkDimmedCourseTone = CourseTone(
+    header = Color(0xFF3A404A),
+    body = Color(0xFF21252C),
+    ink = Color(0xFF9BA4AF),
+)
+
+val LightAppColors = AppColors(
+    background = Color(0xFFF4F4F5),
+    surface = Color(0xFFFFFFFF),
+    surfaceLowest = Color(0xFFFFFFFF),
+    surfaceLow = Color(0xFFF2F6FA),
+    surfaceContainer = Color(0xFFEDF2F8),
+    surfaceHigh = Color(0xFFE7EDF5),
+    surfaceHighest = Color(0xFFE1E8F1),
+
+    ink = Color(0xFF17191D),
+    onInk = Color.White,
+    pale = Color(0xFFEDEEF0),
+    fill = Color(0xFFE3E4E7),
+    muted = Color(0xFF5F646C),
+    textPrimary = Color(0xFF1F2328),
+    textSecondary = Color(0xFF666D76),
+    divider = Color(0xFFE1E7EE),
+    outline = Color(0xFF8A939D),
+
+    accent = Color(0xFF4A7CF0),
+    accentPressed = Color(0xFF3D6FE5),
+    accentPale = Color(0xFFEAF1FE),
+    onAccent = Color.White,
+
+    dockInk = Color(0xFF17191D),
+    dockIdleIcon = Color(0xFF6F7885),
+    overlayFill = Color.White.copy(alpha = 0.46f),
+    overlayStroke = Color(0xFF8A939D).copy(alpha = 0.5f),
+    // 弹出菜单的表面色。0.9 曾经看着「太透」，原因不是这个数值小，而是弹窗是独立
+    // Window，背后那片拿不到真实的 layer backdrop（跨窗口 drawLayer 会崩），
+    // 只剩空 backdrop，于是透出来的是清晰锐利的文字和色块，不是被糊开的色团——
+    // 同样的 alpha，透得比真玻璃刺眼得多。收敛到 0.97：留下一点点「不是纯色卡」的呼吸，
+    // 但内容已经不可能干扰菜单文字的对比度。
+    menuOverlayFill = Color(0xFFFBFBFC).copy(alpha = 0.97f),
+    glassContainer = Color(0xFFFAFAFA).copy(alpha = 0.4f),
+    rowPressed = Color(0xFFEFF0F2),
+    idleCell = Color(0xFFF3F4F6),
+
+    warningBg = Color(0xFFFDF4E3),
+    warningInk = Color(0xFF8A5B12),
+    dangerInk = Color(0xFFB3402F),
+    scrim = Color.Black,
+    topScrim = Color(0xFF2E2E33),
+
+    courseTones = LightCourseTones,
+    dimmedCourseTone = LightDimmedCourseTone,
+)
+
+val DarkAppColors = AppColors(
+    background = Color(0xFF111317),
+    surface = Color(0xFF191C21),
+    surfaceLowest = Color(0xFF14161A),
+    surfaceLow = Color(0xFF1F232A),
+    surfaceContainer = Color(0xFF252A32),
+    surfaceHigh = Color(0xFF2B313A),
+    surfaceHighest = Color(0xFF323944),
+
+    ink = Color(0xFFECEEF1),
+    onInk = Color(0xFF111317),
+    pale = Color(0xFF272B32),
+    fill = Color(0xFF2D323A),
+    muted = Color(0xFFA2A9B3),
+    textPrimary = Color(0xFFF2F4F7),
+    textSecondary = Color(0xFFA8B0BA),
+    divider = Color(0xFF353B44),
+    outline = Color(0xFF6F7885),
+
+    accent = Color(0xFF8FB2FF),
+    accentPressed = Color(0xFFA7C3FF),
+    accentPale = Color(0xFF1E2A3D),
+    onAccent = Color(0xFF101725),
+
+    dockInk = Color(0xFFF2F4F7),
+    dockIdleIcon = Color(0xFF8A939D),
+    overlayFill = Color.Black.copy(alpha = 0.45f),
+    overlayStroke = Color.White.copy(alpha = 0.22f),
+    // 深色同理：0.95 时底下的课程色块会透上来，白字边缘发脏。与浅色一起收到 0.97。
+    menuOverlayFill = Color(0xFF1C2026).copy(alpha = 0.97f),
+    glassContainer = Color(0xFF121212).copy(alpha = 0.4f),
+    rowPressed = Color(0xFF2B3038),
+    idleCell = Color(0xFF272C34),
+
+    warningBg = Color(0xFF332A18),
+    warningInk = Color(0xFFE6BD72),
+    dangerInk = Color(0xFFF09A8B),
+    scrim = Color.Black,
+    topScrim = Color(0xFF000000),
+
+    courseTones = DarkCourseTones,
+    dimmedCourseTone = DarkDimmedCourseTone,
+)
+
 /**
- * 课程 → 配色表。
- *
- * 不能用「课名哈希 % 色板长度」：十门课里撞两三次很常见，撞上就两门课长得一模一样，
- * 用户看到的观感就是「所有课都是一个颜色」。这里改成按传入顺序依次取色，
- * 同一学期内不同课程一定拿到不同配色（超过色板长度才会循环）。
- *
- * 传入的课名要按「课程创建先后」排（调用方用 id 排），这样后来新增的课只会拿下一组色，
- * 已有课程的颜色不会被整体挪位；同一门课在不同周次也始终同色。
+ * 必须用会追踪读取的 [compositionLocalOf]，不能用 staticCompositionLocalOf：
+ * 颜色会随系统深浅切换，而「我的」这类常驻组合的页面只从本 Local 取色，
+ * static 版本不会把读取方标脏，切深色时页面就停在浅色不刷新。
  */
-fun courseToneMap(namesInCreationOrder: Collection<String>): Map<String, CourseTone> {
+val LocalAppColors = compositionLocalOf { LightAppColors }
+
+/* 旧名字保留为 Composable getter，让现有调用点自动跟随深浅模式。 */
+
+val AppBackground: Color
+    @Composable get() = LocalAppColors.current.background
+val AppSurface: Color
+    @Composable get() = LocalAppColors.current.surface
+val SurfaceLow: Color
+    @Composable get() = LocalAppColors.current.surfaceLow
+val SurfaceContainer: Color
+    @Composable get() = LocalAppColors.current.surfaceContainer
+val SurfaceHigh: Color
+    @Composable get() = LocalAppColors.current.surfaceHigh
+val SurfaceHighest: Color
+    @Composable get() = LocalAppColors.current.surfaceHighest
+
+val DockInk: Color
+    @Composable get() = LocalAppColors.current.dockInk
+val DockIdleIcon: Color
+    @Composable get() = LocalAppColors.current.dockIdleIcon
+
+val Accent: Color
+    @Composable get() = LocalAppColors.current.accent
+val AccentPressed: Color
+    @Composable get() = LocalAppColors.current.accentPressed
+val AccentPale: Color
+    @Composable get() = LocalAppColors.current.accentPale
+val OnAccent: Color
+    @Composable get() = LocalAppColors.current.onAccent
+
+val InteractionInk: Color
+    @Composable get() = LocalAppColors.current.ink
+val OnInteractionInk: Color
+    @Composable get() = LocalAppColors.current.onInk
+val InteractionPale: Color
+    @Composable get() = LocalAppColors.current.pale
+val InteractionFill: Color
+    @Composable get() = LocalAppColors.current.fill
+val InteractionMuted: Color
+    @Composable get() = LocalAppColors.current.muted
+
+val NavigationOverlayFill: Color
+    @Composable get() = LocalAppColors.current.overlayFill
+val NavigationOverlayStroke: Color
+    @Composable get() = LocalAppColors.current.overlayStroke
+val MenuOverlayFill: Color
+    @Composable get() = LocalAppColors.current.menuOverlayFill
+val GlassContainer: Color
+    @Composable get() = LocalAppColors.current.glassContainer
+
+val TextPrimary: Color
+    @Composable get() = LocalAppColors.current.textPrimary
+val TextSecondary: Color
+    @Composable get() = LocalAppColors.current.textSecondary
+val Divider: Color
+    @Composable get() = LocalAppColors.current.divider
+val Outline: Color
+    @Composable get() = LocalAppColors.current.outline
+
+val RowPressed: Color
+    @Composable get() = LocalAppColors.current.rowPressed
+val IdleCell: Color
+    @Composable get() = LocalAppColors.current.idleCell
+val WarningBg: Color
+    @Composable get() = LocalAppColors.current.warningBg
+val WarningInk: Color
+    @Composable get() = LocalAppColors.current.warningInk
+val DangerInk: Color
+    @Composable get() = LocalAppColors.current.dangerInk
+val TopScrim: Color
+    @Composable get() = LocalAppColors.current.topScrim
+
+/** 课程色也走 CompositionLocal：UI 取当前模式，落库仍用浅色 header（见 courseColor）。 */
+val CourseTones: List<CourseTone>
+    @Composable get() = LocalAppColors.current.courseTones
+val DimmedCourseTone: CourseTone
+    @Composable get() = LocalAppColors.current.dimmedCourseTone
+
+/** 兼容旧代码里只要一个底色色的场景（如首页圆形头像的底）。 */
+val CoursePalette: List<Color> = LightCourseTones.map { it.header }
+
+/**
+ * 课名 → 配色表。不能用「课名哈希 % 色板长度」：十门课里撞两三次很常见。
+ * 传入的课名按「课程创建先后」排，已有课程的颜色不会被整体挪位。
+ */
+fun courseToneMap(
+    namesInCreationOrder: Collection<String>,
+    tones: List<CourseTone> = LightCourseTones,
+): Map<String, CourseTone> {
     val distinct = namesInCreationOrder.filter { it.isNotBlank() }.distinct()
     return distinct.withIndex()
-        .associate { (index, name) -> name to CourseTones[index % CourseTones.size] }
+        .associate { (index, name) -> name to tones[index % tones.size] }
 }
 
 /** 按课名取一组稳定的配色（没有 toneMap 时的兜底）。 */
-fun courseTone(name: String): CourseTone {
-    if (name.isBlank()) return CourseTones[0]
+fun courseTone(name: String, tones: List<CourseTone> = LightCourseTones): CourseTone {
+    if (name.isBlank()) return tones[0]
     val hash = name.fold(0) { acc, c -> acc * 31 + c.code }
-    return CourseTones[kotlin.math.abs(hash) % CourseTones.size]
+    return tones[kotlin.math.abs(hash) % tones.size]
 }
 
 fun courseColorMap(namesInCreationOrder: Collection<String>): Map<String, Color> =
     courseToneMap(namesInCreationOrder).mapValues { it.value.header }
 
-/** 兼容旧数据：没有 colorMap 时（例如解析器落库）按课名取一个稳定色。 */
-fun courseColor(name: String): Int {
-    // 注意：必须用 toArgb()，不能写 Color.value.toInt()——
-    // 新版 Compose 的 value 把色空间 id 放在低位，截断后 sRGB 会变成 0（全透明）。
-    return courseTone(name).header.toArgb()
-}
+/**
+ * 落库用的 argb 始终取浅色 header：这是数据字段，不是界面颜色。
+ * 注意必须用 toArgb()，不能写 Color.value.toInt()——新版 Compose 会截断成透明。
+ */
+fun courseColor(name: String): Int = courseTone(name).header.toArgb()

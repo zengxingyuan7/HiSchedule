@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.HiSchedule" parent="android:Theme.Material.NoActionBar">
+        <!-- 窗口底色跟 DarkAppColors 对齐，首帧之前就是深色。 -->
+        <item name="android:windowBackground">@color/app_background</item>
+    </style>
+</resources>
