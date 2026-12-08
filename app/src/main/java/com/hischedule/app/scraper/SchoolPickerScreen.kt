@@ -1,6 +1,7 @@
 package com.hischedule.app.scraper
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -17,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
@@ -43,55 +45,53 @@ fun SchoolPickerScreen(
     onPickSchool: (JwSchool) -> Unit,
     onCustom: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        PageTopBar(
-            title = "选择学校",
-            onBack = onBack,
-            actionIcon = Icons.Outlined.Search,
-            actionIconDescription = "搜索学校",
-            onActionIcon = onSearch,
+    ScrollPage(
+        topBar = {
+            PageTopBar(
+                title = "选择学校",
+                onBack = onBack,
+                actionIcon = Icons.Outlined.Search,
+                actionIconDescription = "搜索学校",
+                onActionIcon = onSearch,
+            )
+        },
+        contentPadding = PaddingValues(
+            top = SettingsStyle.FirstCardGap,
+            bottom = 24.dp,
+        ),
+        spacing = SettingsStyle.CardGap,
+    ) {
+        // 操作提示紧跟顶栏、作为第一行：先告诉用户进去之后要做什么，
+        // 再让他挑入口。收成一句一行，不做换行的两行说明。
+        Text(
+            text = "翻到课表页后点右上角「识别」",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
         )
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(top = SettingsStyle.FirstCardGap, bottom = 24.dp),
-        ) {
-            // 操作提示紧跟顶栏、作为第一行：先告诉用户进去之后要做什么，
-            // 再让他挑入口。收成一句一行，不做换行的两行说明。
-            Text(
-                text = "翻到课表页后点右上角「识别」",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
+        // 自定义入口放最上面：能在这里找到入口的人，通常就是学校不在列表里的那种；
+        // 已适配学校是「点一下就行」的多数路径，排在它下面。
+        SettingsCard {
+            SettingsRow(
+                title = "自定义网址",
+                subtitle = "手动输入教务系统地址",
+                icon = Icons.Outlined.Language,
+                onClick = onCustom,
             )
+        }
 
-            Spacer(Modifier.height(SettingsStyle.CardGap))
-            // 自定义入口放最上面：能在这里找到入口的人，通常就是学校不在列表里的那种；
-            // 已适配学校是「点一下就行」的多数路径，排在它下面。
-            SettingsCard {
+        SettingsCard(title = "已适配学校") {
+            JwSchools.all.forEachIndexed { index, school ->
+                if (index > 0) SettingsDivider()
                 SettingsRow(
-                    title = "自定义网址",
-                    subtitle = "手动输入教务系统地址",
-                    icon = Icons.Outlined.Language,
-                    onClick = onCustom,
+                    title = school.name,
+                    subtitle = school.subtitle,
+                    tags = school.tags,
+                    icon = Icons.Outlined.School,
+                    onClick = { onPickSchool(school) },
                 )
-            }
-
-            Spacer(Modifier.height(SettingsStyle.CardGap))
-            SettingsCard(title = "已适配学校") {
-                JwSchools.all.forEachIndexed { index, school ->
-                    if (index > 0) SettingsDivider()
-                    SettingsRow(
-                        title = school.name,
-                        subtitle = school.subtitle,
-                        tags = school.tags,
-                        icon = Icons.Outlined.School,
-                        onClick = { onPickSchool(school) },
-                    )
-                }
             }
         }
     }

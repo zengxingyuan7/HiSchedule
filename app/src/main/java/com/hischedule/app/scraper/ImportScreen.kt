@@ -2,6 +2,7 @@ package com.hischedule.app.scraper
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -64,6 +65,7 @@ import com.hischedule.app.ui.components.LiquidActionButton
 import com.hischedule.app.ui.components.RoundBackButton
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.hischedule.app.ui.theme.MenuOverlayFill
 import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.TextPrimary
@@ -250,6 +252,36 @@ private fun readCredentials(raw: String): Pair<String, String>? = runCatching {
     obj.optString("u") to obj.optString("p")
 }.getOrNull()
 
+/**
+ * 把「当前是不是深色」显式告诉网页。
+ *
+ * 原来靠 WebView 自己判断（`FORCE_DARK_AUTO`：跟随应用 resources 里的 uiMode）。但本 Activity
+ * 为了让系统控件文案保持中文，在 attachBaseContext 里用 createConfigurationContext 造了
+ * 一份**独立的** resources —— 它不参与系统配置的全局更新。切暗色改成不重建 Activity
+ *（重建会毁掉这里的 WebView：当前网址、登录态、正在填的表单全丢）之后，那份 resources 里的
+ * uiMode 永远停在启动那一刻，WebView 便一直以为自己是浅色，网页纹丝不动。
+ *
+ * 所以改成由 Compose 把深浅值直接下发给它：
+ * - Android 13（API 33）起用 setAlgorithmicDarkeningAllowed，这是官方的新入口，
+ *   同时管住算法深色和页面的 prefers-color-scheme；
+ * - 更早的版本退回 setForceDark（API 29 起可用，API 33 起已废弃但仍是老 provider 的通道）。
+ * 算法深色只在网页自身没做深色适配时才生效，教务系统这类浅色老页面正好适用。
+ */
+@Suppress("DEPRECATION")
+private fun WebView.applyNightMode(dark: Boolean) {
+    val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        runCatching { settings.isAlgorithmicDarkeningAllowed = dark }.isSuccess
+    // provider 太老时会抛 UnsupportedOperationException，退回旧的 forceDark 通道。
+    if (!modern) {
+        runCatching {
+            settings.forceDark =
+                if (dark) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+        }
+    }
+    // 配色是渲染时读的：主动排一次重绘，免得切换后停在上一帧的旧配色。
+    postInvalidateOnAnimation()
+}
+
 @Composable
 fun ImportScreen(
     vm: ScheduleViewModel,
@@ -270,6 +302,11 @@ fun ImportScreen(
     val startUrl = school?.loginUrl ?: rememberedUrl.orEmpty()
     val focusManager = LocalFocusManager.current
     var webView by remember { mutableStateOf<WebView?>(null) }
+    // 深浅要显式下发给网页：WebView 读不到本 Activity 的 uiMode（原因见 applyNightMode）。
+    val dark = LocalDarkTheme.current
+    LaunchedEffect(dark, webView) {
+        webView?.applyNightMode(dark)
+    }
     var parsing by remember { mutableStateOf(false) }
     // 登录页里读到的最后一次输入；登录成功后才落盘，避免存到半截密码。
     var pendingUser by remember { mutableStateOf("") }
@@ -673,6 +710,9 @@ fun ImportScreen(
                                 // 登录时容易被弹验证码；抹掉 wv 标记，和普通浏览器同一副面孔。
                                 settings.userAgentString =
                                     WebSettings.getDefaultUserAgent(context).replace("; wv)", ")")
+                                // 首屏就按当前深浅渲染：若等 LaunchedEffect 下发，登录页会先闪一帧浅色。
+                                // 之后深浅变化由那个 effect 跟上（见 applyNightMode）。
+                                applyNightMode(dark)
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 // debug 包开 WebView 远程调试：空白页/风控页这类问题要靠 DevTools 协议看真实 URL 和 DOM。
                                 val dbg = (context.applicationInfo.flags and

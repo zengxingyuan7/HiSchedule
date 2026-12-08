@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,10 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.School
@@ -37,6 +36,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
@@ -67,48 +67,45 @@ fun SchoolSearchScreen(
         keyword.isEmpty() || school.name.contains(keyword, ignoreCase = true)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        PageTopBar(title = "搜索学校", onBack = onBack)
+    ScrollPage(
+        topBar = { PageTopBar(title = "搜索学校", onBack = onBack) },
+        contentPadding = PaddingValues(
+            top = SettingsStyle.FirstCardGap,
+            bottom = 24.dp,
+        ),
+        spacing = SettingsStyle.CardGap,
+    ) {
+        SchoolSearchBar(
+            query = query,
+            onQueryChange = { query = it },
+            focusRequester = focusRequester,
+            modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
+        )
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(top = SettingsStyle.FirstCardGap, bottom = 24.dp),
-        ) {
-            SchoolSearchBar(
-                query = query,
-                onQueryChange = { query = it },
-                focusRequester = focusRequester,
-                modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
+        // 没输入就保持空白，不预先列出学校；输入后搜不到才给提示。
+        if (keyword.isNotEmpty() && matched.isEmpty()) {
+            Text(
+                text = "没有找到匹配的学校",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = SettingsStyle.ScreenPadding + 4.dp,
+                        vertical = 20.dp,
+                    ),
             )
-            Spacer(Modifier.height(SettingsStyle.CardGap))
-
-            // 没输入就保持空白，不预先列出学校；输入后搜不到才给提示。
-            if (keyword.isNotEmpty() && matched.isEmpty()) {
-                Text(
-                    text = "没有找到匹配的学校",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            horizontal = SettingsStyle.ScreenPadding + 4.dp,
-                            vertical = 20.dp,
-                        ),
-                )
-            } else if (keyword.isNotEmpty()) {
-                SettingsCard(title = "搜索结果") {
-                    matched.forEachIndexed { index, school ->
-                        if (index > 0) SettingsDivider()
-                        SettingsRow(
-                            title = school.name,
-                            subtitle = school.subtitle,
-                            tags = school.tags,
-                            icon = Icons.Outlined.School,
-                            onClick = { onPickSchool(school) },
-                        )
-                    }
+        } else if (keyword.isNotEmpty()) {
+            SettingsCard(title = "搜索结果") {
+                matched.forEachIndexed { index, school ->
+                    if (index > 0) SettingsDivider()
+                    SettingsRow(
+                        title = school.name,
+                        subtitle = school.subtitle,
+                        tags = school.tags,
+                        icon = Icons.Outlined.School,
+                        onClick = { onPickSchool(school) },
+                    )
                 }
             }
         }

@@ -3,7 +3,6 @@ package com.kyant.backdrop.catalog.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -52,6 +51,7 @@ import com.kyant.backdrop.shadow.Shadow
 import com.hischedule.app.ui.DOCK_HEIGHT
 import com.hischedule.app.ui.theme.DockInk
 import com.hischedule.app.ui.theme.GlassContainer
+import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -70,7 +70,9 @@ fun LiquidBottomTabs(
 ) {
     // 强调色取 app 的 dock 前景：浅色黑、深色白。容器底色同样走 app token，
     // 避免组件自己读系统设置与应用主题不一致。模糊/折射等材质参数保持原样。
-    val isLightTheme = !isSystemInDarkTheme()
+    // 读 LocalDarkTheme 而不是 isSystemInDarkTheme()：本 App 的 LocalConfiguration 不随
+    // 系统 uiMode 更新（Locale 被 createConfigurationContext 固定，见 MainActivity）。
+    val isLightTheme = !LocalDarkTheme.current
     val accentColor = DockInk
     val containerColor = GlassContainer
 

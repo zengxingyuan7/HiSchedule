@@ -1,10 +1,7 @@
 package com.hischedule.app.ui.components
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
 /**
- * 新建课表面板：底部弹出，左「学年」右「学期」两列滚轮分开挑。
+ * 新建课表面板：底部弹出（玻璃外壳见 [GlassSheet]），左「学年」右「学期」两列滚轮分开挑。
  *
  * 学年列选项多、学期列只有两档，拆开两列各管各的，改学期时不用滚过长串学年。
  *
@@ -29,7 +26,6 @@ internal fun CreateSemesterSheet(
     onCreate: (name: String, startDate: LocalDate) -> Unit,
     onDismiss: () -> Unit,
 ) {
-
     val now = LocalDate.now()
     // 学年范围：前后各 10 年，翻旧学期、提前排课都够用。滚轮是懒加载，列表变长不影响滑动。
     val years = remember(now.year) { (now.year - 10..now.year + 10).toList() }
@@ -47,48 +43,40 @@ internal fun CreateSemesterSheet(
         year = years[pickedYearIndex.coerceIn(years.indices)],
         term = pickedTermIndex + 1,
     )
-    StableBottomSheet(
-        onDismissRequest = onDismiss,
+    GlassSheet(
+        title = "新建课表",
+        confirmText = "创建",
+        onDismiss = onDismiss,
+        onConfirm = { onCreate(picked.name, picked.startDate) },
     ) {
-        Column(
+        // 左边学年一列往后排 20 年，只露三行时挑远处的学年全靠盲滑；
+        // 放宽到五行，前后各露两届，滚到哪一目了然。学期列跟着同一高度，两项居中。
+        // 横向只留 4dp：外壳已经有 20dp，五行滚轮再往里缩会显得挤在中间。
+        WheelFrame(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                .padding(horizontal = 4.dp),
+            itemHeight = 46.dp,
+            visibleRows = 5,
         ) {
-            SheetHeader(
-                title = "新建课表",
-                confirmText = "创建",
-                onCancel = onDismiss,
-                onConfirm = { onCreate(picked.name, picked.startDate) },
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            // 左边学年一列往后排 20 年，只露三行时挑远处的学年全靠盲滑；
-            // 放宽到五行，前后各露两届，滚到哪一目了然。学期列跟着同一高度，两项居中。
-            WheelFrame(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                itemHeight = 46.dp,
+            WheelColumn(
+                values = years.map { "${it}-${it + 1}学年" },
+                initialIndex = pickedYearIndex,
+                onSelect = { pickedYearIndex = it },
+                modifier = Modifier.weight(1.3f),
                 visibleRows = 5,
-            ) {
-                WheelColumn(
-                    values = years.map { "${it}-${it + 1}学年" },
-                    initialIndex = pickedYearIndex,
-                    onSelect = { pickedYearIndex = it },
-                    modifier = Modifier.weight(1.3f),
-                    visibleRows = 5,
-                )
-                WheelColumn(
-                    values = listOf("第1学期", "第2学期"),
-                    initialIndex = pickedTermIndex,
-                    onSelect = { pickedTermIndex = it },
-                    modifier = Modifier.weight(1f),
-                    visibleRows = 5,
-                )
-            }
+                centerStyle = MaterialTheme.typography.titleMedium,
+                sideStyle = MaterialTheme.typography.bodyLarge,
+            )
+            WheelColumn(
+                values = listOf("第1学期", "第2学期"),
+                initialIndex = pickedTermIndex,
+                onSelect = { pickedTermIndex = it },
+                modifier = Modifier.weight(1f),
+                visibleRows = 5,
+                centerStyle = MaterialTheme.typography.titleMedium,
+                sideStyle = MaterialTheme.typography.bodyLarge,
+            )
         }
     }
 }
