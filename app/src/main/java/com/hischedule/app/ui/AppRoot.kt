@@ -132,15 +132,15 @@ private const val TAB_MINE = 1
 private const val TAB_COUNT = 2
 
 /**
- * dock 右侧那颗「+」：与 dock 内容同高（64dp 减去上下各 4dp 内边距 = 56dp），
+ * dock 右侧那颗「+」：与 dock 内容同高（56dp 减去上下各 4dp 内边距 = 48dp），
  * 用仓库 catalog 的 [LiquidButton] 直接做成正方形——它的形状是 Capsule，
  * 在正方形上就是正圆，和 dock 同一套玻璃与按压弹簧，不是另拼一个。
  *
- * 间距 20dp：10dp 时两块玻璃几乎贴在一起，看不出加号是独立的一颗；
- * 拉开到 20dp 才读得出「旁边另一个东西」，而不是第三个 tab。
+ * 间距 16dp：10dp 时两块玻璃几乎贴在一起，看不出加号是独立的一颗；
+ * 拉开到 16dp 才读得出「旁边另一个东西」，而不是第三个 tab。
  */
-private val PLUS_BUTTON_SIZE = 56.dp
-private val PLUS_BUTTON_GAP = 20.dp
+private val PLUS_BUTTON_SIZE = 48.dp
+private val PLUS_BUTTON_GAP = 16.dp
 
 /**
  * 被吸走时的总位移：间距 + 1.15 个按钮宽。
@@ -592,8 +592,13 @@ fun AppRoot(vm: ScheduleViewModel) {
         // dock 宽度按「三 tab 时代单个格子的宽度」反推：每格宽度保持不变，
         // 少一个 tab 就只让整条变窄，而不是把剩下两个图标拉开、水滴撑大。
         // 以后把今日页加回来时，TAB_COUNT 变回 3，宽度会自动恢复成原来的整条。
+        //
+        // 160dp 是两侧共留的边距（原来是 144dp）。dock 高度缩到 56 之后，
+        // 如果宽度不动，两个格子会显得又宽又扁、图标像是被摊开贴在一条长条上。
+        // 加大这 16dp 让整条收窄约 11dp（390dp 屏上 166dp → 156dp），
+        // 单格 74dp 仍宽于 48dp 的按钮，胶囊的圆头也还站得住。
         val dockWidth = with(LocalConfiguration.current) {
-            ((screenWidthDp.dp - 144.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
+            ((screenWidthDp.dp - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
         }
 
         // 直接使用 Kyant0/AndroidLiquidGlass 官方示例的 LiquidBottomTabs 组件源码，
@@ -644,7 +649,7 @@ fun AppRoot(vm: ScheduleViewModel) {
                             // 0→0.3 长出来，0.78 之后收掉：起手两块之间是空的，不能凭空有桥
                             val grow = (a / 0.3f).coerceAtMost(1f)
                             val shrink = ((a - 0.78f) / 0.2f).coerceIn(0f, 1f)
-                            val h = 26.dp.toPx() * grow * (1f - shrink)
+                            val h = 22.dp.toPx() * grow * (1f - shrink)
                             if (h <= 0.5f) return
                             val dir = if (cx > edgeX) 1f else -1f
                             val k = d * 0.45f
@@ -757,7 +762,7 @@ fun AppRoot(vm: ScheduleViewModel) {
                             Icons.Filled.Add,
                             contentDescription = "导入课表",
                             tint = DockInk,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                     if (quickMenuVisible) {
@@ -932,14 +937,14 @@ private fun NavIcon(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(21.dp),
             tint = DockInk,
         )
         Text(
             text = label,
             style = TextStyle(
-                fontSize = 10.sp,
-                lineHeight = 11.sp,
+                fontSize = 9.sp,
+                lineHeight = 10.sp,
                 fontWeight = FontWeight.Medium,
             ),
             color = DockInk,
@@ -1007,7 +1012,7 @@ private fun WeekSwitchDockButton(
                 Icons.Outlined.SwapHoriz,
                 contentDescription = "切换周次",
                 tint = DockInk,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }

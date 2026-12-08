@@ -196,6 +196,16 @@ private val CELL_HEIGHT = 62.dp
 private val TIME_COLUMN_WIDTH = 44.dp
 
 /**
+ * 最后一节课还能再往上滑多远，也就是它停住之后与 dock 上沿之间那道空白。
+ *
+ * 底部留白 [bottomSpacer] 本身只等于「dock 压住的那一截」，滚到底时最后一节
+ * 恰好贴着 dock 上沿露出来 —— 一分不多。可那样太挤：贴边读起来像被裁掉半行，
+ * 而且手势滑到底没有任何收束感。这一段是纯额外余量，只加长可滚动距离，
+ * 不移动任何元素；没滚到底时它整个在屏幕外面，看不见。
+ */
+private val WEEK_BOTTOM_SLACK = 32.dp
+
+/**
  * 周标题反白 / 顶部灰幕的滚动阈值：标题在 64dp 顶栏里垂直居中，
  * 滚过 16dp 时表头已经顶到文字下沿。两个组件共用同一个值，颜色和灰幕才会同步。
  */
@@ -594,8 +604,11 @@ fun WeekScreen(
     // 底部留白 = 手势条 + dock 下方的缝 + dock 本身，正好是 dock 压在内容上的那一截。
     // 这个数不是拍出来的：滚动内容再往上，最后一节就停在 dock 的上沿 ——
     // 既不会被 dock 挡住，也不会被多留的空白顶得高高悬在 dock 上面。
+    //
+    // 再叠一段 [WEEK_BOTTOM_SLACK]：上面这三项只是「刚好不被挡住」，想让它离开
+    // dock 上沿、留出一道呼吸缝，就得有额外的可滚动距离。
     val bottomSpacer = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-        DOCK_BOTTOM_MARGIN + DOCK_HEIGHT
+        DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + WEEK_BOTTOM_SLACK
     // 顶栏 = 状态栏 + 64dp 标题行。滚动区从屏幕顶端开始，表头可以一直滑进状态栏；
     // 静止时用同高的 Spacer 把表头顶回标题行下方。
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -815,8 +828,9 @@ fun WeekScreen(
                                     }
                                 }
 
-                                // 拉到底时第十节正好停在 tab 栏上沿。留白写成 dock 占掉的高度，
-                                // 所以「还能再往上滑多少」= 最后一节课到 dock 上沿的距离，一分不多。
+                                // 拉到底时最后一节停在 dock 上沿再往上 [WEEK_BOTTOM_SLACK] 处。
+                                // 这段留白只决定「还能再往上滑多少」，不参与任何定位：
+                                // 没滚到底时它在视口外面，所以不会在课上完的周里多出一片空白。
                                 Spacer(Modifier.height(bottomSpacer))
                             }
 
