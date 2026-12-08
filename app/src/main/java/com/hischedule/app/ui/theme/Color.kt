@@ -46,6 +46,22 @@ data class AppColors(
     val overlayStroke: Color,
     val menuOverlayFill: Color,
     val glassContainer: Color,
+    /**
+     * 底部玻璃面板的底色。
+     *
+     * 比 [glassContainer] 更实：dock 只有 56dp 高、底下永远是课表色块，0.4 的透度刚好；
+     * 而选择面板要盖住整屏并承载文字滚轮，太透会跟背后的页面文字糊在一起，读不清选中的那行。
+     */
+    val glassSheet: Color,
+    /**
+     * 底部浮层玻璃胶囊（「新建课表 / 删除 / 添加上课时段」）的填充色。
+     *
+     * 这几个胶囊底下是列表行，必须自己填一层才看得见边界（采不到内容，见 GlassDock.kt），
+     * 所以这里不能直接借用 surfaceContainer——那个色相是偏蓝的冷灰（#EDF2F8），
+     * 压到 0.72 之后整颗胶囊会发蓝，和顶栏那颗不上色的中性玻璃并排放着明显两块颜色。
+     * 这里取中性灰（R=G=B），只负责「比白卡暗一档、比页面灰略暗」，不带任何色相。
+     */
+    val glassDock: Color,
     val rowPressed: Color,
     val idleCell: Color,
 
@@ -151,6 +167,10 @@ val LightAppColors = AppColors(
     // 但内容已经不可能干扰菜单文字的对比度。
     menuOverlayFill = Color(0xFFFBFBFC).copy(alpha = 0.97f),
     glassContainer = Color(0xFFFAFAFA).copy(alpha = 0.4f),
+    // 选择面板比 dock 更实：0.72 之后背后的页面只剩一团被糊开的明暗，文字读不出来，
+    // 面板自己那三行滚轮数字才是干净的。太透的话两边文字会互相干扰。
+    glassSheet = Color(0xFFFAFAFA).copy(alpha = 0.72f),
+    glassDock = Color(0xFFEDEDEF),
     rowPressed = Color(0xFFEFF0F2),
     idleCell = Color(0xFFF3F4F6),
 
@@ -195,6 +215,8 @@ val DarkAppColors = AppColors(
     // 深色同理：0.95 时底下的课程色块会透上来，白字边缘发脏。与浅色一起收到 0.97。
     menuOverlayFill = Color(0xFF1C2026).copy(alpha = 0.97f),
     glassContainer = Color(0xFF121212).copy(alpha = 0.4f),
+    glassSheet = Color(0xFF121212).copy(alpha = 0.72f),
+    glassDock = Color(0xFF2A2A2D),
     rowPressed = Color(0xFF2B3038),
     idleCell = Color(0xFF272C34),
 
@@ -225,6 +247,8 @@ val SurfaceLow: Color
     @Composable get() = LocalAppColors.current.surfaceLow
 val SurfaceContainer: Color
     @Composable get() = LocalAppColors.current.surfaceContainer
+val GlassDockFill: Color
+    @Composable get() = LocalAppColors.current.glassDock
 val SurfaceHigh: Color
     @Composable get() = LocalAppColors.current.surfaceHigh
 val SurfaceHighest: Color
@@ -263,6 +287,8 @@ val MenuOverlayFill: Color
     @Composable get() = LocalAppColors.current.menuOverlayFill
 val GlassContainer: Color
     @Composable get() = LocalAppColors.current.glassContainer
+val GlassSheetFill: Color
+    @Composable get() = LocalAppColors.current.glassSheet
 
 val TextPrimary: Color
     @Composable get() = LocalAppColors.current.textPrimary

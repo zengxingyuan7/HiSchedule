@@ -10,9 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +65,7 @@ import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.openUrl
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
@@ -144,62 +144,51 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit, onOpenChangelog: () -
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        PageTopBar(title = "关于 Hi 课表", onBack = onBack)
+    ScrollPage(
+        topBar = { PageTopBar(title = "关于 Hi 课表", onBack = onBack) },
+        contentPadding = PaddingValues(top = GROUP_GAP, bottom = 28.dp),
+        spacing = SettingsStyle.CardGap,
+    ) {
+        HeroBlock(
+            version = versionLabel,
+            checking = checking,
+            onCheckUpdate = { onCheckUpdate() },
+            // 更新日志现在在 App 内看（ChangelogScreen 拉 GitHub Releases 的正文），
+            // 不再跳浏览器：这是「我这一版多了什么」的常用入口，跳出去还得等网页。
+            onChangelog = onOpenChangelog,
+            downloadState = downloadState,
+            onInstallUpdate = { UpdateDownloadManager.install(context) },
+        )
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = GROUP_GAP),
-            verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap),
-        ) {
-            item {
-                HeroBlock(
-                    version = versionLabel,
-                    checking = checking,
-                    onCheckUpdate = { onCheckUpdate() },
-                    // 更新日志现在在 App 内看（ChangelogScreen 拉 GitHub Releases 的正文），
-                    // 不再跳浏览器：这是「我这一版多了什么」的常用入口，跳出去还得等网页。
-                    onChangelog = onOpenChangelog,
-                    downloadState = downloadState,
-                    onInstallUpdate = { UpdateDownloadManager.install(context) },
-                )
-            }
+        // 更新相关：自动检测开关 + 更新渠道，同一块卡片里两行。
+        SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
+            SettingsSwitchRow(
+                title = "自动检测更新",
+                checked = settings.autoCheckUpdate,
+                onCheckedChange = { vm.setAutoCheckUpdate(it) },
+            )
+            SettingsDivider()
+            ChannelRow(
+                channel = settings.releaseChannel,
+                onSelect = { vm.setReleaseChannel(it) },
+            )
+        }
 
-            // 更新相关：自动检测开关 + 更新渠道，同一块卡片里两行。
-            item {
-                SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
-                    SettingsSwitchRow(
-                        title = "自动检测更新",
-                        checked = settings.autoCheckUpdate,
-                        onCheckedChange = { vm.setAutoCheckUpdate(it) },
-                    )
-                    SettingsDivider()
-                    ChannelRow(
-                        channel = settings.releaseChannel,
-                        onSelect = { vm.setReleaseChannel(it) },
-                    )
-                }
-            }
-
-            // 项目主页与问题反馈：都是「点出去看一眼」的外链，合成一块两行。
-            item {
-                SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
-                    // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
-                    SettingsRow(
-                        title = "项目",
-                        value = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}",
-                        onClick = { openUrl(context, Updater.REPO_URL) },
-                    )
-                    SettingsDivider()
-                    // 问题反馈：直达仓库 Issues，报错 / 提需求都在这里，不需要另开渠道。
-                    SettingsRow(
-                        title = "问题反馈",
-                        value = "GitHub Issues",
-                        onClick = { openUrl(context, "${Updater.REPO_URL}/issues") },
-                    )
-                }
-            }
+        // 项目主页与问题反馈：都是「点出去看一眼」的外链，合成一块两行。
+        SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
+            // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
+            SettingsRow(
+                title = "项目",
+                value = "${Updater.REPO_OWNER}/${Updater.REPO_NAME}",
+                onClick = { openUrl(context, Updater.REPO_URL) },
+            )
+            SettingsDivider()
+            // 问题反馈：直达仓库 Issues，报错 / 提需求都在这里，不需要另开渠道。
+            SettingsRow(
+                title = "问题反馈",
+                value = "GitHub Issues",
+                onClick = { openUrl(context, "${Updater.REPO_URL}/issues") },
+            )
         }
     }
 

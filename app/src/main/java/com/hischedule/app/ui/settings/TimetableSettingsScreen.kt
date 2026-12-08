@@ -1,9 +1,9 @@
 package com.hischedule.app.ui.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -45,11 +44,14 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.components.MinutesWheelSheet
+import com.hischedule.app.ui.components.DurationSheet
+import com.hischedule.app.ui.components.GlassSheet
+import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PageTopBar
-import com.hischedule.app.ui.components.StableBottomSheet
-import com.hischedule.app.ui.components.SheetHeader
+import com.hischedule.app.ui.components.ScrollPage
+import com.hischedule.app.ui.components.WheelColon
 import com.hischedule.app.ui.components.WheelColumn
+import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.theme.AppSurface
@@ -116,10 +118,9 @@ fun TimetableSettingsScreen(
     var breakMinutes by remember { mutableStateOf(5) }
     var periods by remember { mutableStateOf<List<PeriodTime>>(DEFAULT_PERIOD_TIMES) }
     var groupSizes by remember { mutableStateOf(listOf(4, 4, 2)) }
-    // 时长选择面板：true=上课时长 false=课间时长。
-    var durationSheet by remember { mutableStateOf<Boolean?>(null) }
-    // 正在改起止时间的节次下标；一个面板里同时调开始和结束，不再连弹两轮。
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    // 所有选择面板都由 AppRoot 那张玻璃面板宿主来画：面板必须落在页面录制层外面，
+    // 否则玻璃采样会读到自己（见 GlassSheet.kt）。这里只负责按需 show 一个内容进去。
+    val glassSheet = LocalGlassSheetHost.current
     // 键盘和底部滚轮面板会互相抢 ime 空间：面板出现前先把输入焦点摘掉，键盘随之下收。
     val focusManager = LocalFocusManager.current
 
@@ -133,140 +134,137 @@ fun TimetableSettingsScreen(
         periods = t.periodTimes
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        PageTopBar(
-            title = "上课时间",
-            onBack = onBack,
-            // 不再是黑胶囊：与学期管理页「管理 / 完成」、开学日期页「保存」同一颗白胶囊，
-            // 顶栏上只留「一块白色圆润方」，标题才是这行的主角。
-            actionText = "保存",
-            onAction = {
-                vm.saveTimetable(
-                    classMinutes = classMinutes,
-                    breakMinutes = breakMinutes,
-                    groupSizes = groupSizes,
-                    periodTimes = periods,
-                )
-                onBack()
-            },
-        )
-
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                EditorCard {
-                    EditorValueRow("每节课时长", "$classMinutes 分钟") {
-                        focusManager.clearFocus()
-                        durationSheet = true
-                    }
-                    RowDivider()
-                    EditorValueRow("课间休息时长", "$breakMinutes 分钟") {
-                        focusManager.clearFocus()
-                        durationSheet = false
-                    }
+    ScrollPage(
+        topBar = {
+            PageTopBar(
+                title = "上课时间",
+                onBack = onBack,
+                // 不再是黑胶囊：与学期管理页「管理 / 完成」、开学日期页「保存」同一颗白胶囊，
+                // 顶栏上只留「一块白色圆润方」，标题才是这行的主角。
+                actionText = "保存",
+                onAction = {
+                    vm.saveTimetable(
+                        classMinutes = classMinutes,
+                        breakMinutes = breakMinutes,
+                        groupSizes = groupSizes,
+                        periodTimes = periods,
+                    )
+                    onBack()
+                },
+            )
+        },
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp,
+        ),
+        spacing = 12.dp,
+    ) {
+        EditorCard {
+            EditorValueRow("每节课时长", "$classMinutes 分钟") {
+                focusManager.clearFocus()
+                glassSheet?.show { close ->
+                    DurationSheet(
+                        title = "每节课时长",
+                        options = CLASS_MINUTES,
+                        initialMinutes = classMinutes,
+                        onClose = close,
+                        onConfirm = {
+                            classMinutes = it
+                            close()
+                        },
+                    )
                 }
             }
+            RowDivider()
+            EditorValueRow("课间休息时长", "$breakMinutes 分钟") {
+                focusManager.clearFocus()
+                glassSheet?.show { close ->
+                    DurationSheet(
+                        title = "课间休息时长",
+                        options = BREAK_MINUTES,
+                        initialMinutes = breakMinutes,
+                        onClose = close,
+                        onConfirm = {
+                            breakMinutes = it
+                            close()
+                        },
+                    )
+                }
+            }
+        }
 
-            PERIOD_GROUPS.forEach { group ->
-                item {
-                    EditorCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            GroupIcon(group.icon)
-                            // 图标底托去掉后从 28dp 缩到 20dp，间距补 8dp 让标题位置不动。
-                            Spacer(Modifier.width(18.dp))
-                            Text(
-                                text = group.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = TextPrimary,
-                                modifier = Modifier.weight(1f),
+        PERIOD_GROUPS.forEach { group ->
+            EditorCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GroupIcon(group.icon)
+                    // 图标底托去掉后从 28dp 缩到 20dp，间距补 8dp 让标题位置不动。
+                    Spacer(Modifier.width(18.dp))
+                    Text(
+                        text = group.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val count = groupSizes[group.index]
+                    CircleIconButton(Icons.Filled.Remove, "减少") {
+                        val result = removeFromGroup(periods, groupSizes, group.index)
+                        periods = result.first
+                        groupSizes = result.second
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Text("$count", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Spacer(Modifier.width(14.dp))
+                    CircleIconButton(Icons.Filled.Add, "增加") {
+                        val result = addToGroup(periods, groupSizes, group.index, classMinutes, breakMinutes)
+                        periods = result.first
+                        groupSizes = result.second
+                    }
+                }
+                // 组头（图标 / 名称 / 加减）和它下面的节次之间也补一条：
+                // 卡片里原来一条线都没有，整块白面糊成一片，分不清哪几行同属一组。
+                RowDivider()
+                groupIndices(groupSizes, group.index).forEachIndexed { i, index ->
+                    if (i > 0) RowDivider()
+                    val slot = periods[index]
+                    EditorValueRow(
+                        title = "第${slot.period}节",
+                        value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
+                    ) {
+                        focusManager.clearFocus()
+                        val slot = periods[index]
+                        glassSheet?.show { close ->
+                            TimeWheelSheet(
+                                title = "第${slot.period}节课",
+                                initialStart = slot.start,
+                                initialEnd = slot.end,
+                                classMinutes = classMinutes,
+                                onClose = close,
+                                onConfirm = { start, end ->
+                                    // 结束没调到开始之后时，按当前上课时长补出一节课，
+                                    // 保证存进去的作息合法。
+                                    val (s, e) = normalizeTimeRange(
+                                        start.hour * 60 + start.minute,
+                                        end.hour * 60 + end.minute,
+                                        classMinutes,
+                                        changedStart = true,
+                                    )
+                                    periods = periods.toMutableList().also {
+                                        it[index] = slot.copy(
+                                            start = LocalTime.of(s / 60, s % 60),
+                                            end = LocalTime.of(e / 60, e % 60),
+                                        )
+                                    }
+                                    close()
+                                },
                             )
-                            val count = groupSizes[group.index]
-                            CircleIconButton(Icons.Filled.Remove, "减少") {
-                                val result = removeFromGroup(periods, groupSizes, group.index)
-                                periods = result.first
-                                groupSizes = result.second
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Text("$count", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Spacer(Modifier.width(14.dp))
-                            CircleIconButton(Icons.Filled.Add, "增加") {
-                                val result = addToGroup(periods, groupSizes, group.index, classMinutes, breakMinutes)
-                                periods = result.first
-                                groupSizes = result.second
-                            }
-                        }
-                        // 组头（图标 / 名称 / 加减）和它下面的节次之间也补一条：
-                        // 卡片里原来一条线都没有，整块白面糊成一片，分不清哪几行同属一组。
-                        RowDivider()
-                        groupIndices(groupSizes, group.index).forEachIndexed { i, index ->
-                            if (i > 0) RowDivider()
-                            val slot = periods[index]
-                            EditorValueRow(
-                                title = "第${slot.period}节",
-                                value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
-                            ) {
-                                focusManager.clearFocus()
-                                editingIndex = index
-                            }
                         }
                     }
                 }
             }
         }
-    }
-
-    // 时长面板：一列滚轮列完所有档位，滚到哪档点「完成」就是哪档。
-    durationSheet?.let { isClass ->
-        val options = if (isClass) CLASS_MINUTES else BREAK_MINUTES
-        val current = if (isClass) classMinutes else breakMinutes
-        MinutesWheelSheet(
-            title = if (isClass) "每节课上课时长" else "课间休息时长",
-            options = options,
-            initialMinutes = current,
-            onDismiss = { durationSheet = null },
-            onConfirm = { picked ->
-                if (isClass) classMinutes = picked else breakMinutes = picked
-                durationSheet = null
-            },
-        )
-    }
-
-    // 节次时间面板：开始 / 结束两组滚轮同屏调整，一次「完成」写回，不再先开始后结束连弹两次。
-    val target = editingIndex
-    if (target != null && target < periods.size) {
-        val slot = periods[target]
-        TimeWheelSheet(
-            title = "第${slot.period}节时间",
-            initialStart = slot.start,
-            initialEnd = slot.end,
-            classMinutes = classMinutes,
-            onDismiss = { editingIndex = null },
-            onConfirm = { start, end ->
-                // 结束没调到开始之后时，按当前上课时长补出一节课，保证存进去的作息合法。
-                val (s, e) = normalizeTimeRange(
-                    start.hour * 60 + start.minute,
-                    end.hour * 60 + end.minute,
-                    classMinutes,
-                    changedStart = true,
-                )
-                periods = periods.toMutableList().also {
-                    it[target] = slot.copy(
-                        start = LocalTime.of(s / 60, s % 60),
-                        end = LocalTime.of(e / 60, e % 60),
-                    )
-                }
-                editingIndex = null
-            },
-        )
     }
 }
 
@@ -274,15 +272,17 @@ fun TimetableSettingsScreen(
  * 节次时间滚轮面板：开始和结束各两列纯数字滚轮同排（08 : 10 - 08 : 55），
  * 一屏一次改完。开始滚过结束时结束列立刻自动往后让，反之亦然；
  * 确认时再按同一规则兜底一次。
+ *
+ * 开始、结束各用一个 [WheelFrame]：分割线因此分成两段、中间断开，
+ * 「—」正好落在断口里，一眼能看出这是两个时刻而不是四个数字并排。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TimeWheelSheet(
     title: String,
     initialStart: LocalTime,
     initialEnd: LocalTime,
     classMinutes: Int,
-    onDismiss: () -> Unit,
+    onClose: () -> Unit,
     onConfirm: (LocalTime, LocalTime) -> Unit,
 ) {
     // 先归一初始值：各列首次组合都会上报一次选中项，若原始数据起止倒置，
@@ -359,75 +359,63 @@ private fun TimeWheelSheet(
     val hours = remember { (0..23).map { it.toString().padStart(2, '0') } }
     val minutes = remember { (0..59).map { it.toString().padStart(2, '0') } }
 
-    StableBottomSheet(
-        onDismissRequest = onDismiss,
+    GlassSheet(
+        title = title,
+        onDismiss = onClose,
+        onConfirm = {
+            onConfirm(LocalTime.of(startHour, startMinute), LocalTime.of(endHour, endMinute))
+        },
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            SheetHeader(
-                title = title,
-                onCancel = onDismiss,
-                onConfirm = {
-                    onConfirm(LocalTime.of(startHour, startMinute), LocalTime.of(endHour, endMinute))
-                },
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            // 开始 / 结束并排：08 : 10 - 08 : 55，时分之间冒号，起止之间短横线。
-            WheelFrame(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                itemHeight = 46.dp,
-            ) {
+            WheelFrame(itemHeight = 52.dp, modifier = Modifier.weight(1f)) {
                 WheelColumn(
                     values = hours,
                     initialIndex = startHour,
                     onSelect = ::onStartHourPicked,
                     syncIndex = startHourSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
+                    itemHeight = 52.dp,
+                    centerStyle = MaterialTheme.typography.titleLarge,
+                    sideStyle = MaterialTheme.typography.bodyLarge,
                 )
-                Text(
-                    text = ":",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
-                )
+                WheelColon()
                 WheelColumn(
                     values = minutes,
                     initialIndex = startMinute,
                     onSelect = ::onStartMinutePicked,
                     syncIndex = startMinuteSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
+                    itemHeight = 52.dp,
+                    centerStyle = MaterialTheme.typography.titleLarge,
+                    sideStyle = MaterialTheme.typography.bodyLarge,
                 )
-                Text(
-                    text = "-",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+            }
+            // 短横用自绘：字符连字符和冒号一样对不上滚轮中线。
+            WheelDash(modifier = Modifier.padding(horizontal = 9.dp))
+            WheelFrame(itemHeight = 52.dp, modifier = Modifier.weight(1f)) {
                 WheelColumn(
                     values = hours,
                     initialIndex = endHour,
                     onSelect = ::onEndHourPicked,
                     syncIndex = endHourSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
+                    itemHeight = 52.dp,
+                    centerStyle = MaterialTheme.typography.titleLarge,
+                    sideStyle = MaterialTheme.typography.bodyLarge,
                 )
-                Text(
-                    text = ":",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
-                )
+                WheelColon()
                 WheelColumn(
                     values = minutes,
                     initialIndex = endMinute,
                     onSelect = ::onEndMinutePicked,
                     syncIndex = endMinuteSync.takeIf { it >= 0 },
                     modifier = Modifier.weight(1f),
+                    itemHeight = 52.dp,
+                    centerStyle = MaterialTheme.typography.titleLarge,
+                    sideStyle = MaterialTheme.typography.bodyLarge,
                 )
             }
         }

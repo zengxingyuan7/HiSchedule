@@ -183,27 +183,51 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch { repo.setCurrentSemester(id) }
     }
 
-    /** 删学期；删的正好是当前学期时，自动切到剩下的第一个（没有就置空）。 */
-    fun deleteSemester(id: String) {
+    /**
+     * 删学期（课表管理里多选之后一次删掉若干张）；删的里面有当前学期时，
+     * 自动切到剩下的第一个（没有就置空）。
+     *
+     * 批量删除只发一条提示：用户是一次操作删掉的，不该收到一串「已删除」。
+     */
+    fun deleteSemesters(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val targets = ids.toSet()
         viewModelScope.launch {
             // 以设置里的真实值判断是不是当前学期，别用可能还没更新的缓存状态。
             val currentId = repo.userSettings.first().currentSemesterId
-            val wasCurrent = currentId == id || (currentId == null && semesters.value.orEmpty().firstOrNull()?.id == id)
-            val removedName = semesters.value.orEmpty().firstOrNull { it.id == id }?.name
-            repo.deleteSemester(id)
-            if (wasCurrent) {
-                val next = repo.semesters.first().firstOrNull()
-                repo.setCurrentSemester(next?.id)
-                _messages.tryEmit(
-                    when {
-                        removedName == null -> "已删除该课表"
-                        next == null -> "「$removedName」已删除，当前没有课表"
-                        else -> "「$removedName」已删除，已切换到「${next.name}」"
-                    },
-                )
+            val all = semesters.value.orEmpty()
+            val wasCurrent = if (currentId != null) {
+                currentId in targets
             } else {
-                _messages.tryEmit("已删除「${removedName ?: "该课表"}」")
+                // 还没设过当前学期时，列表第一条就是「当前」那张（与页面的判断同口径）。
+                all.firstOrNull()?.id?.let { it in targets } == true
             }
+            val removed = all.filter { it.id in targets }
+            targets.forEach { repo.deleteSemester(it) }
+            val next = if (wasCurrent) {
+                val rest = repo.semesters.first().firstOrNull()
+                repo.setCurrentSemester(rest?.id)
+                rest
+            } else {
+                null
+            }
+            _messages.tryEmit(
+                when {
+                    removed.isEmpty() -> "已删除课表"
+                    removed.size == 1 -> buildString {
+                        append("「${removed.first().name}」已删除")
+                        if (wasCurrent) {
+                            append(if (next == null) "，当前没有课表" else "，已切换到「${next.name}」")
+                        }
+                    }
+                    else -> buildString {
+                        append("已删除 ${removed.size} 张课表")
+                        if (wasCurrent) {
+                            append(if (next == null) "，当前没有课表" else "，已切换到「${next.name}」")
+                        }
+                    }
+                },
+            )
         }
     }
 

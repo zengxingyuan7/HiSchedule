@@ -22,7 +22,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -56,8 +55,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -145,6 +142,8 @@ import com.hischedule.app.glass.liquidPressTransform
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.CourseDetailSheet
+import com.hischedule.app.ui.components.GlassSheet
+import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PopupMenuItem
 import com.hischedule.app.ui.components.RoundButtonIconSize
 import com.hischedule.app.ui.components.RoundIconButton
@@ -160,6 +159,7 @@ import com.hischedule.app.ui.theme.DimmedCourseTone
 import com.hischedule.app.ui.theme.CourseTones
 import com.hischedule.app.ui.theme.IdleCell
 import com.hischedule.app.ui.theme.LightAppColors
+import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
@@ -369,7 +369,8 @@ fun WeekScreen(
     // 同一门课按周次换教室、换老师时，不会把别的周次的地点也列进本周的卡片。
     var selectedWeekIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var weekSheetVisible by remember { mutableStateOf(false) }
+    // 周次面板由 AppRoot 的玻璃宿主来画（必须落在页面录制层外面，见 GlassSheet.kt）。
+    val glassSheet = LocalGlassSheetHost.current
 
     // 从下拉/浮标跳周统一走这里：带动画滚到目标页，currentPage 变化自然带动表头与网格。
     val goToWeek: (Int) -> Unit = { week ->
@@ -377,10 +378,27 @@ fun WeekScreen(
         if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
     }
 
-    // dock 左端那颗「切换周次」点下来就开这张面板。只登记一次：面板的显隐仍是本页的
-    // remember 状态，dock 那边只是拿到一个「去开面板」的动作，不持有任何周次状态。
-    LaunchedEffect(Unit) {
-        weekDock.openWeekPicker = { weekSheetVisible = true }
+    // dock 左端那颗「切换周次」点下来就开这张面板。只登记一次：dock 那边只是拿到一个
+    // 「去开面板」的动作，不持有任何周次状态，也不参与面板里滚轮的值。
+    // 面板读的是「打开那一刻」的当前页：滚动停下才可能变，所以不会读到抖动的中间值。
+    // 两个 key 都要挂上：这个 lambda 在注册那一刻就把 totalWeeks / todayWeek 捕获进去了，
+    // 只跑一次的话，换学期之后面板会拿着旧的周数上限和「本周」。
+    LaunchedEffect(totalWeeks, todayWeek) {
+        weekDock.openWeekPicker = {
+            glassSheet?.show { close ->
+                WeekPickerSheet(
+                    totalWeeks = totalWeeks,
+                    // 打开那一刻的当前周：derivedStateOf 不会因为滚动中间值反复触发。
+                    selectedWeek = selectedWeekState.value,
+                    currentWeek = todayWeek,
+                    onPick = {
+                        goToWeek(it)
+                        close()
+                    },
+                    onDismiss = close,
+                )
+            }
+        }
     }
     // 长按那颗钮回本周。这里不能和上面合并成 LaunchedEffect(Unit)：todayWeek 在冷启动时
     // 还是 null（学期没读出来），动作要是那时候就登记死，之后永远跳不动。
@@ -875,20 +893,6 @@ fun WeekScreen(
         }
     }
 
-    if (weekSheetVisible) {
-        WeekPickerSheet(
-            totalWeeks = totalWeeks,
-            // 弹窗打开时才读当前周次，此时并没有在滑动，不影响切周帧率。
-            selectedWeek = selectedWeekState.value,
-            currentWeek = todayWeek,
-            onPick = {
-                goToWeek(it)
-                weekSheetVisible = false
-            },
-            onDismiss = { weekSheetVisible = false },
-        )
-    }
-
     CourseDetailSheet(
         courses = selectedCourses,
         semester = semester,
@@ -974,7 +978,9 @@ private fun WeekTitle(
         if (showWeek) {
             // 深色页底本来就是暗的，标题不需要「滑进课表就反白」；
             // 只有浅色页才需要在灰幕上切成白字。
-            val dark = isSystemInDarkTheme()
+            // 读 LocalDarkTheme 而不是 isSystemInDarkTheme()：后者的 LocalConfiguration
+            // 在本 App 里不会随系统 uiMode 更新（见 MainActivity.systemDark）。
+            val dark = LocalDarkTheme.current
             val titleColor by animateColorAsState(
                 targetValue = if (overTimetable && !dark) OnInteractionInk else InteractionInk,
                 animationSpec = tween(durationMillis = 120),
@@ -1271,8 +1277,7 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-/** 周次选择：底部弹出的卡片，按 6 列网格排周次，点一下直接跳过去。 */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 周次选择：底部玻璃面板，按 6 列网格排周次，点一下直接跳过去。 */
 @Composable
 private fun WeekPickerSheet(
     totalWeeks: Int,
@@ -1281,87 +1286,56 @@ private fun WeekPickerSheet(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    // 先播完收起动画再改周次，避免卡片瞬间消失、显得很突兀。
-    // （面板禁用了拖拽手势，程序 hide 不受影响，见 StableBottomSheet 的注释。）
-    val pick: (Int) -> Unit = { week ->
-        scope.launch { sheetState.hide() }.invokeOnCompletion {
-            if (!sheetState.isVisible) onPick(week)
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        // 全 app 的底部面板都不允许下滑拖走，这里也一样：只留点遮罩 / 选项两条关闭路径。
-        sheetGesturesEnabled = false,
-        // 和添加课程页的周次面板一致：面板自带标题，不要顶部那根拖拽横条。
-        dragHandle = null,
+    GlassSheet(
+        title = "选择周次",
+        onDismiss = onDismiss,
+        // 点某一周就跳过去，没有第二步，所以不要「确定」键（见 GlassSheet 的 confirmText）。
+        confirmText = null,
+        cancelText = "关闭",
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 24.dp),
-        ) {
-            // 标题独占一行居中。
-            Text(
-                text = "选择周次",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(16.dp))
-
-            // 和添加课程页的周次面板同一套格子：等宽圆角长方形、高 44dp，
-            // 选中黑底白字；翻到别周时本周改用黑色描边标识，字不加粗。
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                (1..totalWeeks).chunked(PICKER_COLUMNS).forEach { rowWeeks ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rowWeeks.forEach { week ->
-                            val selected = week == selectedWeek
-                            val isCurrent = week == currentWeek
-                            val shape = RoundedCornerShape(10.dp)
-                            Surface(
-                                onClick = { pick(week) },
-                                shape = shape,
-                                color = if (selected) InteractionInk else PickerCellIdle,
-                                contentColor = if (selected) OnInteractionInk else TextPrimary,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .then(
-                                        if (isCurrent && !selected) {
-                                            Modifier.border(1.5.dp, InteractionInk, shape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "$week",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) {
-                                            FontWeight.SemiBold
-                                        } else {
-                                            FontWeight.Normal
-                                        },
-                                    )
-                                }
+        // 和添加课程页的周次面板同一套格子：等宽圆角长方形、高 44dp，
+        // 选中黑底白字；翻到别周时本周改用黑色描边标识，字不加粗。
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            (1..totalWeeks).chunked(PICKER_COLUMNS).forEach { rowWeeks ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowWeeks.forEach { week ->
+                        val selected = week == selectedWeek
+                        val isCurrent = week == currentWeek
+                        val shape = RoundedCornerShape(10.dp)
+                        Surface(
+                            onClick = { onPick(week) },
+                            shape = shape,
+                            color = if (selected) InteractionInk else PickerCellIdle,
+                            contentColor = if (selected) OnInteractionInk else TextPrimary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .then(
+                                    if (isCurrent && !selected) {
+                                        Modifier.border(1.5.dp, InteractionInk, shape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "$week",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                )
                             }
                         }
-                        // 最后一行不满 5 个时补空位，格子宽度和上面几行对齐。
-                        repeat(PICKER_COLUMNS - rowWeeks.size) { Spacer(Modifier.weight(1f)) }
                     }
+                    // 最后一行不满 5 个时补空位，格子宽度和上面几行对齐。
+                    repeat(PICKER_COLUMNS - rowWeeks.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-
         }
     }
 }

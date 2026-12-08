@@ -10,7 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.key
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -121,23 +121,53 @@ private val AppShapes = Shapes(
     extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(30.dp),
 )
 
+/**
+ * 当前是否深色。**读这个，不要再用 [isSystemInDarkTheme]**。
+ *
+ * 原因见 MainActivity 的 `systemDark`：本 App 在 attachBaseContext 里把 locale 固定成中文，
+ * 用的是 createConfigurationContext —— 那份 Resources 是独立的，系统更新全局配置时带不上它。
+ * 所以「不重建 Activity」的前提下，resources 里的 uiMode 永远停在启动那一刻，
+ * LocalConfiguration（进而 isSystemInDarkTheme）不会变。深浅状态改由 Activity 从
+ * onConfigurationChanged 里接过来，从这里下发。
+ */
+val LocalDarkTheme = compositionLocalOf { false }
+
 /** 只用系统暗色开关，不提供应用内设置；状态栏图标跟随明暗反转。 */
 @Composable
-fun HiScheduleTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun HiScheduleTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
     val colors = if (dark) DarkAppColors else LightAppColors
     SystemBarsEffect(dark)
-    CompositionLocalProvider(LocalAppColors provides colors) {
-        // key(dark) 让深浅切换时整棵子树重建一次：常驻 tab（我的、周课表）不随导航栈
-        // 销毁，只靠 CompositionLocal 通知会被 layerBackdrop / parked 的缓存挡住刷新。
-        key(dark) {
-            MaterialTheme(
-                colorScheme = if (dark) DarkColorScheme else LightColorScheme,
-                typography = Typography,
-                shapes = AppShapes,
-                content = content,
-            )
-        }
+    // 这里不用 key(dark) 重建整棵子树。
+    //
+    // 曾经有这层 key：当时的 LocalAppColors 是 staticCompositionLocalOf，静态版本不追踪
+    // 读取方，常驻组合的 tab（我的 / 周课表）切深浅后停在旧色，于是拿「重建整棵树」硬刷。
+    // 根因后来在 Color.kt 修掉了（改成 compositionLocalOf，读取方会被标脏），key 就只剩代价：
+    //
+    //   1. key() 换掉的是 composition group，旧节点的 remember 与 rememberSaveable 全部作废
+    //      （保存值随注册表一起注销，savedInstanceState 救不回来）→ 停在「我的」切深浅，
+    //      tab 会莫名跳回「本周」；
+    //   2. `composedTabs` / `warmingTab` 是普通 remember，重置回「本周」后与恢复出来的
+    //      tabIndex 错开，选中页不在组合里 → 整屏空白、只剩 dock 亮着；
+    //   3. dock 的 LiquidBottomTabs 拿 lambda 的**实例**当记忆 key，整树重建会让它内部的
+    //      currentIndex 与真实选中项错位，切页直接卡死；
+    //   4. 教务导入页的 WebView 会重建，且 `school` 参数（普通 remember）随之清空 → 空白页。
+    //
+    // 现在颜色变化只走 CompositionLocal 的失效传播：读过颜色的地方重组，其余什么都不动。
+    // 如果将来发现某个页面切深浅后停在旧色，那是它把颜色 remember 住了，去修那一处，
+    // 不要恢复这层 key。
+    CompositionLocalProvider(
+        LocalAppColors provides colors,
+        LocalDarkTheme provides dark,
+    ) {
+        MaterialTheme(
+            colorScheme = if (dark) DarkColorScheme else LightColorScheme,
+            typography = Typography,
+            shapes = AppShapes,
+            content = content,
+        )
     }
 }
 

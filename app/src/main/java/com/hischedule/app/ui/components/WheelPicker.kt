@@ -1,7 +1,7 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Box
@@ -11,10 +11,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,17 +28,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.theme.TextPrimary
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
  * 滚轮选择器的外框：默认三行高（可用 [visibleRows] 放宽到五行等），
- * 中间一圈细描边标出「选中的是这一行」。
+ * 中间一圈用**两条发丝分割线**标出「选中的是这一行」。
  *
  * 用法是往里放若干 [WheelColumn]，每列 `Modifier.weight(1f)`：
  * ```
@@ -47,7 +54,12 @@ import kotlinx.coroutines.launch
  *     WheelColumn(hours, initial = 8, onSelect = { ... }, modifier = Modifier.weight(1f))
  * }
  * ```
- * 描边框画在列下面（先画框再放内容），不会挡住拖动：它自己不接收触摸。
+ * 两条线画在列下面（先画线再放内容），不接收触摸，拖动不受影响。
+ *
+ * 以前这里画的是一整圈圆角描边：四角把「选中行」圈成一个盒子，在多列并排时
+ * 会变成几个方框叠在玻璃面板上，边框比滚轮本身还显眼。改成上下两条通长的发丝线之后，
+ * 视线只被「夹住的那一行」引导，和 iOS / ColorOS 的日期时间选择器是同一套语言，
+ * 玻璃面板也终于透得出来。线宽取 1 物理像素（用 density 换算），不随缩放变粗变细。
  */
 @Composable
 fun WheelFrame(
@@ -57,22 +69,83 @@ fun WheelFrame(
     visibleRows: Int = 3,
     content: @Composable RowScope.() -> Unit,
 ) {
+    // 与 SettingsDivider 同一个口径：1 物理像素，高分屏上才是真正的「发丝」。
+    val hairline = with(LocalDensity.current) { (1f / density).dp }
+    val dividerColor = Divider
     Box(modifier = modifier.height(itemHeight * visibleRows)) {
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
                 .height(itemHeight)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(12.dp),
-                ),
+                .drawBehind {
+                    val thickness = hairline.toPx()
+                    drawRect(
+                        color = dividerColor,
+                        topLeft = Offset(0f, 0f),
+                        size = Size(size.width, thickness),
+                    )
+                    drawRect(
+                        color = dividerColor,
+                        topLeft = Offset(0f, size.height - thickness),
+                        size = Size(size.width, thickness),
+                    )
+                },
         )
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
+        )
+    }
+}
+
+/**
+ * 滚轮之间的冒号分隔符（`08 : 10`）。
+ *
+ * 不直接用 `Text(":")`：字符的墨迹在行框里的位置由字体决定，「：」两点只占 baseline
+ * 上方一小段，而 `Text` 的垂直居中是按整条行框（ascent + descent）算的——两者不是同一个
+ * 中心，所以字符冒号放进滚轮里总是差半个字，换字体、换字号还会再差一次。
+ * 这里直接把两点画出来，圆心严格对称在组件中线上，居中就是真的居中。
+ */
+@Composable
+fun WheelColon(
+    modifier: Modifier = Modifier,
+    // 用正文墨色而不是 onSurface 加透明度：分隔符是这一行的结构，要压得住两侧的大字数字，
+    // 灰一档就会读成「滚轮旁边有个模糊的灰点」。
+    color: Color = TextPrimary,
+    dotSize: Dp = 3.dp,
+    gap: Dp = 4.dp,
+) {
+    Canvas(modifier.size(width = dotSize, height = dotSize * 2 + gap)) {
+        val radius = dotSize.toPx() / 2f
+        // 两点的圆心离中线各半个间距 + 半个点径，整体（含两个点）正好关于中线对称。
+        val offCenter = gap.toPx() / 2f + radius
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        drawCircle(color, radius, Offset(cx, cy - offCenter))
+        drawCircle(color, radius, Offset(cx, cy + offCenter))
+    }
+}
+
+/**
+ * 起止时间之间的短横（`08:10 — 08:55`）。同样是自绘：
+ * 连字符的墨迹高度和行框中心也对不上，跟上面的冒号并排放会一高一低。
+ * 圆头两端，粗细与分割线同一档。
+ */
+@Composable
+fun WheelDash(
+    modifier: Modifier = Modifier,
+    // 起止之间的这道横杠是「两个时刻」的分界，视觉重量要靠近选中行的数字，
+    // 不能像连字符那么细。粗细、长度都按 dp 给，明暗两套各取正文墨色。
+    color: Color = TextPrimary,
+    width: Dp = 12.dp,
+    thickness: Dp = 2.5.dp,
+) {
+    Canvas(modifier.size(width = width, height = thickness)) {
+        drawRoundRect(
+            color = color,
+            cornerRadius = CornerRadius(size.height / 2f),
         )
     }
 }

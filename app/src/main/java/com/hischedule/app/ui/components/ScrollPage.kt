@@ -1,0 +1,243 @@
+package com.hischedule.app.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.theme.AppBackground
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+
+/**
+ * 二级页的统一骨架：固定顶栏 + 一整块可滚动内容。
+ *
+ * 内容不是「关在顶栏下面的盒子里」，而是从屏幕最顶端开始铺，静止时用一段等高的
+ * 空白把它推到顶栏下方。这样往上拖时内容会一直滑进状态栏，顶栏那一行下面露出
+ * 的是**真实的内容**，再由 [PageTopBlur] 在顶栏高度范围内糊掉——
+ * 也就是课表页那套「模糊透视」，只是这里没有灰幕、顶栏文字也不反白。
+ *
+ * 为什么模糊条必须画在录制层外面：`LayerBackdrop` 只能采样同一 Window 里的
+ * `GraphicsLayer`，模糊条自己也在录制范围里的话就会采到自己（见 GlassSheet.kt
+ * 里那次 native 崩溃）。所以结构固定为：录制层（内容）→ 模糊条 → 顶栏 → 底栏。
+ *
+ * 定这个组件的目的就是「以后新增页面不用再单独实现一遍」：新页只要把内容塞进
+ * [content]，滚动、模糊、顶栏固定、状态栏透视全都自动具备。
+ *
+ * @param topBar 固定不动的顶栏，通常直接传 [PageTopBar]。传 null 表示这页没有顶栏
+ *        （如「我的」），内容仍会滚进状态栏、仍会出现模糊带。
+ * @param topBarHeight 顶栏自身高度（不含状态栏），用来把内容的静止位置推到它下方。
+ *        顶栏换高度时这里要跟着改，否则静止时第一行会压在标题上。
+ * @param contentPadding 内容的内边距，等价于 LazyColumn 的 contentPadding。
+ *        底栏是浮层，内容底部留白要自己把底栏高度算进去。
+ * @param spacing 相邻两块内容之间的固定间距，等价于 `Arrangement.spacedBy`。
+ * @param bottomBar 钉在屏幕底部的行动区（如 [GlassDockSlot] 包一颗 [GlassDock]），浮在内容之上。
+ */
+@Composable
+fun ScrollPage(
+    modifier: Modifier = Modifier,
+    topBar: (@Composable () -> Unit)? = null,
+    topBarHeight: Dp = 56.dp,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    spacing: Dp = 0.dp,
+    bottomBar: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    // 顶栏自己带 statusBarsPadding（见 PageTopBar），所以这里只补状态栏这一截，
+    // 就能算出「内容静止时应该从哪开始」。
+    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val contentTop = statusBarHeight + if (topBar == null) 0.dp else topBarHeight
+
+    // 模糊带 = 顶栏 + 下方 [PageBlurTail]。和课表页同一个口径：
+    // 给得够长，模糊→清晰那段才有足够的斜率，下沿不会出现一条「糊到这里为止」的刀切线。
+    val blurBandHeight = contentTop + PageBlurTail
+
+    // 录制层里必须垫一层不透明底色：页面底色是 AppRoot / SubPage 画的，不在录制范围里，
+    // 只录内容的话糊出来是一层「透明底的虚影」，叠在清晰原文上几乎看不出来。
+    val pageSurface = AppBackground
+    val topBlurBackdrop = rememberLayerBackdrop {
+        drawRect(pageSurface)
+        drawContent()
+    }
+    // 这层录制每帧都要把整页内容多画一遍，只在真的滚动时才挂上：
+    // 滚起来立刻挂，回顶后延迟 220ms 再摘——等模糊带 140ms 的淡出走完。
+    var blurAttached by remember { mutableStateOf(false) }
+    LaunchedEffect(scrollState) {
+        snapshotFlow { scrollState.value > 0 }
+            .collectLatest { scrolled ->
+                if (scrolled) {
+                    blurAttached = true
+                } else {
+                    delay(220)
+                    blurAttached = false
+                }
+            }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (blurAttached) Modifier.layerBackdrop(topBlurBackdrop) else Modifier,
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState),
+            ) {
+                // 静止时内容从顶栏下方开始；往上拖时这一段空白先滚走，
+                // 之后内容就一路滑进标题行和状态栏。
+                Spacer(Modifier.height(contentTop))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(contentPadding),
+                    verticalArrangement = if (spacing > 0.dp) {
+                        Arrangement.spacedBy(spacing)
+                    } else {
+                        Arrangement.Top
+                    },
+                ) {
+                    content()
+                }
+            }
+        }
+
+        // 先糊、再画顶栏：顶栏文字和按钮必须压在模糊带上面，才始终是清楚的。
+        if (blurAttached) {
+            PageTopBlur(
+                backdrop = topBlurBackdrop,
+                scrollState = scrollState,
+                height = blurBandHeight,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+        if (topBar != null) {
+            Box(modifier = Modifier.align(Alignment.TopCenter)) { topBar() }
+        }
+        if (bottomBar != null) {
+            Box(modifier = Modifier.align(Alignment.BottomCenter)) { bottomBar() }
+        }
+    }
+}
+
+/**
+ * 模糊带在顶栏（状态栏 + 标题行）下面继续淡出的一小段，单位与课表页的
+ * `TopScrimTail` 同值：两页的模糊范围读起来才是一个规格。
+ */
+private val PageBlurTail = 64.dp
+
+/** 模糊半径：把背后的字迹化开即可，别糊成一片色斑（与课表页同一取值）。 */
+private val PageBlurRadius = 9.dp
+
+/**
+ * 模糊带的渐隐蒙版：前 45% 全糊（正好盖住整个标题行），之后按 smoothstep 收到 0。
+ *
+ * 末端取 smoothstep 而不是直线：直线收尾会留下一个「斜率突然变平」的拐角，
+ * 那一下就是模糊区和清晰区之间能看见的那道边。
+ */
+private val PageBlurMaskStops: Array<Pair<Float, Color>> = run {
+    val steps = 24
+    Array(steps + 1) { i ->
+        val t = i / steps.toFloat()
+        val v = if (t <= 0.45f) {
+            1f
+        } else {
+            val u = (t - 0.45f) / 0.55f
+            1f - u * u * (3f - 2f * u)
+        }
+        t to Color.Black.copy(alpha = v)
+    }
+}
+
+/**
+ * 顶部模糊带：把滑进顶栏 / 状态栏的那一段内容糊掉，但不压暗。
+ *
+ * 与课表页的 `TopBlurStrip` 的唯一区别是「没有灰幕」：页面底色浅、卡片是白的，
+ * 压一层灰只会让整条顶栏发脏，所以这里只糊不暗，顶栏文字保持原色、不做反白。
+ *
+ * 采样源是本页内容的 [LayerBackdrop]（见 [ScrollPage]），模糊带画在那层外面，
+ * 所以不会采到自己。
+ */
+@Composable
+private fun PageTopBlur(
+    backdrop: Backdrop,
+    scrollState: ScrollState,
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val visible by remember(scrollState) {
+        derivedStateOf { scrollState.value > 0 }
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 140),
+        label = "pageTopBlurAlpha",
+    )
+    if (alpha <= 0.001f) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .graphicsLayer {
+                this.alpha = alpha
+                // DstIn 蒙版只该吃掉这一条自己的像素，所以要单独离屏合成一层。
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { RectangleShape },
+                effects = { blur(PageBlurRadius.toPx()) },
+                // 不要高光 / 投影：这一条只是把下面的内容糊开，不该看起来像一块玻璃。
+                highlight = null,
+                shadow = null,
+            )
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(*PageBlurMaskStops),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+    )
+}

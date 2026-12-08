@@ -3,7 +3,6 @@ package com.hischedule.app.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,6 +34,7 @@ import com.hischedule.app.update.Updater
 import com.hischedule.app.update.openUrl
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ReleaseNotes
+import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AccentPale
@@ -75,45 +73,46 @@ fun ChangelogScreen(onBack: () -> Unit) {
         loading = false
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        PageTopBar(title = "更新日志", onBack = onBack)
-
-        val list = releases
+    val list = releases
+    // 顶栏固定、列表滑进状态栏后变模糊（见 ScrollPage）：日志条目多，翻起来最需要这个。
+    ScrollPage(
+        topBar = { PageTopBar(title = "更新日志", onBack = onBack) },
+        contentPadding = PaddingValues(
+            start = SettingsStyle.ScreenPadding,
+            end = SettingsStyle.ScreenPadding,
+            top = SettingsStyle.FirstCardGap,
+            bottom = 28.dp,
+        ),
+        spacing = SettingsStyle.CardGap,
+    ) {
         when {
-            loading -> CenteredHint("正在获取…")
-            failed -> LoadFailed(
-                onRetry = { attempt++ },
-                onOpenWeb = { openUrl(context, "${Updater.REPO_URL}/releases") },
-            )
-            list.isNullOrEmpty() -> CenteredHint("还没有发布记录")
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = SettingsStyle.ScreenPadding,
-                    end = SettingsStyle.ScreenPadding,
-                    top = SettingsStyle.FirstCardGap,
-                    bottom = 28.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap),
-            ) {
-                items(items = list, key = { it.tagName }) { release ->
+            // 三种「不成列表」的状态都占一条固定高度的槽位：滚动容器里 fillMaxSize 拿不到
+            // 视口高度，直接放它会挤在左上角；给一段固定高度，居中才有依据。
+            loading -> HintSlot { CenteredHint("正在获取…") }
+            failed -> HintSlot {
+                LoadFailed(
+                    onRetry = { attempt++ },
+                    onOpenWeb = { openUrl(context, "${Updater.REPO_URL}/releases") },
+                )
+            }
+            list.isNullOrEmpty() -> HintSlot { CenteredHint("还没有发布记录") }
+            else -> {
+                list.forEach { release ->
                     ReleaseCard(
                         release = release,
                         isCurrent = release.versionName == currentVersion,
                     )
                 }
-                item {
-                    // 少数说明里带图片和链接，这里只渲染文字；要原样看就去网页。
-                    Text(
-                        text = "在 GitHub 上查看全部版本",
-                        fontSize = 12.sp,
-                        color = TextSecondary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .noRippleClick { openUrl(context, "${Updater.REPO_URL}/releases") }
-                            .padding(vertical = 6.dp),
-                    )
-                }
+                // 少数说明里带图片和链接，这里只渲染文字；要原样看就去网页。
+                Text(
+                    text = "在 GitHub 上查看全部版本",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .noRippleClick { openUrl(context, "${Updater.REPO_URL}/releases") }
+                        .padding(vertical = 6.dp),
+                )
             }
         }
     }
@@ -180,6 +179,23 @@ private fun releaseDateLabel(publishedAt: String): String {
     val day = parts[2].toIntOrNull() ?: return ""
     val year = parts[0].toIntOrNull() ?: return ""
     return "${year}年${month}月${day}日"
+}
+
+/**
+ * 提示语（加载中 / 空 / 失败）在滚动容器里的落脚处：给一段固定高度再居中。
+ * 它在 ScrollPage 的内容列里，父级高度是无界的，`fillMaxSize` 撑不开，
+ * 所以这里显式定高，让 [CenteredHint] / [LoadFailed] 的居中有个参照。
+ */
+@Composable
+private fun HintSlot(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(220.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
 }
 
 /** 居中的一行提示：加载中 / 没有记录。 */
