@@ -49,6 +49,7 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
+import com.hischedule.app.ui.DOCK_HEIGHT
 import com.hischedule.app.ui.theme.DockInk
 import com.hischedule.app.ui.theme.GlassContainer
 import com.kyant.shapes.Capsule
@@ -180,7 +181,10 @@ fun LiquidBottomTabs(
                     onDrawSurface = { drawRect(containerColor) }
                 )
                 .then(interactiveHighlight.modifier)
-                .height(64f.dp)
+                // 高度改读 DOCK_HEIGHT，不再写死 64dp：课表页要靠这个常量把内容
+                // 停在 dock 上沿，两处一旦不同步，拉到底时最后一节会差几 dp。
+                // 内部 Row 与滑块比它矮 8dp，也就是上下各留 4dp 内边距。
+                .height(DOCK_HEIGHT)
                 .fillMaxWidth()
                 .padding(4f.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -220,7 +224,7 @@ fun LiquidBottomTabs(
                         onDrawSurface = { drawRect(containerColor) }
                     )
                     .then(interactiveHighlight.modifier)
-                    .height(56f.dp)
+                    .height(DOCK_HEIGHT - 8.dp)
                     .fillMaxWidth()
                     .padding(horizontal = 4f.dp)
                     .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
@@ -282,7 +286,7 @@ fun LiquidBottomTabs(
                         drawRect(Color.Black.copy(alpha = 0.03f * progress))
                     }
                 )
-                .height(56f.dp)
+                .height(DOCK_HEIGHT - 8.dp)
                 .fillMaxWidth(1f / tabsCount)
         )
     }
