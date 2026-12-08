@@ -21,7 +21,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -31,7 +30,9 @@ import com.hischedule.app.ui.components.PillButton
 import com.hischedule.app.ui.components.ReleaseNotes
 import com.hischedule.app.ui.settings.displayVersion
 import com.hischedule.app.ui.theme.AppSurface
+import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -63,7 +64,7 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White, RoundedCornerShape(24.dp))
+                .background(AppSurface, RoundedCornerShape(24.dp))
                 .padding(24.dp),
         ) {
             Text(
@@ -113,7 +114,7 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
                     text = (downloadState as UpdateDownloadManager.State.Failed).message,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
-                    color = Color(0xFFC0392B),
+                    color = DangerInk,
                 )
             }
 
@@ -142,7 +143,7 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
                         else -> "下载更新"
                     },
                     container = InteractionInk,
-                    content = Color.White,
+                    content = OnInteractionInk,
                     border = null,
                     onClick = {
                         when {

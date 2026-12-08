@@ -1,4 +1,4 @@
-package com.hischedule.app.glass
+package com.kyant.backdrop.catalog.utils
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -10,9 +10,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.time.Clock
@@ -23,11 +23,7 @@ class DampedDragAnimation(
     val valueRange: ClosedRange<Float>,
     val visibilityThreshold: Float,
     val initialScale: Float,
-    // 横纵拆成两个值，是因为透镜的长宽增长量不对称：横向按「一格宽 + 固定 dp」算，
-    // 纵向按「水滴高 + 上下各溢出 4dp」算，两者不是同一个倍数。
-    // （不是「只纵向放大」——透镜横向也会变宽，具体数值见 LiquidBottomTabs 里的说明。）
-    val pressedScaleX: Float,
-    val pressedScaleY: Float = pressedScaleX,
+    val pressedScale: Float,
     val onDragStarted: DampedDragAnimation.(position: Offset) -> Unit,
     val onDragStopped: DampedDragAnimation.() -> Unit,
     val onDrag: DampedDragAnimation.(size: IntSize, dragAmount: Offset) -> Unit,
@@ -90,8 +86,8 @@ class DampedDragAnimation(
         velocityTracker.resetTracking()
         animationScope.launch {
             launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
-            launch { scaleXAnimation.animateTo(pressedScaleX, scaleXAnimationSpec) }
-            launch { scaleYAnimation.animateTo(pressedScaleY, scaleYAnimationSpec) }
+            launch { scaleXAnimation.animateTo(pressedScale, scaleXAnimationSpec) }
+            launch { scaleYAnimation.animateTo(pressedScale, scaleYAnimationSpec) }
         }
     }
 
@@ -107,12 +103,6 @@ class DampedDragAnimation(
             launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
             launch { scaleXAnimation.animateTo(initialScale, scaleXAnimationSpec) }
             launch { scaleYAnimation.animateTo(initialScale, scaleYAnimationSpec) }
-            // 速度必须无条件归零，且要在位置弹簧归位之后：
-            // 归位过程中 updateVelocity 会持续把 velocityAnimation 拽向最后一次采样的残余速度，
-            // 拖动停止后不再有 updateVelocity 来纠正——速度停在非零，水滴的拉伸形变就永远
-            // 回不到原形（反复扯动边缘不切页时最容易复现，用户反馈）。放在最后一步，
-            // 是本协程里对 velocityAnimation 的最后一次 animateTo，必定生效。
-            launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
         }
     }
 
@@ -124,17 +114,15 @@ class DampedDragAnimation(
     }
 
     /**
-     * 按下即吸附：把水滴滑到手指所在的档位，不喂速度。
+     * 不播滑动、直接落位。
      *
-     * 不能用 [updateValue] 来做这件事：它在动画每帧里 [updateVelocity]，一次跨格跳位会被
-     * VelocityTracker 记成极大速度，按下的瞬间水滴被拉成一根长条（画面上是「啪」一下扯开）。
-     * 这里只跑位置弹簧，形变完全交给之后真正的拖动。
+     * 上游只有 [updateValue]（带弹簧）和 [animateToValue]（带按压动画），都是「动过去」。
+     * 菜单的高亮胶囊是按下才出现的：第一次按下必须直接出现在手指那一行，
+     * 走弹簧会从上一位置一路滑过来，所以这里只加一个 snap 入口，不改动上游任何行为。
      */
-    fun moveToValue(value: Float) {
+    fun snapToValue(value: Float) {
         val targetValue = value.coerceIn(valueRange)
-        animationScope.launch {
-            valueAnimation.animateTo(targetValue, valueAnimationSpec)
-        }
+        animationScope.launch { valueAnimation.snapTo(targetValue) }
     }
 
     fun animateToValue(value: Float) {
@@ -142,7 +130,10 @@ class DampedDragAnimation(
             mutatorMutex.mutate {
                 press()
                 val targetValue = value.coerceIn(valueRange)
-                launch { valueAnimation.animateTo(targetValue, valueAnimationSpec) { updateVelocity() } }
+                launch { valueAnimation.animateTo(targetValue, valueAnimationSpec) }
+                if (velocity != 0f) {
+                    launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
+                }
                 release()
             }
         }

@@ -65,6 +65,8 @@ import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.confirmationHint
 import com.hischedule.app.ui.theme.CourseTone
+import com.hischedule.app.ui.theme.CourseTones
+import com.hischedule.app.ui.theme.IdleCell
 import com.hischedule.app.ui.theme.DimmedCourseTone
 import com.hischedule.app.ui.theme.courseTone
 import com.hischedule.app.ui.theme.Divider
@@ -75,12 +77,15 @@ import kotlin.math.roundToInt
 private val WEEKDAYS_FULL = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 /* 黑白灰：卡片里除了黑、白、中性灰不再出现第二种颜色。 */
-/** 信息块底色：比卡片白沉一档的浅灰。 */
-private val TileBg = Color(0xFFF3F4F6)
-/** 图标、标签这类次要信息：中灰。 */
-private val MutedGray = Color(0xFF8E949D)
-/** 提示语：更淡的一档灰。 */
-private val HintGray = Color(0xFFA8AEB7)
+/** 信息块底色：比卡片沉一档的中性灰。 */
+private val TileBg: Color
+    @Composable get() = IdleCell
+/** 图标、标签这类次要信息：次级文字色。 */
+private val MutedGray: Color
+    @Composable get() = TextSecondary
+/** 提示语：再淡一档。 */
+private val HintGray: Color
+    @Composable get() = TextSecondary.copy(alpha = 0.8f)
 
 /**
  * 课程详情卡。
@@ -171,7 +176,7 @@ fun CourseDetailSheet(
                     periodTimes = periodTimes,
                     // 同一门课的卡片取和课表格子一样的色；非本周统一用灰调。
                     tone = if (groupOtherWeek) DimmedCourseTone
-                           else toneMap[group.name] ?: courseTone(group.name),
+                           else toneMap[group.name] ?: courseTone(group.name, CourseTones),
                     isOtherWeek = groupOtherWeek,
                     currentWeekIds = currentWeekIds,
                     onEdit = onEdit,
@@ -419,6 +424,7 @@ private fun DetailCardSurface(
     val shape = RoundedCornerShape(radius)
     // 颜色要在 Composable 作用域取，drawBehind 的 DrawScope 不是 Composable 上下文。
     val cardColor = MaterialTheme.colorScheme.surface
+    val dividerColor = Divider
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -448,7 +454,7 @@ private fun DetailCardSurface(
                 )
                 // 2) 1dp 灰描边（贴着裁切边界画，正好被 clip 裁成内半圈）
                 drawRect(
-                    color = Divider,
+                    color = dividerColor,
                     style = Stroke(width = 1.dp.toPx()),
                 )
                 // 3) 课程色带：中间一段贴左边缘笔直走，两端各接一段半径比卡片圆角更大的弧。

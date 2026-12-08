@@ -18,7 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.InteractionPale
+import com.hischedule.app.ui.theme.OnInteractionInk
+import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
 /**
@@ -27,10 +28,12 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 标题用独立的 Box 居中，不靠 weight 挤出来——右侧动作宽度随文字变化，
  * 用 weight 会让标题偏左；也不能给动作固定宽度，「保存」两个字放不下会竖排折行。
  *
- * 返回键是一颗白色圆钮（浅灰底上一枚白圆 + 黑色尖括号），右侧动作也是同一族的胶囊：
- * 默认白底黑字（管理 / 完成 / 保存都走这一档），只有确实需要「黑块压场」时才传
- * [actionPrimary]，左右两端各一枚圆润块面，中间标题自然居中。顶栏下方不再画分割线：
- * 页面底色本身已经把顶栏和内容分开了，多一条贯穿全宽的线反而把层级压死。
+ * 返回键与右侧动作共用同一套液态玻璃材质：左边是 [RoundBackButton] 圆钮，
+ * 右边「保存 / 管理 / 完成」是 [LiquidActionButton] 胶囊，配方逐项相同，
+ * 同一行不会出现一边玻璃一边实色。顶栏属于导航层，符合 HIG 对玻璃层级的划分。
+ * [actionPrimary] 需要「黑块压场」时给胶囊加深色表面，默认走透明玻璃。
+ * 顶栏下方不再画分割线：页面底色本身已经把顶栏和内容分开了，
+ * 多一条贯穿全宽的线反而把层级压死。
  *
  * @param actionPrimary 右侧动作是否为主操作：true 用黑胶囊，false（默认）用白胶囊。
  *        目前各页都用默认值——顶栏里一块纯黑太重，压得整页都往下沉。
@@ -66,6 +69,7 @@ fun PageTopBar(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -84,25 +88,19 @@ fun PageTopBar(
                     )
                 }
             } else if (actionText != null) {
-                // 右侧动作直接复用 [PillButton]：和底部「创建新学期」、对话框按钮同一颗胶囊，
-                // 高度都走 PillStyle.Height，界面上不会出现两种高矮的主按钮。
-                PillButton(
+                // 与左上角返回圆钮同一套液态玻璃配方，只是形状是胶囊、内容是文字。
+                // 高度仍走 PillStyle.Height，和底部按钮、对话框按钮同高。
+                LiquidActionButton(
                     text = actionText,
-                    container = when {
-                        actionPrimary && actionEnabled -> InteractionInk
-                        actionPrimary -> InteractionPale
-                        else -> Color.White
-                    },
-                    content = when {
+                    enabled = actionEnabled,
+                    // 需要「黑块压场」时填深色表面；默认不填，保留玻璃的透明感。
+                    surfaceColor = if (actionPrimary) InteractionInk else null,
+                    contentColor = when {
                         !actionEnabled -> TextSecondary
-                        actionPrimary -> Color.White
+                        actionPrimary -> OnInteractionInk
                         else -> InteractionInk
                     },
-                    border = null,
                     onClick = onAction,
-                    enabled = actionEnabled,
-                    // 白胶囊靠一点投影从浅灰底上浮起来，黑胶囊本身就是实心块，不需要。
-                    shadowElevation = if (actionPrimary) 0.dp else 2.dp,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 16.dp),

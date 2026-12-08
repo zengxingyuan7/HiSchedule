@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.rememberGlassHaptics
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsNavRow
@@ -110,6 +111,9 @@ fun MineScreen(
                 text = "我的",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
+                // 显式绑语义前景色：默认的 LocalContentColor 在这一带可能被上层
+                // Surface 固定成浅色模式的黑，切深色后这两个字就留着黑字不跟着变。
+                color = TextPrimary,
                 modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 8.dp),
             )
         }

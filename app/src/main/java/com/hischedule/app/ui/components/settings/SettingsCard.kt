@@ -13,11 +13,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.ChevronStyle
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -135,7 +135,7 @@ fun SettingsCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(SettingsStyle.CardCorner),
-                color = Color.White,
+                color = AppSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SettingsStyle.ScreenPadding),

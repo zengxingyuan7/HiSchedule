@@ -21,7 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 
 /**
@@ -44,7 +46,7 @@ fun PromptCard(
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color.White,
+        color = AppSurface,
         shadowElevation = 3.dp,
         modifier = modifier,
     ) {
@@ -68,7 +70,7 @@ fun PromptCard(
                     PillButton(
                         text = primaryLabel,
                         container = InteractionInk,
-                        content = Color.White,
+                        content = OnInteractionInk,
                         border = null,
                         onClick = onPrimary,
                     )
@@ -84,7 +86,7 @@ fun PromptCard(
                 PillButton(
                     text = primaryLabel,
                     container = InteractionInk,
-                    content = Color.White,
+                    content = OnInteractionInk,
                     border = null,
                     onClick = onPrimary,
                 )

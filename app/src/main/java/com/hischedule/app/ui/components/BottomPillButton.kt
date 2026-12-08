@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.rememberGlassHaptics
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
 
 /**
@@ -62,7 +63,7 @@ fun BottomPillButton(
         enabled = enabled,
         shape = RoundedCornerShape(percent = 50),
         color = if (enabled) InteractionInk else TextSecondary.copy(alpha = 0.22f),
-        contentColor = Color.White,
+        contentColor = OnInteractionInk,
         shadowElevation = if (enabled) elevation else 0.dp,
         interactionSource = interactionSource,
         modifier = modifier.height(PillStyle.Height),

@@ -36,14 +36,12 @@ import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.ChevronDirection
 import com.hischedule.app.ui.components.FeatureBadge
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
 /** 行尾箭头的颜色：比正文灰再浅一档，存在感刚好够指路。 */
 // 行尾箭头统一走 ChevronStyle.Tint，这里不再单独定一份色值。
-
-/** 行按下时的底色：比白卡沉一档，和 iPhone 列表的按压灰同一感觉。 */
-private val ROW_PRESSED = Color(0xFFEFF0F2)
 
 /**
  * 设置行的唯一实现：左侧可选图标、中间标题（可带副标题 / 状态徽章）、
@@ -85,7 +83,7 @@ fun SettingsRow(
                 if (onClick != null) {
                     Modifier.clickable(
                         interactionSource = interactionSource,
-                        indication = SettingsRowIndication,
+                        indication = SettingsRowIndication(RowPressed),
                         onClick = onClick,
                     )
                 } else {
@@ -232,17 +230,21 @@ fun SettingsNavRow(
  * 按下画一层浅灰、松开立刻还原；状态只被 draw() 读，变化只触发重绘不触发重组，
  * 长按期间不会因为动画重启而闪跳。灰底画在 drawContent() 之前，垫在文字底下。
  */
-private object SettingsRowIndication : androidx.compose.foundation.IndicationNodeFactory {
+private class SettingsRowIndication(
+    private val color: Color,
+) : androidx.compose.foundation.IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): Modifier.Node =
-        SettingsRowPressNode(interactionSource)
+        SettingsRowPressNode(interactionSource, color)
 
-    // 单例 indication：所有行共用同一份绘制规则，equals 按引用比较即可。
-    override fun equals(other: Any?): Boolean = other === this
-    override fun hashCode(): Int = "SettingsRowIndication".hashCode()
+    override fun equals(other: Any?): Boolean =
+        other is SettingsRowIndication && color == other.color
+
+    override fun hashCode(): Int = color.hashCode()
 }
 
 private class SettingsRowPressNode(
     private val interactionSource: InteractionSource,
+    private val color: Color,
 ) : Modifier.Node(), DrawModifierNode {
 
     private var pressed by mutableStateOf(false)
@@ -260,7 +262,7 @@ private class SettingsRowPressNode(
     }
 
     override fun ContentDrawScope.draw() {
-        if (pressed) drawRect(ROW_PRESSED)
+        if (pressed) drawRect(color)
         drawContent()
     }
 }

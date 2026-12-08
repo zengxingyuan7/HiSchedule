@@ -52,6 +52,7 @@ import com.hischedule.app.ui.components.SheetHeader
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.settings.SettingsDivider
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalTime
@@ -474,7 +475,7 @@ private fun removeFromGroup(
 @Composable
 private fun EditorCard(content: @Composable () -> Unit) {
     Surface(
-        color = Color.White,
+        color = AppSurface,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(),
     ) { Column { content() } }

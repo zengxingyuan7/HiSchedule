@@ -81,21 +81,29 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.AppBackground
+import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.theme.IdleCell
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.theme.WarningBg
+import com.hischedule.app.ui.theme.WarningInk
 import com.hischedule.app.ui.theme.courseColor
 import kotlinx.coroutines.delay
 
 private val DAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
-/** 未选中的格子 / 胶囊底色：中性浅灰，和设置页、详情卡是同一档。 */
-private val CellIdle = Color(0xFFF3F4F6)
+/** 未选中的格子 / 胶囊底色：和设置页、详情卡是同一档。 */
+private val CellIdle: Color
+    @Composable get() = IdleCell
 
-/** 冲突提醒的浅暖底与字色：比错误红温和，又能在纯白表单里被一眼看到。 */
-private val WarnBg = Color(0xFFFDF4E3)
-private val WarnInk = Color(0xFF8A5B12)
+/** 冲突提醒的暖底与字色：比错误红温和，又能在表单里被一眼看到。 */
+private val WarnBg: Color
+    @Composable get() = WarningBg
+private val WarnInk: Color
+    @Composable get() = WarningInk
 
 /**
  * 一个上课时间：星期 + 起止节次。
@@ -815,7 +823,7 @@ fun AddCourseScreen(
                             },
                             shape = RoundedCornerShape(percent = 50),
                             color = InteractionInk,
-                            contentColor = Color.White,
+                            contentColor = OnInteractionInk,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(
@@ -855,7 +863,7 @@ private fun ConfirmButtons(onCancel: () -> Unit, onDelete: () -> Unit) {
             onClick = onDelete,
             shape = RoundedCornerShape(percent = 50),
             color = MaterialTheme.colorScheme.error,
-            contentColor = Color.White,
+            contentColor = MaterialTheme.colorScheme.onError,
             modifier = Modifier.weight(1f),
         ) {
             Text(
@@ -878,7 +886,8 @@ private val SLOT_HEADER_HEIGHT = 24.dp
 private val SLOT_DELETE_WIDTH = 44.dp
 
 /** 危险操作的红字：时段删除与「删除课程」共用同一套，不上底色。 */
-private val DangerSoftInk = Color(0xFFB3402F)
+private val DangerSoftInk: Color
+    @Composable get() = DangerInk
 
 /**
  * 删除这一段：和卡尾「删除课程」同一套无底色红字，只是写成两个字。
@@ -1149,7 +1158,7 @@ private fun PresetChip(text: String, active: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         shape = RoundedCornerShape(percent = 50),
         color = if (active) InteractionInk else Color.Transparent,
-        contentColor = if (active) Color.White else TextSecondary,
+        contentColor = if (active) OnInteractionInk else TextSecondary,
         border = if (active) null else BorderStroke(1.dp, Divider),
     ) {
         Text(
@@ -1167,7 +1176,7 @@ private fun RowScope.WeekCell(week: Int, active: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
         color = if (active) InteractionInk else CellIdle,
-        contentColor = if (active) Color.White else TextPrimary,
+        contentColor = if (active) OnInteractionInk else TextPrimary,
         modifier = Modifier
             .weight(1f)
             .height(44.dp),

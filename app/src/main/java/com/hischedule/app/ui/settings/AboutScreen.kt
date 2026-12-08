@@ -48,7 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -73,6 +73,8 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.settings.SettingsSwitchRow
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.OnInteractionInk
+import com.hischedule.app.ui.theme.Outline
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
@@ -230,8 +232,8 @@ private fun HeroBlock(
                 .shadow(
                     elevation = 8.dp,
                     shape = RoundedCornerShape(22.dp),
-                    ambientColor = Color(0x0F000000),
-                    spotColor = Color(0x14000000),
+                    ambientColor = Outline.copy(alpha = 0.16f),
+                    spotColor = Outline.copy(alpha = 0.20f),
                 )
                 .clip(RoundedCornerShape(22.dp))
                 .background(AppSurface),
@@ -241,6 +243,10 @@ private fun HeroBlock(
                 painter = painterResource(R.drawable.ic_launcher_foreground),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
+                // 矢量描边写死成深色（桌面图标的浅色底需要它）。这里按前景色重染：
+                // 浅色模式仍是原来的黑字，深色模式翻成亮字，才不会和深色卡片糊在一起。
+                // 不改 drawable 本身，桌面图标保持原样。
+                colorFilter = ColorFilter.tint(InteractionInk),
                 // 前景是 108dp 视口的矢量。桌面 launcher 显示自适应图标时，是把画布
                 // 中间 72dp 的可视区放大铺满整个图标（108/72 = 1.5 倍裁边显示），
                 // 所以这里同样放大 1.5 倍，Hi 的字面占比才和桌面图标一致。
@@ -365,7 +371,7 @@ private fun VersionPillRow(
                     text = "v$version",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White,
+                    color = OnInteractionInk,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
@@ -408,10 +414,10 @@ private fun InstallCircleButton(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = Color.White,
+        color = AppSurface,
         contentColor = InteractionInk,
         shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, Color(0x1A000000)),
+        border = BorderStroke(1.dp, Outline.copy(alpha = 0.28f)),
         modifier = Modifier.size(INSTALL_BUTTON_SIZE),
     ) {
         Box(contentAlignment = Alignment.Center) {

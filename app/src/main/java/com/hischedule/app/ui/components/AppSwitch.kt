@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.hischedule.app.glass.rememberGlassHaptics
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.InteractionFill
+import com.hischedule.app.ui.theme.OnAccent
 
 /**
  * 全局统一的开关：开启浅蓝轨道白圆点，关闭浅灰轨道白圆点。
@@ -54,11 +56,11 @@ fun AppSwitch(
             }
         },
         colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.White,
+            checkedThumbColor = OnAccent,
             checkedTrackColor = Accent,
             checkedBorderColor = Color.Transparent,
             uncheckedThumbColor = Color.White,
-            uncheckedTrackColor = Color(0xFFE7EAEF),
+            uncheckedTrackColor = InteractionFill,
             uncheckedBorderColor = Color.Transparent,
         ),
     )

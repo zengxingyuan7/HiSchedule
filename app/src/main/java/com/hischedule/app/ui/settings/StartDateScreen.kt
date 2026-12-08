@@ -33,6 +33,7 @@ import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
@@ -103,7 +104,7 @@ private fun StartDateContent(
             // 上半部分告诉你「现在第几周」，下半部分直接改开学日。
             Surface(
                 shape = RoundedCornerShape(SettingsStyle.CardCorner),
-                color = Color.White,
+                color = AppSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SettingsStyle.ScreenPadding),

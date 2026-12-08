@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.theme.LocalAppColors
 
 /**
  * 全 App 唯一的尖括号尺寸档位。
@@ -41,7 +42,8 @@ object ChevronStyle {
      * 箭头 `TextSecondary` —— 同一个「可以过去 / 可以展开」的符号在相邻两行里深浅都不一样。
      * 现在全部取这一档浅灰：箭头是提示，不是内容，别和右侧的值抢注意力。
      */
-    val Tint = Color(0xFFB8BEC7)
+    val Tint: Color
+        @Composable get() = LocalAppColors.current.outline.copy(alpha = 0.75f)
 }
 
 /** 尖括号朝向。左右会自动跟随 RTL 镜像。 */

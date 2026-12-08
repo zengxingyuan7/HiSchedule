@@ -1,59 +1,113 @@
 package com.hischedule.app.ui.theme
 
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowInsetsControllerCompat
 
-/**
- * 仅浅色模式：中性白 surface + 黑色 primary，所有交互/按钮走黑白灰，
- * 其余色彩角色按 M3 规范补齐，让 Card / ListItem / TopAppBar / Dialog 开箱即用。
- */
-private val LightColorScheme = lightColorScheme(
-    primary = InteractionInk,
-    onPrimary = Color.White,
-    primaryContainer = InteractionPale,
-    onPrimaryContainer = InteractionInk,
+private fun colorScheme(colors: AppColors, dark: Boolean): ColorScheme = if (dark) {
+    darkColorScheme(
+        primary = colors.ink,
+        onPrimary = colors.onInk,
+        primaryContainer = colors.pale,
+        onPrimaryContainer = colors.ink,
 
-    secondary = InteractionMuted,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFECEEF0),
-    onSecondaryContainer = InteractionInk,
+        secondary = colors.muted,
+        onSecondary = colors.onInk,
+        secondaryContainer = colors.fill,
+        onSecondaryContainer = colors.ink,
 
-    tertiary = InteractionMuted,
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFECEEF0),
-    onTertiaryContainer = InteractionInk,
+        tertiary = colors.muted,
+        onTertiary = colors.onInk,
+        tertiaryContainer = colors.fill,
+        onTertiaryContainer = colors.ink,
 
-    background = AppBackground,
-    onBackground = TextPrimary,
-    surface = AppSurface,
-    onSurface = TextPrimary,
-    surfaceVariant = SurfaceLow,
-    onSurfaceVariant = TextSecondary,
-    surfaceTint = InteractionInk,
+        background = colors.background,
+        onBackground = colors.textPrimary,
+        surface = colors.surface,
+        onSurface = colors.textPrimary,
+        surfaceVariant = colors.surfaceLow,
+        onSurfaceVariant = colors.textSecondary,
+        surfaceTint = colors.ink,
 
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = SurfaceLow,
-    surfaceContainer = SurfaceContainer,
-    surfaceContainerHigh = SurfaceHigh,
-    surfaceContainerHighest = SurfaceHighest,
+        surfaceContainerLowest = colors.surfaceLowest,
+        surfaceContainerLow = colors.surfaceLow,
+        surfaceContainer = colors.surfaceContainer,
+        surfaceContainerHigh = colors.surfaceHigh,
+        surfaceContainerHighest = colors.surfaceHighest,
 
-    outline = Outline,
-    outlineVariant = Divider,
+        outline = colors.outline,
+        outlineVariant = colors.divider,
 
-    error = Color(0xFFB3261E),
-    onError = Color.White,
-    errorContainer = Color(0xFFF9DEDC),
-    onErrorContainer = Color(0xFF410E0B),
+        error = Color(0xFFF2B8B5),
+        onError = Color(0xFF410E0B),
+        errorContainer = Color(0xFF4A1D1A),
+        onErrorContainer = Color(0xFFFFDAD4),
 
-    inverseSurface = Color(0xFF2B3036),
-    inverseOnSurface = Color(0xFFF2F4F7),
-    inversePrimary = Color(0xFF9FA4AC),
-    scrim = Color.Black,
-)
+        inverseSurface = Color(0xFFECEEF1),
+        inverseOnSurface = Color(0xFF111317),
+        inversePrimary = colors.accent,
+        scrim = colors.scrim,
+    )
+} else {
+    lightColorScheme(
+        primary = colors.ink,
+        onPrimary = colors.onInk,
+        primaryContainer = colors.pale,
+        onPrimaryContainer = colors.ink,
+
+        secondary = colors.muted,
+        onSecondary = colors.onInk,
+        secondaryContainer = colors.pale,
+        onSecondaryContainer = colors.ink,
+
+        tertiary = colors.muted,
+        onTertiary = colors.onInk,
+        tertiaryContainer = colors.pale,
+        onTertiaryContainer = colors.ink,
+
+        background = colors.background,
+        onBackground = colors.textPrimary,
+        surface = colors.surface,
+        onSurface = colors.textPrimary,
+        surfaceVariant = colors.surfaceLow,
+        onSurfaceVariant = colors.textSecondary,
+        surfaceTint = colors.ink,
+
+        surfaceContainerLowest = colors.surfaceLowest,
+        surfaceContainerLow = colors.surfaceLow,
+        surfaceContainer = colors.surfaceContainer,
+        surfaceContainerHigh = colors.surfaceHigh,
+        surfaceContainerHighest = colors.surfaceHighest,
+
+        outline = colors.outline,
+        outlineVariant = colors.divider,
+
+        error = Color(0xFFB3261E),
+        onError = Color.White,
+        errorContainer = Color(0xFFF9DEDC),
+        onErrorContainer = Color(0xFF410E0B),
+
+        inverseSurface = Color(0xFF2B3036),
+        inverseOnSurface = Color(0xFFF2F4F7),
+        inversePrimary = Color(0xFF9FA4AC),
+        scrim = colors.scrim,
+    )
+}
+
+private val LightColorScheme = colorScheme(LightAppColors, dark = false)
+private val DarkColorScheme = colorScheme(DarkAppColors, dark = true)
 
 /**
  * 圆角梯度整体放大：M3 默认的 4dp/8dp 在小控件（下拉菜单、Snackbar、输入框、chip）上偏尖，
@@ -67,12 +121,34 @@ private val AppShapes = Shapes(
     extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(30.dp),
 )
 
+/** 只用系统暗色开关，不提供应用内设置；状态栏图标跟随明暗反转。 */
 @Composable
 fun HiScheduleTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = LightColorScheme,
-        typography = Typography,
-        shapes = AppShapes,
-        content = content,
-    )
+    val dark = isSystemInDarkTheme()
+    val colors = if (dark) DarkAppColors else LightAppColors
+    SystemBarsEffect(dark)
+    CompositionLocalProvider(LocalAppColors provides colors) {
+        // key(dark) 让深浅切换时整棵子树重建一次：常驻 tab（我的、周课表）不随导航栈
+        // 销毁，只靠 CompositionLocal 通知会被 layerBackdrop / parked 的缓存挡住刷新。
+        key(dark) {
+            MaterialTheme(
+                colorScheme = if (dark) DarkColorScheme else LightColorScheme,
+                typography = Typography,
+                shapes = AppShapes,
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SystemBarsEffect(dark: Boolean) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    SideEffect {
+        val window = (view.context as Activity).window
+        val controller = WindowInsetsControllerCompat(window, view)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+    }
 }

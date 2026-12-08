@@ -38,8 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 14
-        versionName = "1.0.1"
+        versionCode = 15
+        // 预览版：后缀 betaN 会被 app 内的版本解析判为预发布，只在「预发布通道」推送，
+        // 只订正式版的用户收不到（见 update/Updater.parseVersion）。
+        versionName = "1.1.0-beta1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -92,7 +94,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.jsoup)
-    implementation(libs.backdrop)
+    // 本地移植的 kyant0/backdrop（见 backdrop/ 模块），不再依赖 Maven 上的 2.0.1。
+    implementation(project(":backdrop"))
     implementation(libs.kyant.shapes)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation(libs.junit)
