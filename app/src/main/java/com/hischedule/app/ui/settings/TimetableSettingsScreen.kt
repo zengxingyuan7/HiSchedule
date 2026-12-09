@@ -1,5 +1,13 @@
 package com.hischedule.app.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,10 +49,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.DurationSheet
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.components.LocalGlassSheetHost
@@ -63,6 +74,10 @@ import java.time.format.DateTimeFormatter
 private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
 private val CLASS_MINUTES = listOf(30, 40, 45, 50, 55, 60)
 private val BREAK_MINUTES = listOf(0, 5, 10, 15, 20)
+
+/** 节数数字滚动的时长与曲线：比整行展开（220ms）略快，数字先到位、行再长完。 */
+private val COUNT_SPEC = tween<IntOffset>(180, easing = FastOutSlowInEasing)
+private val COUNT_FADE_SPEC = tween<Float>(180, easing = FastOutSlowInEasing)
 
 /**
  * 起止时刻的联动校正：正在滚的一侧说了算，另一侧按上课时长让开，保证结束 > 开始。
@@ -193,6 +208,12 @@ fun TimetableSettingsScreen(
         }
 
         PERIOD_GROUPS.forEach { group ->
+            // 这一组「刚加进来」的节次编号：只有它们播展开动画，页面初次进来时已有的行不动。
+            var entering by remember { mutableStateOf(emptySet<Int>()) }
+            // 这一组正在塌陷退场的「影子行」：数据已经删掉，但仍占着一行高度把收起动画播完。
+            var leaving by remember { mutableStateOf(emptyList<LeavingRow>()) }
+            var leavingId by remember { mutableStateOf(0L) }
+
             EditorCard {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -210,56 +231,96 @@ fun TimetableSettingsScreen(
                     )
                     val count = groupSizes[group.index]
                     CircleIconButton(Icons.Filled.Remove, "减少") {
+                        // 删的永远是这一组的最后一节：先把这一行交给「影子行」去塌陷，
+                        // 数据这边立刻更新——剩下的行不用等动画播完才重排。
+                        val last = groupIndices(groupSizes, group.index).lastOrNull()
+                        if (last != null && groupSizes[group.index] > 1) {
+                            leaving = leaving + LeavingRow(leavingId, periods[last])
+                            leavingId += 1
+                        }
                         val result = removeFromGroup(periods, groupSizes, group.index)
                         periods = result.first
                         groupSizes = result.second
                     }
                     Spacer(Modifier.width(14.dp))
-                    Text("$count", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    // 节数跟着加减滚动：加一节数字从下往上顶，减一节从上往下退，
+                    // 数字变化和下面那一行的展开/收起是同一个动作。
+                    AnimatedContent(
+                        targetState = count,
+                        transitionSpec = {
+                            (slideInVertically(COUNT_SPEC) { it / 2 } + fadeIn(COUNT_FADE_SPEC)) togetherWith
+                                (slideOutVertically(COUNT_SPEC) { -it / 2 } + fadeOut(COUNT_FADE_SPEC))
+                        },
+                        label = "periodCount",
+                    ) { value ->
+                        Text(
+                            text = "$value",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                    }
                     Spacer(Modifier.width(14.dp))
                     CircleIconButton(Icons.Filled.Add, "增加") {
                         val result = addToGroup(periods, groupSizes, group.index, classMinutes, breakMinutes)
                         periods = result.first
                         groupSizes = result.second
+                        // 新加的那一节是这一组的最后一节：编号 = 各组节数累加到这一组为止。
+                        // 只有它播展开动画，其它行位置不变、也不重播。
+                        entering = entering + groupSizes.take(group.index + 1).sum()
                     }
                 }
                 // 组头（图标 / 名称 / 加减）和它下面的节次之间也补一条：
                 // 卡片里原来一条线都没有，整块白面糊成一片，分不清哪几行同属一组。
                 RowDivider()
                 groupIndices(groupSizes, group.index).forEachIndexed { i, index ->
-                    if (i > 0) RowDivider()
                     val slot = periods[index]
-                    EditorValueRow(
-                        title = "第${slot.period}节",
-                        value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
-                    ) {
-                        focusManager.clearFocus()
-                        val slot = periods[index]
-                        glassSheet?.show { close ->
-                            TimeWheelSheet(
-                                title = "第${slot.period}节课",
-                                initialStart = slot.start,
-                                initialEnd = slot.end,
-                                classMinutes = classMinutes,
-                                onClose = close,
-                                onConfirm = { start, end ->
-                                    // 结束没调到开始之后时，按当前上课时长补出一节课，
-                                    // 保证存进去的作息合法。
-                                    val (s, e) = normalizeTimeRange(
-                                        start.hour * 60 + start.minute,
-                                        end.hour * 60 + end.minute,
-                                        classMinutes,
-                                        changedStart = true,
-                                    )
-                                    periods = periods.toMutableList().also {
-                                        it[index] = slot.copy(
-                                            start = LocalTime.of(s / 60, s % 60),
-                                            end = LocalTime.of(e / 60, e % 60),
+                    // 分割线放进同一个动画容器：新行从 0 高度撑开时线跟着一起出来，
+                    // 不然会先看到一条悬空的细线，再看到行慢慢长出来。
+                    AnimatedListRow(appearing = slot.period in entering) {
+                        if (i > 0) RowDivider()
+                        EditorValueRow(
+                            title = "第${slot.period}节",
+                            value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
+                        ) {
+                            focusManager.clearFocus()
+                            glassSheet?.show { close ->
+                                TimeWheelSheet(
+                                    title = "第${slot.period}节课",
+                                    initialStart = slot.start,
+                                    initialEnd = slot.end,
+                                    classMinutes = classMinutes,
+                                    onClose = close,
+                                    onConfirm = { start, end ->
+                                        // 结束没调到开始之后时，按当前上课时长补出一节课，
+                                        // 保证存进去的作息合法。
+                                        val (s, e) = normalizeTimeRange(
+                                            start.hour * 60 + start.minute,
+                                            end.hour * 60 + end.minute,
+                                            classMinutes,
+                                            changedStart = true,
                                         )
-                                    }
-                                    close()
-                                },
-                            )
+                                        periods = periods.toMutableList().also {
+                                            it[index] = slot.copy(
+                                                start = LocalTime.of(s / 60, s % 60),
+                                                end = LocalTime.of(e / 60, e % 60),
+                                            )
+                                        }
+                                        close()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                // 正在退场的行排在真实行后面：位置就在它原来的地方（每组只删最后一节）。
+                leaving.forEach { shadow ->
+                    key(shadow.id) {
+                        AnimatedListRow(
+                            disappearing = true,
+                            onDisappeared = { leaving = leaving.filterNot { it.id == shadow.id } },
+                        ) {
+                            RowDivider()
+                            ShadowRow(slot = shadow.slot)
                         }
                     }
                 }
@@ -458,6 +519,35 @@ private fun removeFromGroup(
     if (indices.isEmpty() || sizes[groupIndex] <= 1) return periods to sizes
     val newSizes = sizes.toMutableList().also { it[groupIndex] -= 1 }
     return reindex(periods.toMutableList().also { it.removeAt(indices.last()) }) to newSizes
+}
+
+/** 已从数据里删掉、但还要占着一行高度把收起动画播完的「影子行」。 */
+private data class LeavingRow(val id: Long, val slot: PeriodTime)
+
+/**
+ * 影子行：和 [EditorValueRow] 同一套版式与行高，只是不可点——它对应的那一节已经从数据里删了。
+ * 行高必须完全一致，收起动画才会从「正好一行」平滑收到 0，不会先跳一下。
+ */
+@Composable
+private fun ShadowRow(slot: PeriodTime) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "第${slot.period}节",
+            style = MaterialTheme.typography.bodyLarge,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+        )
+    }
 }
 
 @Composable

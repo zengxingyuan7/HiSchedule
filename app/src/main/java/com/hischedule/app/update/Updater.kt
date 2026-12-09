@@ -198,12 +198,40 @@ object Updater {
         return ReleaseInfo(
             tagName = tag,
             versionName = tag,
-            notes = json.optString("body").trim(),
+            notes = stripVersionHeading(json.optString("body").trim(), tag),
             downloadUrl = downloadUrl,
             releasePageUrl = json.optString("html_url").ifEmpty { "$REPO_URL/releases" },
             publishedAt = json.optString("published_at"),
         )
     }
+
+    /**
+     * 去掉正文开头那行「只写了版本号」的标题。
+     *
+     * 发版时习惯把 body 写成 `## 1.1.0-beta3` 起头，而弹窗副标题、更新日志卡片顶部
+     * 本来就已经显示版本号了 —— 正文再来一遍就是「两个一模一样的版本号」。
+     * 只删首个标题且它确实是版本号（`1.1.0-beta3` / `v1.1.0-beta3` / `1.1.0 Beta3` 都认）；
+     * `## 材质` 这种真正的分组标题、以及首行就是正文的说明，一概不动。
+     */
+    private fun stripVersionHeading(body: String, version: String): String {
+        val lines = body.lines()
+        val first = lines.indexOfFirst { it.isNotBlank() }
+        if (first < 0) return body
+        val line = lines[first].trim()
+        if (!line.startsWith("#")) return body
+        val heading = normalizeVersionText(line.trimStart('#').trim())
+        val target = normalizeVersionText(version)
+        if (target.isEmpty() || !heading.startsWith(target)) return body
+        // 版本号后面还跟了真正的标题文字（`1.1.0-beta4 · 新增 XX`）就保留这一行，
+        // 那是有信息量的分组标题；只有「纯版本号」（最多带个 · | ：分隔符）才删。
+        val rest = heading.removePrefix(target)
+        if (rest.any { it.isLetterOrDigit() }) return body
+        return lines.drop(first + 1).joinToString("\n").trim()
+    }
+
+    /** 比较版本号文字时忽略大小写、`v` 前缀和分隔符：`1.1.0 Beta3` == `v1.1.0-beta3`。 */
+    private fun normalizeVersionText(raw: String): String =
+        raw.trim().lowercase().removePrefix("v").filter { it.isLetterOrDigit() || it == '.' }
 
     /**
      * 远端版本是否比本地新。语义化比较，认这种写法：

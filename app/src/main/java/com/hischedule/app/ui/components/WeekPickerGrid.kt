@@ -1,5 +1,6 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -13,10 +14,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -32,37 +31,32 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.Divider
-import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.InteractionPale
+import com.hischedule.app.ui.theme.OnAccent
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
 /**
- * 当前周在网格里怎么标。
- *
- * 「本周」和「已选」是两种含义，不能共用同一个视觉标记——哪种格子上都同时出现时
- * 会分不清谁是谁。两种面板统一用右下角小圆点标本周，描边只表达「选没选」；
- * 连续多周被选中时也不会变成一整片重描边。
- */
-enum class CurrentWeekMark { None, Dot }
-
-/**
  * 玻璃面板里的周次网格：单选「选择周次」与多选「课程周期」共用。
  *
- * 苹果 WWDC25 Group Lab 要求嵌套在玻璃里的控件用 vibrant 填充和标签表现形状，
- * 不要叠第二层材质，也不要用不透明黑块。选中态因此是 vibrant 描边 + 同色 Medium 文字；
- * [selectedFilled] 为真时再加一层 [InteractionPale] 浅底，未选中始终是透明底 + [Divider]
- * 发丝边，不再铺灰块。
+ * 格子是正圆，不再是圆角矩形——同一块面板里上方快捷项是胶囊、下方格子是 10dp 方角，
+ * 两种形状并排像两套设计拼起来；改成圆之后上下读成一套，一周一颗也符合日历的直觉。
  *
- * 反馈用按下微缩而不是 Material 涟漪：选中态在描边之间翻转，
- * 白色涟漪落在刚变浅的格子上会「闪一下」，微缩则不会留下任何残影。
+ * 三种状态（全 App 只有这里用蓝色，蓝色专指「周次被选中」）：
+ * - 已选：蓝色实心圆 + 反色数字
+ * - 本周未选：透明底 + 蓝色描边 + 蓝色数字（只提示位置，不表达已选）
+ * - 本周且已选：合并成实心圆，描边收进填充里
+ * - 其余：透明底 + 发丝灰边 + 常规数字
+ *
+ * 颜色全部走 [animateColorAsState] 过渡：连点勾选时一格格硬跳会显得在闪，
+ * 150ms 补间让「点亮」这件事是长出来的。
+ *
+ * 反馈用按下微缩而不是 Material 涟漪：填充色在蓝 / 透明之间翻转时，
+ * 白色涟漪落在刚变蓝的圆上会「闪一下」，微缩则不会留下任何残影。
  *
  * @param columns 每行格数；最后一行不满时用等宽空位补齐，上面几行的列才不会错位。
  * @param currentWeek 本周周次，null 表示还没读出学期，此时不画任何标识。
- * @param selectedFilled 选中态是否带浅底。单选「选择周次」传 false：细描边 + 本周小圆点
- *        已经够表达，浅底和描边一起上显得又黑又重；多选「课程周期」保持默认 true，
- *        连片选中时浅底连成一条带比单独一圈描边更整齐。
  */
 @Composable
 fun WeekPickerGrid(
@@ -72,8 +66,6 @@ fun WeekPickerGrid(
     modifier: Modifier = Modifier,
     columns: Int = 5,
     currentWeek: Int? = null,
-    currentMark: CurrentWeekMark = CurrentWeekMark.None,
-    selectedFilled: Boolean = true,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(CELL_GAP)) {
         (1..totalWeeks).chunked(columns).forEach { rowWeeks ->
@@ -83,8 +75,6 @@ fun WeekPickerGrid(
                         week = week,
                         selected = isSelected(week),
                         isCurrent = week == currentWeek,
-                        currentMark = currentMark,
-                        selectedFilled = selectedFilled,
                         onClick = { onPick(week) },
                         modifier = Modifier.weight(1f),
                     )
@@ -95,39 +85,63 @@ fun WeekPickerGrid(
     }
 }
 
-/** 周次格：vibrant 描边 + 可选浅底，不用实心黑块压在玻璃上。 */
+/**
+ * 一颗周次圆：直径跟着列宽走（`aspectRatio(1f)`）。
+ *
+ * 不能再用固定的 44dp 高度——5 列时宽度约 52dp，套圆形就会拉成椭圆。
+ */
 @Composable
 private fun RowScope.WeekPickerCell(
     week: Int,
     selected: Boolean,
     isCurrent: Boolean,
-    currentMark: CurrentWeekMark,
-    selectedFilled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (pressed) 0.92f else 1f,
         animationSpec = tween(durationMillis = 90),
         label = "weekCellPress",
     )
-    val shape = RoundedCornerShape(10.dp)
-    // 描边只表达「选没选」，本周一律走右下角圆点，两者不再抢同一套语言。
-    val stroke = if (selected) InteractionInk else Divider
-    val dot = isCurrent && currentMark == CurrentWeekMark.Dot
+    val spec = tween<Color>(durationMillis = 150)
+    val fill by animateColorAsState(
+        targetValue = if (selected) Accent else Color.Transparent,
+        animationSpec = spec,
+        label = "weekCellFill",
+    )
+    val stroke by animateColorAsState(
+        targetValue = when {
+            selected -> Accent
+            isCurrent -> Accent
+            else -> Divider
+        },
+        animationSpec = spec,
+        label = "weekCellStroke",
+    )
+    val label by animateColorAsState(
+        targetValue = when {
+            selected -> OnAccent
+            isCurrent -> Accent
+            else -> TextPrimary
+        },
+        animationSpec = spec,
+        label = "weekCellLabel",
+    )
+    // 只有「本周但没选」需要更粗的描边去撑住那一圈蓝；已选时描边被填充盖住，粗细无所谓。
+    val strokeWidth = if (isCurrent && !selected) 1.5.dp else 1.dp
 
     Box(
         modifier = modifier
-            .height(CELL_HEIGHT)
+            .aspectRatio(1f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(shape)
-            .background(if (selected && selectedFilled) InteractionPale else Color.Transparent)
-            .border(1.dp, stroke, shape)
+            .clip(CircleShape)
+            .background(fill)
+            .border(strokeWidth, stroke, CircleShape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -135,27 +149,19 @@ private fun RowScope.WeekPickerCell(
             text = "$week",
             style = MaterialTheme.typography.labelLarge,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = if (selected) InteractionInk else TextPrimary,
+            fontWeight = if (selected || isCurrent) FontWeight.Medium else FontWeight.Normal,
+            color = label,
         )
-        if (dot) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 5.dp, bottom = 5.dp)
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(InteractionInk),
-            )
-        }
     }
 }
 
 /**
- * 周次快捷项（单周 / 双周 / 全选）：和格子同一套 vibrant 填充语言。
+ * 周次快捷项（单周 / 双周 / 全选）：和格子同一套颜色语言。
  *
- * 原来选中是黑底白字，多选全选时三颗黑胶囊连着一片黑格，和玻璃面板完全不是一套材质；
- * 现在同样换成浅底 + 描边 + Medium 文字，反馈也和格子一样用微缩。
+ * 形状仍保持胶囊——这三位是带文字的快捷动作，做成圆会挤字；
+ * 但「选中」一律是蓝色，和下方格子读成同一个语义，不再一蓝一墨两种。
+ *
+ * 三颗互斥，最多只有一颗是实心蓝，不会在面板顶部铺出一条蓝。
  */
 @Composable
 fun WeekPresetChip(text: String, active: Boolean, onClick: () -> Unit) {
@@ -166,7 +172,24 @@ fun WeekPresetChip(text: String, active: Boolean, onClick: () -> Unit) {
         animationSpec = tween(durationMillis = 90),
         label = "presetChipPress",
     )
+    val spec = tween<Color>(durationMillis = 150)
+    val fill by animateColorAsState(
+        targetValue = if (active) Accent else Color.Transparent,
+        animationSpec = spec,
+        label = "presetChipFill",
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (active) Accent else Divider,
+        animationSpec = spec,
+        label = "presetChipStroke",
+    )
+    val label by animateColorAsState(
+        targetValue = if (active) OnAccent else TextSecondary,
+        animationSpec = spec,
+        label = "presetChipLabel",
+    )
     val shape = RoundedCornerShape(percent = 50)
+
     Box(
         modifier = Modifier
             .graphicsLayer {
@@ -174,8 +197,8 @@ fun WeekPresetChip(text: String, active: Boolean, onClick: () -> Unit) {
                 scaleY = scale
             }
             .clip(shape)
-            .background(if (active) InteractionPale else Color.Transparent)
-            .border(1.dp, if (active) InteractionInk else Divider, shape)
+            .background(fill)
+            .border(1.dp, stroke, shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
@@ -184,10 +207,10 @@ fun WeekPresetChip(text: String, active: Boolean, onClick: () -> Unit) {
             text = text,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-            color = if (active) InteractionInk else TextSecondary,
+            color = label,
         )
     }
 }
 
-private val CELL_GAP = 8.dp
-private val CELL_HEIGHT = 44.dp
+/** 圆与圆之间的空隙：圆形比矩形更需要呼吸，8dp 会显得挤成一团。 */
+private val CELL_GAP = 10.dp

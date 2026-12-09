@@ -10,3 +10,9 @@ import androidx.compose.ui.unit.dp
  */
 internal val DOCK_HEIGHT = 56.dp
 internal val DOCK_BOTTOM_MARGIN = 8.dp
+
+/**
+ * dock 隐藏时整体下移的距离，要大于它自身的高度 + 底部边距，才能完全滑出屏幕下沿。
+ * 显隐只用 offset 平移（布局阶段，不建绘制层），玻璃阴影才不会首帧呈方角再闪回圆角。
+ */
+internal val DOCK_HIDDEN_SHIFT = DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 24.dp

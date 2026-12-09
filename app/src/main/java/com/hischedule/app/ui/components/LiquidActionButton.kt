@@ -45,6 +45,12 @@ import com.kyant.backdrop.effects.vibrancy
  * @param textStyle 默认 labelLarge；悬浮胶囊这种离手远的控件传 bodyLarge 更好读。
  * @param textPadding 文字内边距，默认 [PillStyle] 的 18dp。缩窄的悬浮胶囊要传小一点，
  *        否则四字文案加两侧留白会超出可见宽度，被屏幕边缘裁掉。
+ * @param content 自定义内容，传了就不画默认的 [text]。回调参数是算好的内容色
+ *        （禁用时已压到 50%），调用方不用再自己判断 enabled。
+ *        **切换态请走这里，不要在调用处用 AnimatedVisibility 换两颗胶囊**：玻璃带自绘阴影，
+ *        对整颗胶囊做透明度动画会建离屏层，首帧阴影按矩形画成方角、之后才弹回圆角
+ *        （「回到本周」胶囊和底部 dock 都踩过这个坑）。内容层的交叉淡入只作用于
+ *        图标和文字，玻璃本身 alpha 恒为 1，不会触发这个问题。
  */
 @Composable
 fun LiquidActionButton(
@@ -57,6 +63,7 @@ fun LiquidActionButton(
     contentAlignment: Alignment = Alignment.Center,
     textStyle: TextStyle = MaterialTheme.typography.labelLarge,
     textPadding: PaddingValues = PaddingValues(horizontal = PillStyle.PaddingH),
+    content: (@Composable (Color) -> Unit)? = null,
 ) {
     // 空采样源：理由见 RoundIconButton 的注释（自引用会 native 崩溃）。
     val backdrop = com.kyant.backdrop.backdrops.emptyBackdrop()
@@ -100,12 +107,17 @@ fun LiquidActionButton(
             .then(interactiveHighlight.gestureModifier),
         contentAlignment = contentAlignment,
     ) {
-        Text(
-            text = text,
-            style = textStyle,
-            color = if (enabled) contentColor else contentColor.copy(alpha = 0.5f),
-            maxLines = 1,
-            modifier = Modifier.padding(textPadding),
-        )
+        val resolved = if (enabled) contentColor else contentColor.copy(alpha = 0.5f)
+        if (content != null) {
+            content(resolved)
+        } else {
+            Text(
+                text = text,
+                style = textStyle,
+                color = resolved,
+                maxLines = 1,
+                modifier = Modifier.padding(textPadding),
+            )
+        }
     }
 }
