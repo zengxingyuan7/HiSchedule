@@ -1,17 +1,17 @@
 package com.hischedule.app.ui.semester
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -35,11 +34,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +55,9 @@ import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.CreateSemesterSheet
+import com.hischedule.app.ui.components.LIST_ROW_EXIT_MS
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.GlassDock
 import com.hischedule.app.ui.components.GlassDockSlot
@@ -75,6 +78,8 @@ import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 课表页（数据层仍是一「学期」一条）：按学年分组列出所有课表，点整行切换。
@@ -114,6 +119,32 @@ fun SemesterScreen(
     val picked = semesterList.filter { it.id in selected }
     val allSelected = semesterList.isNotEmpty() && picked.size == semesterList.size
     val pickedCourseCount = picked.sumOf { counts[it.id] ?: 0 }
+
+    // 删除动画：先让这几行在原位收起，播完再真的从库里删。收起期间数据没动，行不会先弹回去。
+    var leavingIds by remember { mutableStateOf(emptySet<String>()) }
+    // 上一次组合时见过的课表 id（null = 还没拿到过列表）：新增了谁靠它算。
+    var knownIds by remember { mutableStateOf<Set<String>?>(null) }
+    val currentIds = semesterList.map { it.id }.toSet()
+    // 新增的课表必须在「数据刚变」的那一帧就算出来：行第一次组合时就要带上
+    // appearing = true，放到 LaunchedEffect 里再更新已经晚了一帧，行会以「已显示」
+    // 的状态建好，展开动画根本不会播。
+    val enteringNow = knownIds?.let { currentIds - it }.orEmpty()
+    // 登记新状态、清掉已经不存在的收起标记，都放到组合之后做（组合期不写状态）。
+    SideEffect {
+        knownIds = currentIds
+        leavingIds = leavingIds intersect currentIds
+    }
+    val scope = rememberCoroutineScope()
+
+    // 删除：先播收起动画，再落库。时长与 AnimatedListRow 的收起一致，接得上。
+    fun deleteWithAnimation(ids: List<String>) {
+        if (ids.isEmpty()) return
+        leavingIds = ids.toSet()
+        scope.launch {
+            delay(LIST_ROW_EXIT_MS.toLong())
+            vm.deleteSemesters(ids)
+        }
+    }
 
     // 把最后一张课表也删掉后，选择模式没有对象可管，顶栏还挂着「取消 / 全选」很奇怪——
     // 这时自动收回来。除此之外都停在里面，方便连着再勾一张。
@@ -162,86 +193,120 @@ fun SemesterScreen(
                 },
             )
         },
-        // 底部留白要把那颗浮层胶囊（52 + 离底 18 + 手势条）算进去，
+        // 底部留白要把那颗浮层胶囊（64 + 离底 18 + 手势条）算进去，
         // 否则最后一张卡永远停在胶囊背后，滚到底也读不全。
-        contentPadding = PaddingValues(top = 8.dp, bottom = 148.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 160.dp),
         spacing = SettingsStyle.CardGap,
         bottomBar = {
-            // 底部只有一颗按钮，两个状态互相顶替：平时是通栏的「新建课表」胶囊，
-            // 选择模式里换成中间一颗窄的「删除」胶囊。两颗同一套液态玻璃配方，
-            // 只差宽度和内容颜色（墨色 / error）。
+            // 底部只有一颗按钮，两个状态互相顶替：平时是通栏的「新建」胶囊，
+            // 选择模式里收成中间一颗窄的「删除」胶囊（都是图标在上、文字在下的竖排）。
+            //
+            // **是一颗玻璃在变，不是两颗在交叉**：原来用两个 AnimatedVisibility 各播
+            // fade+slide，切换那 200ms 里两块玻璃、两层阴影、两个 lens 叠在同一处，
+            // 看着就是糊成一团。现在只动三样东西——宽度补间、内容色补间、内容层
+            // Crossfade，玻璃自己的 alpha 恒为 1（对玻璃做透明度动画会建离屏层，
+            // 自绘阴影首帧会画成方角，dock 和「回到本周」胶囊都踩过）。
             //
             // 不再铺一道「透明 → 页面底色」的渐变：玻璃本身就该让
             // 背后的课表行透出来，底下再垫一层实色渐变，等于把它糊回一张白卡。
             GlassDockSlot {
-                AnimatedVisibility(
-                    visible = !selecting,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 3 },
-                    exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 3 },
-                ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val dockWidth by animateDpAsState(
+                        targetValue = if (selecting) DeleteDockWidth else maxWidth,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "dockWidth",
+                    )
+                    val dockTint by animateColorAsState(
+                        targetValue = if (selecting) MaterialTheme.colorScheme.error else InteractionInk,
+                        animationSpec = tween(180),
+                        label = "dockTint",
+                    )
                     GlassDock(
-                        text = "新建课表",
+                        text = "",
                         icon = Icons.Outlined.Add,
                         onClick = {
-                            // 面板由 AppRoot 的玻璃宿主来画（面板必须落在页面录制层外面，见 GlassSheet.kt），
-                            // 这里只负责把内容塞进去；打开动作必须在事件回调里。
-                            glassSheet?.show { close ->
-                                CreateSemesterSheet(
-                                    onCreate = { name, start ->
-                                        val existing = semesterList.firstOrNull { it.name == name }
-                                        if (existing != null) {
-                                            // 已存在的学期不能创建、也不能偷偷重建：面板留着，
-                                            // 用户可以先换个学期，或者退出面板去删掉旧的。
-                                            existingSemesterName = existing.name
-                                        } else {
+                            if (!selecting) {
+                                // 面板由 AppRoot 的玻璃宿主来画（面板必须落在页面录制层外面，见 GlassSheet.kt），
+                                // 这里只负责把内容塞进去；打开动作必须在事件回调里。
+                                glassSheet?.show { close ->
+                                    CreateSemesterSheet(
+                                        onCreate = { name, start ->
+                                            val existing = semesterList.firstOrNull { it.name == name }
+                                            if (existing != null) {
+                                                // 已存在的学期不能创建、也不能偷偷重建：面板留着，
+                                                // 用户可以先换个学期，或者退出面板去删掉旧的。
+                                                existingSemesterName = existing.name
+                                            } else {
+                                                close()
+                                                vm.addSemester(name, start)
+                                            }
+                                        },
+                                        onDismiss = close,
+                                    )
+                                }
+                            } else {
+                                // 勾选快照在这里取一次：面板是独立于列表画的一份内容，
+                                // 之后列表刷新不该让面板里的数字悄悄变。
+                                val targets = picked
+                                if (targets.isEmpty()) return@GlassDock
+                                glassSheet?.show { close ->
+                                    DeleteSemestersSheet(
+                                        targets = targets,
+                                        isCurrentIncluded = targets.any { it.id == semester?.id },
+                                        nextName = semesterList.firstOrNull { it.id !in selected }?.name,
+                                        courseCount = pickedCourseCount,
+                                        onDismiss = close,
+                                        onConfirm = {
                                             close()
-                                            vm.addSemester(name, start)
-                                        }
-                                    },
-                                    onDismiss = close,
-                                )
+                                            // 删完退回普通模式：勾选的对象已经不在了，
+                                            // 留在选择模式里只会面对一串没勾的东西。
+                                            selecting = false
+                                            selected = emptySet()
+                                            deleteWithAnimation(targets.map { it.id })
+                                        },
+                                    )
+                                }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = selecting,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
-                    exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 2 },
-                ) {
-                    GlassDock(
-                        text = "删除",
-                        icon = Icons.Outlined.DeleteOutline,
                         // 一个都没勾时留在原地、只是变淡：让它消失会让「删除」这件事
                         // 看起来没发生过，勾上之后又突然从底下冒出来。
-                        enabled = picked.isNotEmpty(),
-                        contentColor = MaterialTheme.colorScheme.error,
-                        onClick = {
-                            // 勾选快照在这里取一次：面板是独立于列表画的一份内容，
-                            // 之后列表刷新不该让面板里的数字悄悄变。
-                            val targets = picked
-                            if (targets.isEmpty()) return@GlassDock
-                            glassSheet?.show { close ->
-                                DeleteSemestersSheet(
-                                    targets = targets,
-                                    isCurrentIncluded = targets.any { it.id == semester?.id },
-                                    nextName = semesterList.firstOrNull { it.id !in selected }?.name,
-                                    courseCount = pickedCourseCount,
-                                    onDismiss = close,
-                                    onConfirm = {
-                                        close()
-                                        // 删完退回普通模式：勾选的对象已经不在了，
-                                        // 留在选择模式里只会面对一串没勾的东西。
-                                        selecting = false
-                                        selected = emptySet()
-                                        vm.deleteSemesters(targets.map { it.id })
-                                    },
-                                )
+                        enabled = if (selecting) picked.isNotEmpty() else true,
+                        contentColor = dockTint,
+                        modifier = Modifier.width(dockWidth),
+                        content = { tint ->
+                            Crossfade(
+                                targetState = selecting,
+                                animationSpec = tween(180),
+                                label = "dockContent",
+                            ) { isSelecting ->
+                                // 图标在上、文字在下，随选择态切换；内边距已在
+                                // GlassDock 里给过，这里只排竖排内容。
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSelecting) {
+                                            Icons.Outlined.DeleteOutline
+                                        } else {
+                                            Icons.Outlined.Add
+                                        },
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isSelecting) "删除" else "新建",
+                                        fontSize = 14.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = tint,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         },
-                        modifier = Modifier.widthIn(min = 140.dp),
                     )
                 }
             }
@@ -262,7 +327,7 @@ fun SemesterScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "点下方「新建课表」先建一张空课表，" +
+                        text = "点下方「新建」先建一张空课表，" +
                             "课程可以手动添加，也可以在课表页从教务导入。",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
@@ -279,33 +344,40 @@ fun SemesterScreen(
             // 之前是两列半宽卡，只有一个学期时右边半屏全空，且卡内塞不下第二行信息。
             SettingsCard(title = "${year}学年") {
                 list.forEachIndexed { index, item ->
-                    if (index > 0) SettingsDivider()
-                    SemesterRow(
-                        semester = item,
-                        isCurrent = item.id == semester?.id,
-                        selecting = selecting,
-                        isSelected = item.id in selected,
-                        onToggleSelect = {
-                            selected = if (item.id in selected) {
-                                selected - item.id
-                            } else {
-                                selected + item.id
-                            }
-                        },
-                        onSwitch = { if (item.id != semester?.id) vm.switchSemester(item.id) },
-                        onEditSettings = {
-                            glassSheet?.show { close ->
-                                SemesterSettingsSheet(
-                                    semester = item,
-                                    onSave = { startDate, weeks ->
-                                        vm.updateSemesterSettings(item.id, startDate, weeks)
-                                        close()
-                                    },
-                                    onDismiss = close,
-                                )
-                            }
-                        },
-                    )
+                    // 分割线和行一起长出来 / 收回去：线留在外面的话，
+                    // 删掉某一行会先看到一条没有内容的细线挂在那里。
+                    AnimatedListRow(
+                        appearing = item.id in enteringNow,
+                        disappearing = item.id in leavingIds,
+                    ) {
+                        if (index > 0) SettingsDivider()
+                        SemesterRow(
+                            semester = item,
+                            isCurrent = item.id == semester?.id,
+                            selecting = selecting,
+                            isSelected = item.id in selected,
+                            onToggleSelect = {
+                                selected = if (item.id in selected) {
+                                    selected - item.id
+                                } else {
+                                    selected + item.id
+                                }
+                            },
+                            onSwitch = { if (item.id != semester?.id) vm.switchSemester(item.id) },
+                            onEditSettings = {
+                                glassSheet?.show { close ->
+                                    SemesterSettingsSheet(
+                                        semester = item,
+                                        onSave = { startDate, weeks ->
+                                            vm.updateSemesterSettings(item.id, startDate, weeks)
+                                            close()
+                                        },
+                                        onDismiss = close,
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -596,42 +668,59 @@ private fun RowAction(
     Box(
         modifier = Modifier
             .size(width = RowActionWidth, height = RowActionHeight)
-            // 点击热区比字大一圈，但不画任何可见的底：扁平按钮的边界只由文字自己给。
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClick = onClick),
+            // 选择模式下这颗方块只是「记号」，点击交给整行：再挂一次 clickable 会在
+            // 26dp 的方框外面多出一块 44×30 的按压灰块，比框本身大一圈，看着像点错了地方。
+            // 去掉之后，按压反馈只剩整行那一层淡墨，也就和「点一行勾一行」对上了。
+            .then(
+                if (selecting) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onClick)
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        if (selecting) {
-            val shape = RoundedCornerShape(8.dp)
-            Box(
-                modifier = Modifier
-                    .size(CheckBoxSize)
-                    .clip(shape)
-                    .background(if (isSelected) CardInk else AppSurface)
-                    .border(
-                        width = 1.5.dp,
-                        color = if (isSelected) CardInk else Outline,
-                        shape = shape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "已选择",
-                        tint = OnInteractionInk,
-                        modifier = Modifier.size(CheckIconSize),
-                    )
+        // 进/出选择模式时「编辑」两个字和方框在同一处交叉淡入：原来直接 if/else 换子项，
+        // 文字是瞬间消失、方框瞬间出现的，眼睛会看到一次闪。
+        Crossfade(
+            targetState = selecting,
+            animationSpec = tween(150),
+            label = "rowAction",
+        ) { isSelecting ->
+            if (isSelecting) {
+                val shape = RoundedCornerShape(7.dp)
+                Box(
+                    modifier = Modifier
+                        .size(CheckBoxSize)
+                        .clip(shape)
+                        .background(if (isSelected) CardInk else AppSurface)
+                        .border(
+                            width = 1.25.dp,
+                            color = if (isSelected) CardInk else Outline,
+                            shape = shape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "已选择",
+                            tint = OnInteractionInk,
+                            modifier = Modifier.size(CheckIconSize),
+                        )
+                    }
                 }
+            } else {
+                Text(
+                    text = "编辑",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = CardInk,
+                    maxLines = 1,
+                )
             }
-        } else {
-            Text(
-                text = "编辑",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = CardInk,
-                maxLines = 1,
-            )
         }
     }
 }
@@ -670,13 +759,16 @@ private val RowActionWidth = 44.dp
 private val RowActionHeight = 30.dp
 
 /**
- * 选择模式下的方形勾选框：比占位小一圈（30 → 26）。
+ * 选择模式下的方形勾选框：比占位小一圈（30 → 22）。
  *
- * 勾选框读起来是「一个标记」，和文字同大反而像另一颗要点的按钮；
- * 缩到 26dp 之后，它在这一行里的分量正好等于一个记号。
+ * 勾选框读起来是「一个标记」，和 16sp 的标题同高反而像另一颗要点的按钮；
+ * 22dp 之后它在这一行里的分量正好等于一个记号，也不会被误当成行尾的第二颗按钮。
  */
-private val CheckBoxSize = 26.dp
-private val CheckIconSize = 16.dp
+private val CheckBoxSize = 22.dp
+private val CheckIconSize = 13.dp
+
+/** 选择模式下底部那颗「删除」胶囊的宽度：两颗字的文案，留足两边呼吸的余量。 */
+private val DeleteDockWidth = 140.dp
 
 private fun semesterLabel(name: String): String {
     val index = name.indexOf("第")

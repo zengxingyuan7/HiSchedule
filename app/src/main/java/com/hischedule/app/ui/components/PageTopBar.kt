@@ -1,5 +1,8 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
-import com.hischedule.app.ui.theme.TextSecondary
 
 /**
  * 全屏二级页的顶栏：左返回、居中标题、右侧文字动作（如「保存」「管理」）。
@@ -64,27 +66,50 @@ fun PageTopBar(
                 .fillMaxWidth()
                 .height(56.dp),
         ) {
-            // 返回键：白色圆钮 + 黑色尖括号。具体样式收在 [RoundBackButton]，
+            // 返回键：白色圆玻璃 + 黑色尖括号。具体样式收在 [RoundBackButton]，
             // 导入页那种自定义顶栏用的是同一颗，两处不会再长得不一样。
-            if (backText != null) {
-                // 多选模式下的「取消」：同一颗玻璃，形状换成胶囊。
-                // 传了它就顶替返回圆钮——这时返回的不再是「上一页」，而是「退出选择」。
-                LiquidActionButton(
-                    text = backText,
-                    onClick = onBack,
-                    contentColor = InteractionInk,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 16.dp),
-                )
-            } else {
-                RoundBackButton(
-                    onBack = onBack,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 16.dp),
-                )
-            }
+            //
+            // 多选模式下要变成「取消」文字胶囊：这里始终交给 [LiquidActionButton] 画，
+            // 圆态就是「宽=高」的胶囊（圆角 50%），文字态自然摊成胶囊。切换时只让
+            // 内容层交叉淡入、尺寸交给 animateContentSize 补间——**不能换成两颗胶囊
+            // 各播 fadeIn/fadeOut**：玻璃带自绘阴影，透明度动画会建离屏层、首帧阴影
+            // 画成方角（「回到本周」胶囊那次的老问题）。
+            LiquidActionButton(
+                text = "",
+                onClick = onBack,
+                contentColor = InteractionInk,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 16.dp)
+                    .animateContentSize(),
+                content = { tint ->
+                    Crossfade(
+                        targetState = backText,
+                        animationSpec = tween(TopBarContentFadeMs),
+                        label = "backButton",
+                    ) { label ->
+                        if (label == null) {
+                            Box(modifier = Modifier.padding(horizontal = BackIconPaddingH)) {
+                                // 尺寸不传：返回键一直是「40dp 圆钮 + 里面 30dp 的符号」
+                                // （见 ChevronStyle.Size 的注释），这里跟着那一档走。
+                                Chevron(
+                                    direction = ChevronDirection.Left,
+                                    tint = tint,
+                                    contentDescription = "返回",
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = tint,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = PillStyle.PaddingH),
+                            )
+                        }
+                    }
+                },
+            )
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -110,22 +135,51 @@ fun PageTopBar(
             } else if (actionText != null) {
                 // 与左上角返回圆钮同一套液态玻璃配方，只是形状是胶囊、内容是文字。
                 // 高度仍走 PillStyle.Height，和底部按钮、对话框按钮同高。
+                //
+                // 「管理 / 全选 / 取消全选」靠内容层 Crossfade 换字：三串字宽度不同，
+                // 尺寸交给 animateContentSize 补间，胶囊会平滑地摊开/收窄。
+                // 不换组件、不对玻璃做透明度动画，理由同上（自绘阴影 + 离屏层 = 方角）。
                 LiquidActionButton(
-                    text = actionText,
+                    text = "",
                     enabled = actionEnabled,
                     // 需要「黑块压场」时填深色表面；默认不填，保留玻璃的透明感。
                     surfaceColor = if (actionPrimary) InteractionInk else null,
                     contentColor = when {
-                        !actionEnabled -> TextSecondary
                         actionPrimary -> OnInteractionInk
                         else -> InteractionInk
                     },
                     onClick = onAction,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp),
+                        .padding(end = 16.dp)
+                        .animateContentSize(),
+                    content = { tint ->
+                        Crossfade(
+                            targetState = actionText,
+                            animationSpec = tween(TopBarContentFadeMs),
+                            label = "actionButton",
+                        ) { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = tint,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = PillStyle.PaddingH),
+                            )
+                        }
+                    },
                 )
             }
         }
     }
 }
+
+/** 顶栏两侧内容的交叉淡入时长：比整页转场（220ms）快一档，换字先落位。 */
+private const val TopBarContentFadeMs = 160
+
+/**
+ * 返回圆态图标左右的内边距：30dp 的折角 + 两侧各 5dp = 40dp，
+ * 正好等于 [RoundButtonSize]，LiquidActionButton 的「胶囊」在这个宽高比下就是一个圆。
+ * 圆态和文字态之间切换时只差这几像素的内边距，宽度补间因此很轻。
+ */
+private val BackIconPaddingH = 5.dp

@@ -146,7 +146,6 @@ import com.hischedule.app.glass.liquidPressTransform
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.CourseDetailSheet
-import com.hischedule.app.ui.components.CurrentWeekMark
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.components.LiquidActionButton
 import com.hischedule.app.ui.components.LocalGlassSheetHost
@@ -1409,15 +1408,13 @@ private fun WeekPickerSheet(
         confirmText = null,
         cancelText = null,
     ) {
-        // 和添加课程页共用同一套周次网格，但选中不要浅底：细描边 + 本周小圆点就够了，
-        // 浅底和描边一起上显得过重；多选面板连片选中时才用浅底连成一条带。
+        // 和添加课程页共用同一套周次网格：蓝色实心圆 = 已选，蓝色描边圈 = 本周未选。
+        // 这里是单选，当前周本来就占着一个位置，所以传 currentWeek 让那一圈蓝描边出来。
         WeekPickerGrid(
             totalWeeks = totalWeeks,
             isSelected = { it == selectedWeek },
             onPick = onPick,
             currentWeek = currentWeek,
-            currentMark = CurrentWeekMark.Dot,
-            selectedFilled = false,
         )
     }
 }

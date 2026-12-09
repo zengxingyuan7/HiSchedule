@@ -2,15 +2,13 @@ package com.hischedule.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -609,40 +608,51 @@ fun AppRoot(vm: ScheduleViewModel) {
             ((screenWidthDp.dp - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
         }
 
+        // dock 常驻组合、显隐只用 offset 平移（布局阶段，不建绘制层）。
+        // 之前用 AnimatedVisibility + fadeIn/slideInVertically，二者都走 graphicsLayer，
+        // 会建离屏合成层 —— 玻璃阴影首帧按矩形画、呈方角，随后弹回圆角，就是「闪一下」的根因
+        // （和回到本周胶囊同源）。这里保留组合、把整条推到屏幕下沿外来隐藏。
+        val dockSlide by animateFloatAsState(
+            // 只跟 dockVisible 走：dock 与二级页永不同框，玻璃下面永远是 tab 页内容。
+            targetValue = if (dockVisible) 0f else 1f,
+            animationSpec = tween(
+                // 进二级页瞬间收起（原来的 exit 也是 None：淡出期间玻璃仍会折射入场的二级页文字）；
+                // 返回时等二级页退干净后由 dockVisible 触发滑入，220ms 对齐原 slideInVertically。
+                durationMillis = if (dockVisible) 220 else 0,
+                easing = FastOutSlowInEasing,
+            ),
+            label = "dockSlide",
+        )
         // 直接使用 Kyant0/AndroidLiquidGlass 官方示例的 LiquidBottomTabs 组件源码，
         // 不是自己用 Modifier 拼的毛玻璃。
-        AnimatedVisibility(
-            // 只跟 dockVisible 走：dock 与二级页永不同框，玻璃下面永远是 tab 页内容。
-            visible = dockVisible,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
-            // 退场不做动画：淡出期间玻璃仍在绘制，会把正在入场的二级页文字折射出来。
-            exit = ExitTransition.None,
+        //
+        // dock 本体：两侧不再挂任何按钮——切周回到课表左上角标题，
+        // 导入移到课表右上角「更多」右边。外层不再为侧边按钮预留空间，
+        // dock 宽度就是它自己，位置仍是屏幕正中。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .width(dockWidth)
+                .navigationBarsPadding()
+                // 和 DOCK_HEIGHT 一起定义在 DockMetrics：周课表要靠这两个数把内容停在 dock 上沿。
+                .padding(bottom = DOCK_BOTTOM_MARGIN)
+                // slide=1 时整条滑到屏幕下沿外；slide=0 就位。平移全程不建绘制层，
+                // 玻璃阴影的圆角不会因合成而闪一下。
+                .offset(y = DOCK_HIDDEN_SHIFT * dockSlide),
         ) {
-            // dock 本体：两侧不再挂任何按钮——切周回到课表左上角标题，
-            // 导入移到课表右上角「更多」右边。外层不再为侧边按钮预留空间，
-            // dock 宽度就是它自己，位置仍是屏幕正中。
-            Box(
-                modifier = Modifier
-                    .width(dockWidth)
-                    .navigationBarsPadding()
-                    // 和 DOCK_HEIGHT 一起定义在 DockMetrics：周课表要靠这两个数把内容停在 dock 上沿。
-                    .padding(bottom = DOCK_BOTTOM_MARGIN),
+            LiquidBottomTabs(
+                selectedTabIndex = { tabIndex },
+                onTabSelected = selectTab,
+                backdrop = glassBackdrop,
+                tabsCount = TAB_COUNT,
             ) {
-                LiquidBottomTabs(
-                    selectedTabIndex = { tabIndex },
-                    onTabSelected = selectTab,
-                    backdrop = glassBackdrop,
-                    tabsCount = TAB_COUNT,
-                ) {
-                    repeat(TAB_COUNT) { index ->
-                        LiquidBottomTab(onClick = { selectTab(index) }) {
-                            NavIcon(
-                                outlinedIcon = if (index == TAB_WEEK) Icons.Outlined.ViewWeek else Icons.Outlined.Person,
-                                filledIcon = if (index == TAB_WEEK) Icons.Filled.ViewWeek else Icons.Filled.Person,
-                                label = if (index == TAB_WEEK) "本周" else "我的",
-                            )
-                        }
+                repeat(TAB_COUNT) { index ->
+                    LiquidBottomTab(onClick = { selectTab(index) }) {
+                        NavIcon(
+                            outlinedIcon = if (index == TAB_WEEK) Icons.Outlined.ViewWeek else Icons.Outlined.Person,
+                            filledIcon = if (index == TAB_WEEK) Icons.Filled.ViewWeek else Icons.Filled.Person,
+                            label = if (index == TAB_WEEK) "本周" else "我的",
+                        )
                     }
                 }
             }

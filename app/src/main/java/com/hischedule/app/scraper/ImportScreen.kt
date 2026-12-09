@@ -159,6 +159,107 @@ private const val WEBVPN_AJAX_PATCH_JS = """
 /** WebVPN 包裹路径的特征：/http(s)/<60 位左右的 hex>/<应用路径>。 */
 private val WEBVPN_WRAPPED_RE = Regex("/(https?)/([0-9a-f]{16,})(/[^?&#]+)?")
 
+/** 微门户包裹的教务页路径特征：/http(s)://jw.gdou.edu.cn/...（明文域名，不是 hash）。 */
+private val WFW_WRAPPED_JW_RE = Regex("^/https?://jw\\.gdou\\.edu\\.cn(/[^?#]*)?")
+
+/**
+ * 校外微门户（wfw）通道的页面补丁：微门户把教务页面包在 /https://jw.gdou.edu.cn/...
+ * 路径下，页面 JS 自己拼的地址不会跟着包——裸教务域名、根相对路径都会落到微门户
+ * 网关自己的路径上，校外请求被 302 踢回登录。这里拦下 XHR / fetch / jQuery.ajax /
+ * 表单提交 / 链接点击，把地址包回微门户包裹前缀；统一认证的 /authserver/ 路径保持
+ * 微门户裸路径不变，Path=/authserver 的会话 Cookie 才会跟着请求走（验证码、二次认证
+ * 都依赖它）。只在 offCampus 通道注入；页面不在 wfw 域名下时整段直接退出。
+ */
+private const val WFW_PATCH_JS = """
+(function(){
+  if ((location.hostname || '').toLowerCase() !== 'wfw.gdou.edu.cn') return;
+  var pathname = location.pathname || '';
+  function fix(u){
+    if (typeof u !== 'string' || !u) return u;
+    var out = u;
+    // 海大官方域名的 http 链接原地升级 https（微门户外的明文跳转校外加载不到）
+    if (/^http:\/\/[a-z0-9.-]*gdou\.edu\.cn(?::\d+)?([\/?#]|$)/i.test(out)) {
+      out = 'https://' + out.slice(7);
+    }
+    // SSO 落错位置：裸 /sso/jziotlogin 或 authserver 包裹的 SSO → 包回教务的 SSO 地址
+    var wrongSso = out.match(/^(?:https?:\/\/wfw\.gdou\.edu\.cn)?(?:\/https?:\/\/authserver\.gdou\.edu\.cn)?\/sso\/jziotlogin([?#].*)?$/i);
+    if (wrongSso) {
+      return 'https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/sso/jziotlogin' + (wrongSso[1] || '');
+    }
+    // 裸教务地址 → 包进微门户
+    var bareJw = out.match(/^https?:\/\/jw\.gdou\.edu\.cn(?::(?:80|443))?([\/?#].*)?$/i);
+    if (bareJw) {
+      var rest = bareJw[1] || '';
+      if (rest && rest.charAt(0) !== '/') rest = '/' + rest;
+      return 'https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn' + rest;
+    }
+    // 统一认证保持微门户裸路径（Cookie 按 Path=/authserver 挂）：
+    // 只在统一认证页或教务包裹页上生效，service=wfw 的票据回跳不动
+    if (pathname.indexOf('/authserver/') === 0 || pathname.indexOf('/https://jw.gdou.edu.cn') === 0) {
+      var wrappedAuth = out.match(/^(?:https?:\/\/wfw\.gdou\.edu\.cn)?\/https?:\/\/(?:jw|authserver)\.gdou\.edu\.cn(\/authserver\/.*)$/i);
+      if (wrappedAuth) return wrappedAuth[1];
+      var bareAuth = out.match(/^https?:\/\/authserver\.gdou\.edu\.cn(?::(?:80|443))?(\/authserver\/.*)$/i);
+      if (bareAuth &&
+          !/(?:[?&])service=https?(?::\/\/|%3a%2f%2f)wfw\.gdou\.edu\.cn(?:\/|%2f|$|&|#)/i.test(out)) {
+        return bareAuth[1];
+      }
+    }
+    // 教务包裹页里的根相对路径（/xtgl/...、/kbcx/...）→ 包回教务包裹前缀
+    if (pathname.indexOf('/https://jw.gdou.edu.cn') === 0 &&
+        u.charAt(0) === '/' &&
+        u.indexOf('/https:') !== 0 && u.indexOf('/http:') !== 0 &&
+        u.indexOf('/authserver') !== 0) {
+      return 'https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn' + u;
+    }
+    return out;
+  }
+  if (window.jQuery && !window.__wfwAjaxPatched) {
+    window.__wfwAjaxPatched = true;
+    var origAjax = jQuery.ajax;
+    jQuery.ajax = function(url, settings){
+      if (typeof url === 'string') return origAjax(fix(url), settings);
+      if (url && typeof url === 'object' && url.url) url.url = fix(url.url);
+      return origAjax(url, settings);
+    };
+  }
+  if (!window.__wfwXhrPatched) {
+    window.__wfwXhrPatched = true;
+    var origOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(){
+      if (typeof arguments[1] === 'string') arguments[1] = fix(arguments[1]);
+      return origOpen.apply(this, arguments);
+    };
+  }
+  if (window.fetch && !window.__wfwFetchPatched) {
+    window.__wfwFetchPatched = true;
+    var origFetch = window.fetch;
+    window.fetch = function(input, init){
+      if (typeof input === 'string') return origFetch.call(window, fix(input), init);
+      return origFetch.call(window, input, init);
+    };
+  }
+  if (!window.__wfwDomPatched) {
+    window.__wfwDomPatched = true;
+    // 链接点击与表单提交在捕获阶段改好属性再放行，与 XHR 通道同一套规则
+    document.addEventListener('click', function(ev){
+      var el = ev.target;
+      while (el && el.tagName !== 'A') el = el.parentElement;
+      if (!el || !el.getAttribute) return;
+      var href = el.getAttribute('href') || '';
+      var fixed = fix(href);
+      if (fixed && fixed !== href) el.setAttribute('href', fixed);
+    }, true);
+    document.addEventListener('submit', function(ev){
+      var form = ev.target;
+      if (!form || !form.getAttribute) return;
+      var act = form.getAttribute('action') || '';
+      var fixed = fix(act);
+      if (fixed && fixed !== act) form.setAttribute('action', fixed);
+    }, true);
+  }
+})()
+"""
+
 /**
  * 把 WebVPN 域名下的裸路径 URL 重写成包裹地址。
  * 例：https://webvpn.gdou.edu.cn/authserver/a.css（网关 302 踢回登录，校外加载不到）
@@ -177,6 +278,49 @@ internal fun fixWebvpnBarePath(refUrl: String, targetUrl: String): String? {
     val query = target.encodedQuery
     return "https://webvpn.gdou.edu.cn/${ref.groupValues[1]}/${ref.groupValues[2]}$path" +
         (query?.let { "?$it" } ?: "")
+}
+
+/**
+ * 校外微门户（wfw）通道的地址修正（明文域名包裹，与上面 hash 型 WebVPN 各一套）：
+ * - CAS 登录完成后，统一认证会把浏览器 302 到**裸教务地址**（jw.gdou.edu.cn/sso/jziotlogin?ticket=...），
+ *   校外直连不到，必须包回微门户（wfw/https://jw...）让票据在微门户会话里兑换——这是
+ *   校外「一次登录直通教务」能不能走通的关键一步；
+ * - 裸统一认证地址包成微门户的 /authserver/ 路径，让 Path=/authserver 的 Cookie 跟着走；
+ * - 微门户自己的裸路径：只有引用页是包裹教务页、且一级路径与教务页一致时才包回，
+ *   /portal、/login 这些网关页面不动。
+ *
+ * 生效范围刻意收窄：offCampus = true（校外入口）整程都修；校园网入口只有引用页
+ * 已经在微门户上才修——免得校内把直连地址改坏。
+ */
+internal fun fixWfwBarePath(refUrl: String, targetUrl: String, offCampus: Boolean): String? {
+    if (!offCampus && !refUrl.contains("wfw.gdou.edu.cn")) return null
+    val target = android.net.Uri.parse(targetUrl)
+    val host = target.host?.lowercase() ?: return null
+    val path = target.path.orEmpty()
+    val query = target.encodedQuery?.let { "?$it" }.orEmpty()
+    return when {
+        // 裸教务 → 包进微门户（根路径交给微门户首页自己处理）
+        host == "jw.gdou.edu.cn" && path.length > 1 ->
+            "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn$path$query"
+
+        // 裸统一认证 → 微门户的 /authserver/ 路径
+        host == "authserver.gdou.edu.cn" && path.startsWith("/authserver/") ->
+            "https://wfw.gdou.edu.cn$path$query"
+
+        // 微门户自己的裸路径：按引用页的教务包裹前缀包回（一级路径对不上就不动）
+        host == "wfw.gdou.edu.cn" &&
+            path.length > 1 &&
+            !path.startsWith("/https:") &&
+            !path.startsWith("/http:") &&
+            !path.startsWith("/authserver/") -> {
+            val inner = WFW_WRAPPED_JW_RE.find(refUrl)?.groupValues?.get(1) ?: return null
+            val innerPrefix = "/" + inner.trimStart('/').substringBefore('/')
+            if (innerPrefix == "/" || !path.startsWith(innerPrefix)) null
+            else "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn$path$query"
+        }
+
+        else -> null
+    }
 }
 
 /** 无 Content-Type 时的兜底 MIME 推断（按扩展名）。 */
@@ -292,6 +436,8 @@ fun ImportScreen(
 ) {
     // 已适配学校的入口固定，不需要地址栏；自定义入口没有预置网址，必须靠地址栏自己输。
     val showAddressBar = school == null
+    // 校外通道（微门户 wfw）：入口不在教务域名上，需要整套包裹路径修正（见 WFW_PATCH_JS）。
+    val offCampus = school?.offCampus == true
     val context = LocalContext.current
     // 记住的自定义入口地址：进入时回填并自动加载；用户点地址栏的 × 就忘掉它。
     // 学校入口不读这条记录，固定走该校 loginUrl。
@@ -631,10 +777,11 @@ fun ImportScreen(
                                     ): android.webkit.WebResourceResponse? {
                                         val req = request ?: return null
                                         if (req.method != "GET") return null
-                                        // 只能用请求自带的 Referer 推断 hash：这个回调在后台线程跑，
+                                        // 只能用请求自带的 Referer 推断上下文：这个回调在后台线程跑，
                                         // 调 WebView.getUrl() 之类的主线程方法会直接崩溃。
                                         val ref = req.requestHeaders["Referer"] ?: return null
                                         val fixed = fixWebvpnBarePath(ref, req.url.toString())
+                                            ?: fixWfwBarePath(ref, req.url.toString(), offCampus)
                                             ?: return null
                                         return try {
                                             val conn = java.net.URL(fixed).openConnection()
@@ -671,6 +818,10 @@ fun ImportScreen(
                                         // 修 WebVPN 裸路径：页面 JS 拼的请求/跳转地址改回包裹路径。
                                         // 必须在事件触发前（页面加载完）打上，验证码发送/提交才走得通。
                                         view?.evaluateJavascript(WEBVPN_AJAX_PATCH_JS, null)
+                                        // 校外微门户通道：同一思路的另一套补丁（明文域名包裹）。
+                                        if (offCampus) {
+                                            view?.evaluateJavascript(WFW_PATCH_JS, null)
+                                        }
                                         val target = url.orEmpty()
                                         // 二次认证页正文基本是空的（要企业微信动态码），
                                         // 不给提示的话用户只会看到一片空白，以为卡死。
@@ -690,6 +841,12 @@ fun ImportScreen(
                                         request: WebResourceRequest?
                                     ): Boolean {
                                         val target = request?.url?.toString().orEmpty()
+                                        // 校外微门户：CAS 登录完的票据重定向落在裸教务地址上（校外连不到），
+                                        // 这里把它包回微门户包裹路径——一次登录直通教务的关键一步。
+                                        fixWfwBarePath(view?.url.orEmpty(), target, offCampus)?.let {
+                                            view?.loadUrl(it)
+                                            return true
+                                        }
                                         // 页面 JS 用 contextPath 拼的裸路径跳转（如多因子认证提交后
                                         // 的 /authserver/login）补上包裹前缀，否则网关 302 踢回登录。
                                         view?.url?.orEmpty()?.let { ref ->

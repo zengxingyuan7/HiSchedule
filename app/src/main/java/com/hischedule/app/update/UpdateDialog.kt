@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.ReleaseNotes
+import com.hischedule.app.ui.components.scrollEdgeFade
 import com.hischedule.app.ui.settings.displayVersion
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.DangerInk
@@ -83,6 +84,10 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
             // 说明是 Markdown（`## 标题` / `- 条目` / `**加粗**`），和更新日志页走同一份渲染，
             // 否则这里会把 # 和 * 原样打出来。实底卡片上正文用常规语义色即可，
             // 不用再靠自己的颜色去压背后的内容。
+            //
+            // 限高 220dp 之后要能翻，翻的时候上下沿会整行被视口硬切（「边界切割感」），
+            // 所以挂一层边缘渐隐；scrollEdgeFade 必须在外层、verticalScroll 在内层。
+            val notesScroll = rememberScrollState()
             ReleaseNotes(
                 notes = release.notes,
                 fontSize = 14.sp,
@@ -90,7 +95,8 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .scrollEdgeFade(notesScroll)
+                    .verticalScroll(notesScroll),
             )
         }
 

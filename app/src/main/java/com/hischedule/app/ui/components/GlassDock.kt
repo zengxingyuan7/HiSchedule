@@ -3,7 +3,10 @@ package com.hischedule.app.ui.components
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.glass.applyLiquidPress
@@ -37,16 +42,22 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 
 /**
- * 底部浮层的液态玻璃按钮：一颗胶囊，图标在左、文字在右。
+ * 底部浮层的液态玻璃按钮：一颗胶囊，图标在上、文字在下（参考「全部删除」样式）。
  *
- * 课表管理的「新建课表 / 删除」和添加课程页的「添加上课时段」共用这一颗——
- * 它们都是浮在列表之上、底下压着内容的动作，差别只在外层给的宽度和内容颜色：
- * 通栏（新建课表 / 添加上课时段）、收到中间（删除），墨色或 error。
+ * 课表管理的「新建 / 删除」、添加课程页的「添加上课时段」和课程详情里删时段的小胶囊
+ * 共用这一颗——差别只在外层给的尺寸和内容颜色，材质是同一套。
  *
  * 材质与顶栏胶囊、行尾「编辑」同一套配方（vibrancy + 轻糊 + lens + 库自带高光/阴影，
  * 按压跟手位移与拉伸由 [InteractiveHighlight] 驱动）。采样源为空（理由见
  * [RoundIconButton]），所以表面要自己填一层半透明的页面底色：只靠高光描边的话，
  * 中间会是个空框，背后清晰的内容直接穿过去，看着像一块镂空的塑料。
+ *
+ * @param height 胶囊高度：底部浮层用默认的大颗，时段删除的小胶囊传 40dp。
+ * @param iconSize / textSize / paddingH 小胶囊整体缩一号时单独给。
+ * @param content 自定义内容，传了就不画默认的「图标 + 文字」。回调参数是算好的内容色
+ *        （禁用时已压到 38%）。课表管理的「新建 ↔ 删除」用它做内容层交叉淡入：
+ *        同一位上换成两颗胶囊各播显隐，会让两块玻璃和两层阴影叠在一起，
+ *        看着像糊了一团；玻璃本身 alpha 恒为 1 就不会有这个重影。
  */
 @Composable
 fun GlassDock(
@@ -56,6 +67,11 @@ fun GlassDock(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     contentColor: Color = InteractionInk,
+    height: Dp = DockHeight,
+    iconSize: Dp = DockIconSize,
+    textSize: TextUnit = DockTextSize,
+    paddingH: Dp = DockPaddingH,
+    content: (@Composable ColumnScope.(Color) -> Unit)? = null,
 ) {
     // 不可用时整体退成半透明，但仍留在原地。
     val tint = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)
@@ -74,9 +90,9 @@ fun GlassDock(
         InteractiveHighlight(animationScope = animationScope)
     }
 
-    Row(
+    Column(
         modifier = modifier
-            .height(DockHeight)
+            .height(height)
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { RoundedCornerShape(percent = 50) },
@@ -103,34 +119,50 @@ fun GlassDock(
             .then(highlight.modifier)
             .then(highlight.gestureModifier)
             // 内边距放在最后：它只影响里面的图标和文字，不影响胶囊本身和它的触控区。
-            .padding(horizontal = DockPaddingH),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = paddingH, vertical = DockPaddingV),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = text,
-            fontSize = 14.sp,
-            // 显式给紧行高：默认会继承正文的 24sp 行高，胶囊被撑高、图标被顶偏。
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.Medium,
-            color = tint,
-            maxLines = 1,
-        )
+        if (content != null) {
+            content(tint)
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(iconSize),
+            )
+            Spacer(Modifier.height(DockIconTextGap))
+            Text(
+                text = text,
+                fontSize = textSize,
+                // 显式给紧行高：默认会继承正文的行高，内容被撑偏、图标跟着歪。
+                lineHeight = (textSize.value + 2).sp,
+                fontWeight = FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+            )
+        }
     }
 }
 
-/** 底部玻璃胶囊的高度：与旧的通栏白卡（52dp）齐平，换材质不换体量。 */
-private val DockHeight = 52.dp
+/** 底部玻璃胶囊的高度：竖排「图标 + 文字」需要比旧横排（52dp）更高一档。 */
+private val DockHeight = 64.dp
 
-/** 胶囊左右内边距：通栏时只是留白，收窄到 140dp 时靠它把文字托在正中。 */
+/** 默认图标大小。 */
+private val DockIconSize = 20.dp
+
+/** 默认文字大小。 */
+private val DockTextSize = 14.sp
+
+/** 图标与文字的间距。 */
+private val DockIconTextGap = 4.dp
+
+/** 胶囊左右内边距：通栏时只是留白，收窄的「删除」靠它和居中一起把文字托在正中。 */
 private val DockPaddingH = 24.dp
+
+/** 胶囊上下最小内边距：小胶囊内容贴边时兜底留一口气。 */
+private val DockPaddingV = 2.dp
 
 /**
  * 底部浮层的外壳：左右缩进、压掉手势条、离底 18dp。
