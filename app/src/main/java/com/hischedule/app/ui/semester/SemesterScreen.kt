@@ -55,7 +55,7 @@ import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.CreateSemesterSheet
-import com.hischedule.app.ui.components.GlassDialog
+import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.GlassDock
 import com.hischedule.app.ui.components.GlassDockSlot
 import com.hischedule.app.ui.components.GlassSheet
@@ -316,7 +316,7 @@ fun SemesterScreen(
     // 那个确认在删除面板里已经说过一次。
     val blockedName = existingSemesterName
     if (blockedName != null) {
-        GlassDialog(
+        AppConfirmDialog(
             title = "课表已存在",
             icon = Icons.Outlined.Info,
             onDismiss = { existingSemesterName = null },

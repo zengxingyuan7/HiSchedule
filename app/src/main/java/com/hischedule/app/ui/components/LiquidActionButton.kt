@@ -2,6 +2,7 @@ package com.hischedule.app.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.ui.theme.InteractionInk
@@ -35,7 +37,14 @@ import com.kyant.backdrop.effects.vibrancy
  * 采样它会自引用导致 RenderThread native 崩溃；空采样只保留高光和阴影。
  *
  * 尺寸走 [PillStyle]，和底部按钮、对话框按钮同一高度；
- * 但它只用于顶栏 —— 内容层按钮按 HIG 保持实色，不铺玻璃。
+ * 顶栏动作和课表右下角那颗「回到本周」悬浮胶囊都用它 —— 两者都是功能层控件，
+ * 内容层按钮（对话框 / 面板里的操作）按 HIG 保持纯文字，不铺玻璃。
+ *
+ * @param contentAlignment 文字在胶囊里的位置。顶栏默认居中；贴屏幕边缘、右半截
+ *        被裁掉的悬浮胶囊要传 CenterStart，否则文字会跟着胶囊中心跑出屏幕。
+ * @param textStyle 默认 labelLarge；悬浮胶囊这种离手远的控件传 bodyLarge 更好读。
+ * @param textPadding 文字内边距，默认 [PillStyle] 的 18dp。缩窄的悬浮胶囊要传小一点，
+ *        否则四字文案加两侧留白会超出可见宽度，被屏幕边缘裁掉。
  */
 @Composable
 fun LiquidActionButton(
@@ -45,6 +54,9 @@ fun LiquidActionButton(
     enabled: Boolean = true,
     surfaceColor: Color? = null,
     contentColor: Color = InteractionInk,
+    contentAlignment: Alignment = Alignment.Center,
+    textStyle: TextStyle = MaterialTheme.typography.labelLarge,
+    textPadding: PaddingValues = PaddingValues(horizontal = PillStyle.PaddingH),
 ) {
     // 空采样源：理由见 RoundIconButton 的注释（自引用会 native 崩溃）。
     val backdrop = com.kyant.backdrop.backdrops.emptyBackdrop()
@@ -86,14 +98,14 @@ fun LiquidActionButton(
             )
             .then(interactiveHighlight.modifier)
             .then(interactiveHighlight.gestureModifier),
-        contentAlignment = Alignment.Center,
+        contentAlignment = contentAlignment,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = textStyle,
             color = if (enabled) contentColor else contentColor.copy(alpha = 0.5f),
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = PillStyle.PaddingH),
+            modifier = Modifier.padding(textPadding),
         )
     }
 }

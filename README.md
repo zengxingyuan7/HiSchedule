@@ -1,6 +1,6 @@
 # HiSchedule（Hi 课表）
 
-适配广东海洋大学教务系统的课表 App，**仅 Android 原生**：Kotlin + Jetpack Compose。当前版本 **1.0.0 正式版**（`versionCode 13`）。
+适配广东海洋大学教务系统的课表 App，**仅 Android 原生**：Kotlin + Jetpack Compose。当前版本 **1.1.0-beta3**（`versionCode 17`）。
 
 界面为中性冷白 + 浅蓝点缀，全部自绘组件；底部导航用 Kyant0 液态玻璃，内容区保持扁平。应用图标是白底手写体 `Hi` 的矢量描边。
 
