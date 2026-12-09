@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -40,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,10 +69,12 @@ import com.hischedule.app.domain.findCourseConflicts
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.GlassDock
+import com.hischedule.app.ui.components.DockPillWidth
 import com.hischedule.app.ui.components.GlassDockSlot
 import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.ChevronDirection
+import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.FormRow
 import com.hischedule.app.ui.components.InlineTextField
 import com.hischedule.app.ui.components.AppConfirmDialog
@@ -87,6 +92,7 @@ import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.IdleCell
+import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.WarningBg
@@ -123,6 +129,20 @@ private data class TimeSlot(
 /** 节数还没选过：新增时段的初始状态，day / start / end 都是 0。 */
 private val TimeSlot.isUnset: Boolean
     get() = day == 0 || start == 0 || end == 0
+
+/**
+ * 时段行的稳定身份发号器。
+ *
+ * 为什么需要：Compose 的增删动画状态（[AnimatedListRow] 里的 `MutableTransitionState`）
+ * 挂在**组合位置**上，不是挂在数据上。只按下标渲染时，删掉中间一段后，后一段会顶到
+ * 那个刚刚收起的组合位置上、继承「已隐藏」的状态——表现就是删第 2 段，第 3 段跟着消失，
+ * 再添加一段时编号还从缺掉的那个继续（2026-12-09 用户反馈）。
+ * 每段发一个自增 key、渲染时用 `key()` 包住，状态就跟着这一段走。
+ */
+private class SlotKeySource {
+    private var next = 0L
+    fun next(): Long = next++
+}
 
 private fun TimeSlot.label(): String {
     val from = minOf(start, end)
@@ -227,6 +247,20 @@ fun AddCourseScreen(
             }
         }
     }
+    // 每个时段的稳定身份（配合下面的 `key()`）：与 [slots] 同步增删，索引一一对应。
+    // 必须是「每段唯一且不随位置变」，所以用自增号而不是下标或内容（内容会重复、下标会变）。
+    val slotKeySource = remember(editingId, editingRows) { SlotKeySource() }
+    val slotKeys = remember(editingId, editingRows) {
+        mutableStateListOf<Long>().apply {
+            val focus = editingRows.getOrNull(focusIndex)
+            val count = when {
+                focus != null -> 1
+                editingRows.isEmpty() -> 1
+                else -> editingRows.size
+            }
+            repeat(count) { add(slotKeySource.next()) }
+        }
+    }
     // 删除整门课要走确认：所有时段一次清空，别让手滑直接删没。
     var confirmDeleteCourse by remember { mutableStateOf(false) }
     // 删除单个时段同样先确认：记下要删的时段下标，确认后才从列表里移除。
@@ -237,13 +271,14 @@ fun AddCourseScreen(
     // 刚点「添加上课时段」加出来的那一段（-1 = 没有）：只有它从 0 高度撑开。
     var enteringSlot by remember { mutableStateOf(-1) }
 
-    // 真正把一段从表单里划掉：三条平行列表（内容 / 行 id / 时段号）同步删，后面的编号往前接。
-    // 删除动画播完才调到这里，所以它只管数据、不管视觉。
+    // 真正把一段从表单里划掉：四条平行列表（内容 / 行 id / 时段号 / 身份 key）同步删，
+    // 后面的编号往前接。删除动画播完才调到这里，所以它只管数据、不管视觉。
     fun removeSlotAt(index: Int) {
         if (index !in slots.indices) return
         slots.removeAt(index)
         if (index in slotIds.indices) slotIds.removeAt(index)
         if (index in slotNumbers.indices) slotNumbers.removeAt(index)
+        if (index in slotKeys.indices) slotKeys.removeAt(index)
         // 手动添课页时段号就是画面上的次序：删掉中间一段后，后面的编号要跟着往前接，
         // 否则删 2 会留下「时段1 / 时段3」。修改页的编号代表整门课里的原始位置，不动。
         if (editingCourse == null) {
@@ -383,38 +418,47 @@ fun AddCourseScreen(
             )
         },
         // 与设置页子页同口径：顶栏下方定距 16dp 起排，返回键到第一张卡的距离一致。
-        // 添加页底部留白要给那颗浮层胶囊让位（胶囊 64 + 离底 18 + 手势条），
-        // 和课表管理页的 160dp 同值；详情页的「删除课程」胶囊跟着内容滚动，
-        // 只留个小尾就好。
+        // 底部留白要给那颗浮层胶囊让位（胶囊 64 + 离底 18 + 手势条），和课表管理页的 160dp 同值。
+        // 两个状态都有一颗胶囊：添加页是「添加时段」，详情页是「删除课程」。
         contentPadding = PaddingValues(
             top = SettingsStyle.FirstCardGap,
-            bottom = if (editingCourse == null) 160.dp else 36.dp,
+            bottom = 160.dp,
         ),
         bottomBar = {
-            // 「添加上课时段」不再跟在表单末尾：时段越加越多，按钮会被顶到很远的地方，
-            // 而「再加一段」恰恰常发生在填完上一段之后。现在和其它页面一样钉在屏幕底部。
-            // 详情卡进来的修改页只管当前这一段，仍然不给这个入口。
-            if (editingCourse == null) {
-                // 整页的 imePadding 会把底栏一起顶到键盘上方，那颗胶囊就会浮在
-                // 正在输入的输入框旁边、还挡住表单。这里按键盘高度往下补回同一截，
-                // 让它留在屏幕上原来的位置（键盘弹起时被键盘盖住，输完收起键盘就回来）。
-                val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-                GlassDockSlot(modifier = Modifier.offset(y = imeBottom)) {
-                    GlassDock(
-                        text = "添加时段",
-                        icon = Icons.Outlined.Add,
-                        // 与课表管理的「新建」同体量：通栏一颗，不是按文字宽度收窄。
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
+            // 底部那颗胶囊按页面状态换内容，位置和尺寸都不动：
+            // - 添加课程页：「添加上课时段」不再跟在表单末尾——时段越加越多，按钮会被顶到
+            //   很远的地方，而「再加一段」恰恰常发生在填完上一段之后；
+            // - 课程详情页：「删除课程」原来是一根通栏横条、跟着表单一起滚，滚到哪看到哪，
+            //   和别的页面底部那颗胶囊也不是同一件东西。2026-12-09 用户要求复用「删除」
+            //   那一颗：同一颗窄胶囊（[DockPillWidth]）、同样钉在底部居中，只是内容色换危险红。
+            // 两态共用一颗 GlassDock 而不是两颗各播显隐：玻璃带自绘阴影，同位置两块玻璃叠着
+            // 交叉淡入会糊成一团（课表管理「新建 ↔ 删除」踩过）。
+            val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+            GlassDockSlot(modifier = Modifier.offset(y = imeBottom)) {
+                GlassDock(
+                    text = if (editingCourse == null) "添加时段" else "删除课程",
+                    icon = if (editingCourse == null) {
+                        Icons.Outlined.Add
+                    } else {
+                        Icons.Outlined.DeleteOutline
+                    },
+                    contentColor = if (editingCourse == null) InteractionInk else DangerSoftInk,
+                    modifier = Modifier.width(DockPillWidth),
+                    onClick = {
+                        if (editingCourse == null) {
                             closeIme()
                             slots.add(TimeSlot())
                             slotIds.add(null)
+                            slotKeys.add(slotKeySource.next())
                             slotNumbers.add(maxOf(slotNumbers.maxOrNull() ?: 0, editingRows.size) + 1)
                             // 新加的是最后一段：让它从 0 高度撑开，上面的卡不会被顶得一顿。
                             enteringSlot = slots.lastIndex
-                        },
-                    )
-                }
+                        } else {
+                            // 删除整门课仍然要走确认：所有时段一次清空，别让手滑直接删没。
+                            confirmDeleteCourse = true
+                        }
+                    },
+                )
             }
         },
     ) {
@@ -441,7 +485,8 @@ fun AddCourseScreen(
                     }
                 }
             }
-            if (showNameHints) {
+            // 候选从行下缘长出来，不再「啪」一下占掉半张卡：展开动画和更新日志的折叠行同一套。
+            ExpandReveal(visible = showNameHints) {
                 SuggestionChips(
                     items = knownNames.filter { it != name.trim() },
                     emptyHint = "暂无，可直接输入",
@@ -459,221 +504,214 @@ fun AddCourseScreen(
         slots.forEachIndexed { index, slot ->
             // 每个时段是「时段头 + 一张卡」，整块一起长出来 / 收回去：
             // 只包卡片的话，删一段时标题会先没了、卡才慢慢矮下去。
-            AnimatedListRow(
-                appearing = index == enteringSlot,
-                disappearing = index == leavingSlot,
-                onDisappeared = { removeSlotAt(index) },
-            ) {
-                // 多段（或编辑时只展示一段、其余被折叠）才需要时段头。
-                if (slots.size > 1 || hiddenRows.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            // 标题比卡片边缩进 4dp（和设置页的分组标题同一口径），
-                            // 右侧删除胶囊对齐卡片边缘。
-                            .padding(
-                                start = SettingsStyle.ScreenPadding + 4.dp,
-                                end = SettingsStyle.ScreenPadding,
-                                top = 4.dp,
-                                bottom = 8.dp,
-                            )
-                            // 时段头高度定死：删除胶囊比文字行高，多段时每行的标题高度一致。
-                            .heightIn(min = SLOT_HEADER_HEIGHT),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // 详情卡进来的课程只展示点中的那一段，标成「当前时段」而不说它是第几段；
-                        // 手动添课的多段编号不变，详情卡里另加的时段也不冒充「当前」。
-                        val showSlotLabel = editingCourse == null || slotIds.getOrNull(index) == editingId
-                        if (showSlotLabel) {
-                            Text(
-                                text = if (editingCourse == null) {
-                                    "时段${slotNumbers.getOrElse(index) { index + 1 }}"
-                                } else {
-                                    "当前时段"
-                                },
-                                // 和设置页分组标题同一档，比表单标签轻，不和删除按钮抢视线。
-                                style = MaterialTheme.typography.labelLarge,
-                                color = TextSecondary,
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        // 只留一段时不给删（那该用「删除课程」）；详情卡模式下隐藏的时段也算在内，
-                        // 所以当前这段即使表单里只有它一个也能删。右端占位保证行宽行高一致。
-                        Box(
-                            modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            if (slots.size + hiddenRows.size > 1) {
-                                SlotDeletePill(
-                                    onClick = {
-                                        closeIme()
-                                        // 先确认再删：删除不可顺手就来。
-                                        pendingDeleteSlot = index
-                                    },
+            key(slotKeys.getOrElse(index) { index.toLong() }) {
+                AnimatedListRow(
+                    appearing = index == enteringSlot,
+                    disappearing = index == leavingSlot,
+                    onDisappeared = { removeSlotAt(index) },
+                ) {
+                    // 多段（或编辑时只展示一段、其余被折叠）才需要时段头。
+                    if (slots.size > 1 || hiddenRows.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                // 标题比卡片边缩进 4dp（和设置页的分组标题同一口径），
+                                // 右侧删除胶囊对齐卡片边缘。
+                                .padding(
+                                    start = SettingsStyle.ScreenPadding + 4.dp,
+                                    end = SettingsStyle.ScreenPadding,
+                                    top = 4.dp,
+                                    bottom = 8.dp,
                                 )
+                                // 时段头高度定死：删除胶囊比文字行高，多段时每行的标题高度一致。
+                                .heightIn(min = SLOT_HEADER_HEIGHT),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // 详情卡进来的课程只展示点中的那一段，标成「当前时段」而不说它是第几段；
+                            // 手动添课的多段编号不变，详情卡里另加的时段也不冒充「当前」。
+                            val showSlotLabel = editingCourse == null || slotIds.getOrNull(index) == editingId
+                            if (showSlotLabel) {
+                                Text(
+                                    text = if (editingCourse == null) {
+                                        "时段${slotNumbers.getOrElse(index) { index + 1 }}"
+                                    } else {
+                                        "当前时段"
+                                    },
+                                    // 和设置页分组标题同一档，比表单标签轻，不和删除按钮抢视线。
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextSecondary,
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            // 只留一段时不给删（那该用「删除课程」）；详情卡模式下隐藏的时段也算在内，
+                            // 所以当前这段即使表单里只有它一个也能删。右端占位保证行宽行高一致。
+                            Box(
+                                modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                if (slots.size + hiddenRows.size > 1) {
+                                    SlotDeletePill(
+                                        onClick = {
+                                            closeIme()
+                                            // 先确认再删：删除不可顺手就来。
+                                            pendingDeleteSlot = index
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                FormCard {
-                FormRow(
-                    label = "课程周期",
-                    chevron = true,
-                    onClick = {
-                        closeIme()
-                        val initialWeeks = if (slot.weeksExpr.isBlank()) {
-                            emptySet()
-                        } else {
-                            WeekExpression.parse(slot.weeksExpr, totalWeeks)
-                        }
-                        glassSheet?.show { close ->
-                            WeekPickerSheet(
-                                totalWeeks = totalWeeks,
-                                initial = initialWeeks,
-                                onConfirm = { picked ->
-                                    val formatted = WeekExpression.format(picked, totalWeeks)
-                                    if (picked.isNotEmpty() && formatted.isNotBlank()) {
-                                        slots[index] = slots[index].copy(weeksExpr = formatted)
-                                    }
-                                    close()
-                                },
-                                onDismiss = close,
+                    FormCard {
+                    FormRow(
+                        label = "课程周期",
+                        chevron = true,
+                        onClick = {
+                            closeIme()
+                            val initialWeeks = if (slot.weeksExpr.isBlank()) {
+                                emptySet()
+                            } else {
+                                WeekExpression.parse(slot.weeksExpr, totalWeeks)
+                            }
+                            glassSheet?.show { close ->
+                                WeekPickerSheet(
+                                    totalWeeks = totalWeeks,
+                                    initial = initialWeeks,
+                                    onConfirm = { picked ->
+                                        val formatted = WeekExpression.format(picked, totalWeeks)
+                                        if (picked.isNotEmpty() && formatted.isNotBlank()) {
+                                            slots[index] = slots[index].copy(weeksExpr = formatted)
+                                        }
+                                        close()
+                                    },
+                                    onDismiss = close,
+                                )
+                            }
+                        },
+                        horizontalPadding = FormCardRowPadding,
+                    ) {
+                        if (slot.weeksExpr.isNotBlank()) {
+                            // display() 会还原「1-16周(单)」这种写法，任意跳周也不会被拍平成区间。
+                            // 空表达式在 display 里会兜底成「1-20周」，所以空态要拦在前面。
+                            Text(
+                                text = WeekExpression.displayEach(slot.weeksExpr, totalWeeks),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.End,
                             )
                         }
-                    },
-                    horizontalPadding = FormCardRowPadding,
-                ) {
-                    if (slot.weeksExpr.isNotBlank()) {
-                        // display() 会还原「1-16周(单)」这种写法，任意跳周也不会被拍平成区间。
-                        // 空表达式在 display 里会兜底成「1-20周」，所以空态要拦在前面。
-                        Text(
-                            text = WeekExpression.displayEach(slot.weeksExpr, totalWeeks),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.End,
-                        )
                     }
-                }
 
-                CardDivider()
-                FormRow(
-                    label = "课程节数",
-                    chevron = true,
-                    onClick = {
-                        closeIme()
-                        // 未选过节数的时段给滚轮一个默认站位（周一 第1-2节），确认后才会真正写入。
-                        val current = if (slot.isUnset) {
-                            TimeSlot(day = 1, start = 1, end = 2.coerceAtMost(periodCount))
-                        } else {
-                            slots[index]
-                        }
-                        glassSheet?.show { close ->
-                            SlotPickerSheet(
-                                periodCount = periodCount,
-                                initial = current,
-                                onConfirm = { pickedSlot ->
-                                    slots[index] = slots[index].copy(
-                                        day = pickedSlot.day,
-                                        start = pickedSlot.start,
-                                        end = pickedSlot.end,
-                                    )
-                                    close()
-                                },
-                                onDismiss = close,
+                    CardDivider()
+                    FormRow(
+                        label = "课程节数",
+                        chevron = true,
+                        onClick = {
+                            closeIme()
+                            // 未选过节数的时段给滚轮一个默认站位（周一 第1-2节），确认后才会真正写入。
+                            val current = if (slot.isUnset) {
+                                TimeSlot(day = 1, start = 1, end = 2.coerceAtMost(periodCount))
+                            } else {
+                                slots[index]
+                            }
+                            glassSheet?.show { close ->
+                                SlotPickerSheet(
+                                    periodCount = periodCount,
+                                    initial = current,
+                                    onConfirm = { pickedSlot ->
+                                        slots[index] = slots[index].copy(
+                                            day = pickedSlot.day,
+                                            start = pickedSlot.start,
+                                            end = pickedSlot.end,
+                                        )
+                                        close()
+                                    },
+                                    onDismiss = close,
+                                )
+                            }
+                        },
+                        horizontalPadding = FormCardRowPadding,
+                    ) {
+                        if (!slot.isUnset) {
+                            Text(
+                                text = slot.label(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.End,
                             )
                         }
-                    },
-                    horizontalPadding = FormCardRowPadding,
-                ) {
-                    if (!slot.isUnset) {
-                        Text(
-                            text = slot.label(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.End,
+                    }
+
+                    CardDivider()
+                    FormRow(label = "教室地点", horizontalPadding = FormCardRowPadding) {
+                        InlineTextField(
+                            value = slot.location,
+                            onValueChange = { slots[index] = slots[index].copy(location = it) },
+                            modifier = Modifier.weight(1f).onFocusChanged {
+                                if (it.isFocused) locationHintsFor = null
+                            },
+                        )
+                        // 箭头常驻：课表里还没有地点时也要能点开，展开后给一句「直接输入即可」。
+                        HintArrow(expanded = locationHintsFor == index) {
+                            locationHintsFor = if (locationHintsFor == index) null else index
+                            if (locationHintsFor != null) {
+                                closeIme()
+                                teacherHintsFor = null
+                            }
+                        }
+                    }
+                    ExpandReveal(visible = locationHintsFor == index) {
+                        SuggestionChips(
+                            items = knownLocations.filter { it != slot.location.trim() },
+                            horizontalPadding = FormCardRowPadding,
+                            emptyHint = "暂无，可直接输入",
+                            onPick = {
+                                slots[index] = slots[index].copy(location = it)
+                                locationHintsFor = null
+                            },
                         )
                     }
-                }
 
-                CardDivider()
-                FormRow(label = "教室地点", horizontalPadding = FormCardRowPadding) {
-                    InlineTextField(
-                        value = slot.location,
-                        onValueChange = { slots[index] = slots[index].copy(location = it) },
-                        modifier = Modifier.weight(1f).onFocusChanged {
-                            if (it.isFocused) locationHintsFor = null
-                        },
-                    )
-                    // 箭头常驻：课表里还没有地点时也要能点开，展开后给一句「直接输入即可」。
-                    HintArrow(expanded = locationHintsFor == index) {
-                        locationHintsFor = if (locationHintsFor == index) null else index
-                        if (locationHintsFor != null) {
-                            closeIme()
-                            teacherHintsFor = null
+                    CardDivider()
+                    FormRow(label = "任课老师", horizontalPadding = FormCardRowPadding) {
+                        InlineTextField(
+                            value = slot.teacher,
+                            onValueChange = { slots[index] = slots[index].copy(teacher = it) },
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                            modifier = Modifier.weight(1f).onFocusChanged {
+                                if (it.isFocused) teacherHintsFor = null
+                            },
+                        )
+                        HintArrow(expanded = teacherHintsFor == index) {
+                            teacherHintsFor = if (teacherHintsFor == index) null else index
+                            if (teacherHintsFor != null) {
+                                closeIme()
+                                locationHintsFor = null
+                            }
                         }
                     }
-                }
-                if (locationHintsFor == index) {
-                    SuggestionChips(
-                        items = knownLocations.filter { it != slot.location.trim() },
-                        horizontalPadding = FormCardRowPadding,
-                        emptyHint = "暂无，可直接输入",
-                        onPick = {
-                            slots[index] = slots[index].copy(location = it)
-                            locationHintsFor = null
-                        },
-                    )
-                }
-
-                CardDivider()
-                FormRow(label = "任课老师", horizontalPadding = FormCardRowPadding) {
-                    InlineTextField(
-                        value = slot.teacher,
-                        onValueChange = { slots[index] = slots[index].copy(teacher = it) },
-                        imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-                        modifier = Modifier.weight(1f).onFocusChanged {
-                            if (it.isFocused) teacherHintsFor = null
-                        },
-                    )
-                    HintArrow(expanded = teacherHintsFor == index) {
-                        teacherHintsFor = if (teacherHintsFor == index) null else index
-                        if (teacherHintsFor != null) {
-                            closeIme()
-                            locationHintsFor = null
-                        }
+                    ExpandReveal(visible = teacherHintsFor == index) {
+                        SuggestionChips(
+                            items = knownTeachers.filter { it != slot.teacher.trim() },
+                            horizontalPadding = FormCardRowPadding,
+                            emptyHint = "暂无，可直接输入",
+                            onPick = {
+                                slots[index] = slots[index].copy(teacher = it)
+                                teacherHintsFor = null
+                            },
+                        )
                     }
-                }
-                if (teacherHintsFor == index) {
-                    SuggestionChips(
-                        items = knownTeachers.filter { it != slot.teacher.trim() },
-                        horizontalPadding = FormCardRowPadding,
-                        emptyHint = "暂无，可直接输入",
-                        onPick = {
-                            slots[index] = slots[index].copy(teacher = it)
-                            teacherHintsFor = null
-                        },
-                    )
-                }
+                    }
                 }
             }
         }
 
-        if (editingCourse != null) {
-            // 删除课程：复用底部浮层那颗液态玻璃胶囊（图标在上、「删除课程」在下），
-            // 只是内容色换成危险红；确认弹窗仍在下一层兜底，不会手滑直接删没。
-            GlassDock(
-                text = "删除课程",
-                icon = Icons.Outlined.DeleteOutline,
-                onClick = { confirmDeleteCourse = true },
-                contentColor = DangerSoftInk,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        // 「删除课程」不在这里：它已经搬到页面底部那颗浮层胶囊上（见 bottomBar），
+        // 和课表管理的「删除」是同一颗，不再跟着表单滚。
     }
 
     if (confirmDeleteCourse && editingCourse != null) {
@@ -839,28 +877,47 @@ private fun SlotDeletePill(onClick: () -> Unit) {
 }
 
 /**
- * 行尾的下箭头：点它才展开「课表里已有的地点 / 老师」，不点就是普通输入框。
- * 展开时箭头翻成向上，和面板的开合状态对得上。
+ * 行尾箭头：点它才展开「课表里已有的地点 / 老师」，不点就是普通输入框。
+ *
+ * 和更新日志的折叠行是同一套语言：收起时朝右（「这里还有内容，点进去」），
+ * 展开时原地转 90° 朝下。和同一张卡里「课程周期 / 课程节数」那几颗「>」同向同色。
+ *
+ * 两处细节决定它和别的箭头能不能连成一条竖线：
+ * - 触控区是 40dp 的方框，但箭头**贴着方框右缘**（`CenterEnd`）而不是居中。
+ *   居中会让它比 [FormRow] 自带的箭头往左缩 5dp（30dp 箭头在 40dp 框里各让 5dp），
+ *   一页扫下来箭头一列是歪的。
+ * - 点击不给圆形水波：圆钮压在输入行右边，涟漪会在白卡上闪一块圆灰。
+ *   反馈改成按下时箭头自己淡一点（颜色透明度，不建图层）。
  */
 @Composable
 private fun HintArrow(expanded: Boolean, onClick: () -> Unit) {
     val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
+        targetValue = if (expanded) 90f else 0f,
         animationSpec = tween(180),
         label = "hintArrow",
     )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(90),
+        label = "hintArrowPress",
+    )
     Box(
         modifier = Modifier
-            .padding(start = 2.dp)
             .size(40.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.CenterEnd,
     ) {
         Chevron(
-            direction = ChevronDirection.Down,
+            direction = ChevronDirection.Right,
             // 与同行「课程周期 / 课程节数」的「>」同色，整页箭头只有一种灰。
-            tint = ChevronStyle.Tint,
+            // 按下时只调颜色的透明度，不动 alpha 图层：图层会把这颗自绘箭头单独合成一层。
+            tint = ChevronStyle.Tint.copy(alpha = 1f - 0.45f * press),
             contentDescription = if (expanded) "收起已有选项" else "展开已有选项",
             modifier = Modifier.rotate(rotation),
         )

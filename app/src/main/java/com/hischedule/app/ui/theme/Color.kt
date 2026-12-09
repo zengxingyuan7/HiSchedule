@@ -170,7 +170,10 @@ val LightAppColors = AppColors(
     // 选择面板比 dock 更实：0.72 之后背后的页面只剩一团被糊开的明暗，文字读不出来，
     // 面板自己那三行滚轮数字才是干净的。太透的话两边文字会互相干扰。
     glassSheet = Color(0xFFFAFAFA).copy(alpha = 0.72f),
-    glassDock = Color(0xFFEDEDEF),
+    // 底部胶囊的表面色：2026-12-09 用户要求「白底」，不要那层中性灰（原来 0xFFEDEDEF
+    // 在白卡上看着发灰）。纯白 + 0.72 透明度，落在页面灰底上仍是白，落在白卡上靠
+    // 自绘阴影和那圈高光分边界。
+    glassDock = Color.White,
     rowPressed = Color(0xFFEFF0F2),
     idleCell = Color(0xFFF3F4F6),
 

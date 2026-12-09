@@ -63,6 +63,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.LiquidActionButton
 import com.hischedule.app.ui.components.RoundBackButton
+import com.hischedule.app.ui.components.SuppressGlassRecording
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.LocalDarkTheme
@@ -261,6 +262,50 @@ private const val WFW_PATCH_JS = """
 """
 
 /**
+ * 样式表自愈：某一张 CSS 没取回来（网关偶发断流 / 请求被中途打断）时，页面不会报错，
+ * 只是**悄悄少掉那一份样式**——教务首页的轮播就是这么坏掉的：`swiper.min.css` 的
+ * 规则数变成 0，`.swiper-wrapper` 退回 `display: block`，三张 banner 竖排堆着、再被
+ * JS 整体左移一屏，最终只剩标题栏下面一整块灰白空白（2026-12-09 用户反馈
+ * 「进入教务系统后网页有些显示异常」，刷新一次即恢复）。
+ *
+ * 这里在页面加载完 1.5s 后查一遍 `link[rel=stylesheet]`：规则数为 0 的（跨域读不到
+ * 规则的会抛异常，直接跳过）重新取一次，按**原来 link 的位置**插一份内联样式，
+ * 保持层叠顺序不变。不重载页面，登录态、表单、滚动位置都不动。
+ *
+ * 每份文档只跑一次（`__hsCssHealed`），并且只在拿到像样的内容（>20 字节）时才插入，
+ * 避免把登录页 HTML 当成 CSS 注进去、也避免反复重试。
+ */
+private const val CSS_SELF_HEAL_JS = """
+(function () {
+  if (window.__hsCssHealed) return;
+  window.__hsCssHealed = true;
+  setTimeout(function () {
+    var links = document.querySelectorAll('link[rel="stylesheet"]');
+    for (var i = 0; i < links.length; i++) {
+      (function (node) {
+        var sheet = node.sheet;
+        if (!sheet) return;
+        var rules = 0;
+        try { rules = sheet.cssRules.length; } catch (e) { return; }
+        if (rules > 0) return;
+        var href = node.href;
+        if (!href) return;
+        fetch(href, { cache: 'reload', credentials: 'include' }).then(function (r) {
+          return r.ok ? r.text() : '';
+        }).then(function (css) {
+          if (!css || css.length < 20) return;
+          var style = document.createElement('style');
+          style.setAttribute('data-hs-css-heal', '1');
+          style.textContent = css;
+          if (node.parentNode) node.parentNode.insertBefore(style, node.nextSibling);
+        }).catch(function () {});
+      })(links[i]);
+    }
+  }, 1500);
+})()
+"""
+
+/**
  * 把 WebVPN 域名下的裸路径 URL 重写成包裹地址。
  * 例：https://webvpn.gdou.edu.cn/authserver/a.css（网关 302 踢回登录，校外加载不到）
  *  → https://webvpn.gdou.edu.cn/https/<hash>/authserver/a.css（200 正常）。
@@ -434,6 +479,13 @@ fun ImportScreen(
     /** 选中的已适配学校：直接进入该校教务页，顶栏不显示地址栏；null 表示自定义网址入口。 */
     school: JwSchool? = null,
 ) {
+    // 本页有一个 WebView（自带 RenderNode、内容由 RenderThread 异步合成）。
+    // AppRoot 为了 dock 的玻璃折射会把整屏内容每帧重录进 GraphicsLayer，WebView 被套在
+    // 里面时，部分机型 / WebView 版本会合成出撕裂闪烁（用户反馈「别人的手机进入网页
+    // 不停闪屏」）。这一页不需要那份录制（顶栏两颗玻璃都用空采样源、dock 收起），
+    // 进入时把开关打开，离开自动关掉。
+    SuppressGlassRecording()
+
     // 已适配学校的入口固定，不需要地址栏；自定义入口没有预置网址，必须靠地址栏自己输。
     val showAddressBar = school == null
     // 校外通道（微门户 wfw）：入口不在教务域名上，需要整套包裹路径修正（见 WFW_PATCH_JS）。
@@ -822,6 +874,9 @@ fun ImportScreen(
                                         if (offCampus) {
                                             view?.evaluateJavascript(WFW_PATCH_JS, null)
                                         }
+                                        // 某张 CSS 没取回来时页面不会报错，只是悄悄少一份样式
+                                        // （教务首页轮播就是这样塌成一块空白的）。这里补一份。
+                                        view?.evaluateJavascript(CSS_SELF_HEAL_JS, null)
                                         val target = url.orEmpty()
                                         // 二次认证页正文基本是空的（要企业微信动态码），
                                         // 不给提示的话用户只会看到一片空白，以为卡死。
