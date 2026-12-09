@@ -81,6 +81,7 @@ import com.hischedule.app.ui.components.GlassSheetHost
 import com.hischedule.app.ui.components.AppDialogOverlay
 import com.hischedule.app.ui.components.GlassSheetOverlay
 import com.hischedule.app.ui.components.LocalGlassSheetHost
+import com.hischedule.app.ui.components.LocalGlassRecordingSuppressed
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.semester.SemesterScreen
@@ -338,9 +339,13 @@ fun AppRoot(vm: ScheduleViewModel) {
         tabParked = hasSubPage
     }
     val glassBackdropColor = AppBackground
+    // 某一页要求「别录我」时（导课页里是 WebView，见 LocalGlassRecordingSuppressed），
+    // 录制层只留那层底色：dock 这时是收起的、面板也不会从这页打开，看不出差别，
+    // 但 WebView 不再被重录进 GraphicsLayer —— 部分机型上那正是「进网页就不停闪屏」的来源。
+    val glassRecordingSuppressed = remember { mutableStateOf(false) }
     val glassBackdrop = rememberLayerBackdrop {
         drawRect(glassBackdropColor)
-        if (!glassSkipContent.value) drawContent()
+        if (!glassSkipContent.value && !glassRecordingSuppressed.value) drawContent()
     }
 
     // 整个 App 自己在最底下铺一层 AppBackground。
@@ -354,7 +359,11 @@ fun AppRoot(vm: ScheduleViewModel) {
             .background(AppBackground),
     ) {
         // 面板宿主下发给所有页面：任何页面想弹选择面板，都从这一处取（见 GlassSheet.kt）。
-        CompositionLocalProvider(LocalGlassSheetHost provides glassSheet) {
+        // 同时下发「别录我」的开关：页面里有 WebView 时（导课页）自己打开它。
+        CompositionLocalProvider(
+            LocalGlassSheetHost provides glassSheet,
+            LocalGlassRecordingSuppressed provides glassRecordingSuppressed,
+        ) {
             // 玻璃面板的录制层必须包住「整棵 Scaffold」：选择面板会从二级页（上课时间、
             // 课程提醒）里打开，玻璃背后要透出的就是那张页面，而不是被 park 掉的 tab 内容。
             // dock 和面板自己留在这一层外面——它们都要采这份 backdrop，画在层里会采到自己。

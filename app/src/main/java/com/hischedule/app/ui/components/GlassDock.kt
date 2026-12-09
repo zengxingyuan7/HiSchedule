@@ -80,9 +80,10 @@ fun GlassDock(
     val backdrop = remember { emptyBackdrop() }
     // 表面底色要自己给：采样源是空的，只靠库自带那圈白光高光的话，
     // 落在白卡上会与底色合而为一，整颗胶囊只剩一团看不见的轮廓。
-    // 用中性灰（R=G=B）压到 0.72：比白卡暗一档、比页面灰也略暗一档，两种底下都看得见边界。
     //
-    // 不要退回 surfaceContainer：那个 token 的色相是偏蓝的冷灰，0.72 之后整颗胶囊发蓝，
+    // 2026-12-09：用户要求「底部按钮改成白底」，所以这一层从原来的中性灰
+    // （0xFFEDEDEF）换成了白（见主题的 glassDock）。边界现在靠自绘阴影 + 高光那圈。
+    // 不要退回 surfaceContainer：那个 token 的色相是偏蓝的冷灰，压 0.72 之后整颗胶囊发蓝，
     // 和顶栏那颗不填色、只靠背景的中性玻璃并排放着是两块颜色（用户明确指出过）。
     val surface = GlassDockFill.copy(alpha = 0.72f)
     val animationScope = rememberCoroutineScope()
@@ -148,6 +149,14 @@ fun GlassDock(
 
 /** 底部玻璃胶囊的高度：竖排「图标 + 文字」需要比旧横排（52dp）更高一档。 */
 private val DockHeight = 64.dp
+
+/**
+ * 底部浮层胶囊的宽度：「新建 / 删除」「添加时段」共用这一档窄胶囊。
+ *
+ * 2026-12-09 用户明确要求：底部按钮不要做成一根通栏横条，两三个字的文案都用这颗窄胶囊。
+ * 四字文案（「添加时段」）在 24dp 内边距下还剩 92dp 可用，14sp 正好一行放得下。
+ */
+val DockPillWidth = 140.dp
 
 /** 默认图标大小。 */
 private val DockIconSize = 20.dp
