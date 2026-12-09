@@ -6,9 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
@@ -28,13 +26,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -55,15 +51,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,18 +73,16 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
-import com.kyant.backdrop.catalog.components.LiquidButton
 import com.kyant.backdrop.catalog.components.LocalLiquidBottomTabDropLayer
 import com.hischedule.app.scraper.ImportScreen
 import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.SchoolPickerScreen
 import com.hischedule.app.scraper.SchoolSearchScreen
-import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.GlassSheetHost
+import com.hischedule.app.ui.components.AppDialogOverlay
 import com.hischedule.app.ui.components.GlassSheetOverlay
 import com.hischedule.app.ui.components.LocalGlassSheetHost
-import com.hischedule.app.ui.components.PopupMenuItem
-import com.hischedule.app.ui.components.GlassDialog
+import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.semester.SemesterScreen
 import com.hischedule.app.ui.settings.AboutScreen
@@ -104,9 +94,7 @@ import com.hischedule.app.ui.settings.SemesterWeeksSheet
 import com.hischedule.app.ui.settings.StartDateSheet
 import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.DockInk
-import com.hischedule.app.ui.theme.GlassContainer
 import com.hischedule.app.ui.theme.TextSecondary
-import com.hischedule.app.ui.week.WeekDockBridge
 import com.hischedule.app.ui.week.WeekScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -128,24 +116,6 @@ private const val ROUTE_CHANGELOG = "changelog"
 private const val TAB_WEEK = 0
 private const val TAB_MINE = 1
 private const val TAB_COUNT = 2
-
-/**
- * dock 右侧那颗「+」：与 dock 内容同高（56dp 减去上下各 4dp 内边距 = 48dp），
- * 用仓库 catalog 的 [LiquidButton] 直接做成正方形——它的形状是 Capsule，
- * 在正方形上就是正圆，和 dock 同一套玻璃与按压弹簧，不是另拼一个。
- *
- * 间距 16dp：10dp 时两块玻璃几乎贴在一起，看不出加号是独立的一颗；
- * 拉开到 16dp 才读得出「旁边另一个东西」，而不是第三个 tab。
- */
-private val PLUS_BUTTON_SIZE = 48.dp
-private val PLUS_BUTTON_GAP = 16.dp
-
-/**
- * 被吸走时的总位移：间距 + 1.15 个按钮宽。
- * 落定时按钮右边缘已经越过 dock 的右边缘（完全沉进 dock 内部），
- * 配合 z 序压在 dock 下面，才是「被吞并」而不是「贴在边上缩掉」。
- */
-private val PLUS_ABSORB_SHIFT = PLUS_BUTTON_GAP + PLUS_BUTTON_SIZE * 1.15f
 
 /**
  * 当前 tab 是否在前台。两个 tab 常驻组合树，后台页照样会收到 settings 等流的变化；
@@ -224,10 +194,6 @@ fun AppRoot(vm: ScheduleViewModel) {
     // 当前 tab 只存在一个 Int 里，不再走导航栈：切 tab 只是换显示对象，
     // 页面不会被销毁重建，所以没有整页重新组合的开销。
     var tabIndex by rememberSaveable { mutableIntStateOf(TAB_WEEK) }
-    // 课表页 → dock 的单向连线：dock 左端那颗「切换周次」被点时，靠它把这次点击
-    // 转回课表页去开周次面板。周次面板的开关仍是课表页自己的状态，不上提到这一层，
-    // 否则面板一开一关整个 AppRoot（Scaffold / NavHost / 两个 tab 页）都要重组。
-    val weekDock = remember { WeekDockBridge() }
     // 选择面板的宿主：面板必须从录制层外面画出来（否则玻璃会采到自己，见 GlassSheet.kt），
     // 各页面只负责 show 一段内容进来。
     val glassSheet = remember { GlassSheetHost() }
@@ -284,9 +250,8 @@ fun AppRoot(vm: ScheduleViewModel) {
     // 返回时同理，二级页还没退干净 dock 就开始淡入，透出来的还是它的字。
     // 所以：进二级页立刻收起（不放退场动画），返回则等二级页收完再淡入。
     val context = LocalContext.current
-    // dock 右侧「+」的菜单与 JSON 导入：这两件事原来挂在课表顶栏的「更多」里，
-    // 入口挪到 dock 之后，动作本身没变，只是 launcher 得注册在按钮和菜单所在的这一层。
-    var quickMenuVisible by remember { mutableStateOf(false) }
+    // JSON 导入：入口是课表顶栏右侧「+」的菜单，但导航栈与「导入前课表是否为空」
+    // 都记在 AppRoot，所以 launcher 和下面的动作都注册在这一层，回调交给课表页的按钮。
     val uiScope = rememberCoroutineScope()
     val importJsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -311,22 +276,6 @@ fun AppRoot(vm: ScheduleViewModel) {
         navController.navigate(ROUTE_SCHOOL_PICKER)
     }
 
-    // 连桥直接用 dock 玻璃的表面色，两块材质的底色才一致（深浅两套都是同一个值）。
-    val neckColor = GlassContainer
-    // 切到「我的」时把加号吸进 dock：0 = 完全展开，1 = 已被吞进去。
-    // 两段规格故意不同：吸进去是加速曲线（越靠近越快，像被真空抽走），
-    // 吐回来是弹簧（带一点过冲，像玻璃被挤出来再回弹）。
-    // 进度只在绘制阶段被读（graphicsLayer / drawBehind），所以整个 dock 子树不会逐帧重组。
-    // 初值取当前 tab 的终态：重建后若从 0 起跑，「+」会当着用户的面再被吸进去一次。
-    val absorb = remember { Animatable(if (tabIndex == TAB_MINE) 1f else 0f) }
-    LaunchedEffect(tabIndex) {
-        quickMenuVisible = false
-        if (tabIndex == TAB_MINE) {
-            absorb.animateTo(1f, tween(200, easing = FastOutLinearInEasing))
-        } else {
-            absorb.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 340f))
-        }
-    }
     // 二级页的退场时长要等多久，跟着系统「动画时长缩放」一起伸缩：
     // 关闭动画时立刻回来，调慢（无障碍里常见）时也不会抢在二级页前面出现。
     val animationScale = remember(context) {
@@ -471,10 +420,18 @@ fun AppRoot(vm: ScheduleViewModel) {
                             week = {
                                 WeekScreen(
                                     vm = vm,
-                                    weekDock = weekDock,
                                     onOpenSemester = { navController.navigate(ROUTE_SEMESTERS) },
                                     onEditCourse = { course ->
                                         navController.navigate(courseEditorRoute(course.id))
+                                    },
+                                    // 顶栏右侧「+」的三个入口：导航和导入起点状态留在 AppRoot，
+                                    // 课表页只负责把菜单摆出来、把点击转回来。
+                                    onOpenSchoolImport = openSchoolImport,
+                                    onOpenAddCourse = { navController.navigate(ROUTE_ADD_COURSE) },
+                                    onImportJson = {
+                                        importJsonLauncher.launch(
+                                            arrayOf("application/json", "text/plain", "application/octet-stream"),
+                                        )
                                     },
                                 )
                             },
@@ -662,180 +619,30 @@ fun AppRoot(vm: ScheduleViewModel) {
             // 退场不做动画：淡出期间玻璃仍在绘制，会把正在入场的二级页文字折射出来。
             exit = ExitTransition.None,
         ) {
-            // dock 仍然居中：外层盒子左右各留出「间距 + 按钮」的对称空间，
-            // dock 摆在正中间，加号贴在右端。这样 dock 的位置和加号之前一模一样，
-            // 加号只是挂在它右边，整条不会因为多一个按钮而左移。
+            // dock 本体：两侧不再挂任何按钮——切周回到课表左上角标题，
+            // 导入移到课表右上角「更多」右边。外层不再为侧边按钮预留空间，
+            // dock 宽度就是它自己，位置仍是屏幕正中。
             Box(
                 modifier = Modifier
-                    .width(dockWidth + (PLUS_BUTTON_GAP + PLUS_BUTTON_SIZE) * 2)
+                    .width(dockWidth)
                     .navigationBarsPadding()
                     // 和 DOCK_HEIGHT 一起定义在 DockMetrics：周课表要靠这两个数把内容停在 dock 上沿。
-                    .padding(bottom = DOCK_BOTTOM_MARGIN)
-                    // 「水桥」：按钮被吸走时，dock 和它之间长出一条被拉细的颈。
-                    //
-                    // 不是一根直边条，而是两条向内收的曲线：上下边缘都用 cubic 从
-                    // dock 那端的高处压到中段的腰（约为端部的 42%），再到按钮端。
-                    // 这条「腰」就是两团水滴相连时那道内凹，少了它看起来只是贴了块白条。
-                    //
-                    // 两侧各一条、互为镜像：右端吸走加号，左端吸走切周钮，
-                    // 切到「我的」时两条同时长出来。所以路径按「dock 边缘 → 按钮中心」
-                    // 的方向参数化，左边那条靠 dir = -1 把控制点翻过去，不用写第二份。
-                    //
-                    // 画在所有子元素**下面**：两端分别被 dock 和按钮盖住，只露中间那段，
-                    // 所以接缝天然无缝，也不会在两块玻璃上多出一层叠色。
-                    .drawBehind {
-                        val a = absorb.value
-                        if (a <= 0.001f || a >= 0.98f) return@drawBehind
-                        val halfPx = PLUS_BUTTON_SIZE.toPx() / 2f
-                        val shiftPx = PLUS_ABSORB_SHIFT.toPx() * a
-                        val dockLeft = (size.width - dockWidth.toPx()) / 2f
-                        val dockRight = (size.width + dockWidth.toPx()) / 2f
-                        val cy = size.height / 2f
-
-                        // edgeX：dock 的那条边；cx：按钮被吸到此刻的中心。
-                        // 位置必须和下面两个 graphicsLayer 里的位移严格同源，颈才咬得上按钮。
-                        fun drawNeck(edgeX: Float, cx: Float) {
-                            val d = abs(cx - edgeX)
-                            if (d <= 0.5f) return
-                            // 0→0.3 长出来，0.78 之后收掉：起手两块之间是空的，不能凭空有桥
-                            val grow = (a / 0.3f).coerceAtMost(1f)
-                            val shrink = ((a - 0.78f) / 0.2f).coerceIn(0f, 1f)
-                            val h = 22.dp.toPx() * grow * (1f - shrink)
-                            if (h <= 0.5f) return
-                            val dir = if (cx > edgeX) 1f else -1f
-                            val k = d * 0.45f
-                            val path = Path().apply {
-                                moveTo(edgeX, cy - h)
-                                // 控制点压到 0.42h：曲线中段向内凹，形成液滴的腰
-                                cubicTo(
-                                    edgeX + k * dir, cy - h * 0.42f,
-                                    cx - k * dir, cy - h * 0.42f,
-                                    cx, cy - h * 0.88f,
-                                )
-                                lineTo(cx, cy + h * 0.88f)
-                                cubicTo(
-                                    cx - k * dir, cy + h * 0.42f,
-                                    edgeX + k * dir, cy + h * 0.42f,
-                                    edgeX, cy + h,
-                                )
-                                close()
-                            }
-                            // 两层：玻璃底色 + 一点白，模拟被拉薄处的高光
-                            drawPath(path, neckColor.copy(alpha = neckColor.alpha * 1.5f * grow))
-                            drawPath(path, Color.White.copy(alpha = 0.10f * grow))
-                        }
-
-                        // 右端加号：中心从盒子右端向左收
-                        drawNeck(dockRight, size.width - halfPx - shiftPx)
-                        // 左端切周钮：镜像，中心从盒子左端向右收
-                        drawNeck(dockLeft, halfPx + shiftPx)
-                    },
+                    .padding(bottom = DOCK_BOTTOM_MARGIN),
             ) {
-                // 左端那颗「切换周次」：和右端加号镜像对称，同一套玻璃、同一套按压弹簧。
-                // 点 = 开周次面板，长按 = 回到本周（原来顶栏那颗圆钮已经删掉，并到了这里）。
-                WeekSwitchDockButton(
+                LiquidBottomTabs(
+                    selectedTabIndex = { tabIndex },
+                    onTabSelected = selectTab,
                     backdrop = glassBackdrop,
-                    activeTab = { tabIndex },
-                    absorb = { absorb.value },
-                    onClick = { weekDock.openWeekPicker() },
-                    onLongClick = { weekDock.backToThisWeek() },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                )
-                // dock 本体仍是固定宽度：加号只是并排放在右边，不参与 tab 格子宽度的换算。
-                // 有按钮被吸走时整条鼓一下（3%），像被吸管吸了口又松开；
-                // 没有这个反应，按钮就只是自己缩掉，不像「被 dock 吞下去」。
-                // 锚点用中心而不是某一端：现在两端都会吸（右加号、左切周），
-                // 锚在哪一端都会变成「左边吸、右边鼓」，所以改成对称膨胀。
-                Box(
-                    Modifier
-                        .align(Alignment.Center)
-                        .width(dockWidth)
-                        // z 序压在加号上面：按钮被吸进 dock 时才会「沉到玻璃下面」，
-                        // 而不是浮在玻璃上再淡出。这是「吞并」和「叠上去」的分界。
-                        .zIndex(1f)
-                        .graphicsLayer {
-                            val a = absorb.value
-                            scaleX = 1f + 0.03f * a
-                        },
+                    tabsCount = TAB_COUNT,
                 ) {
-                    LiquidBottomTabs(
-                        selectedTabIndex = { tabIndex },
-                        onTabSelected = selectTab,
-                        backdrop = glassBackdrop,
-                        tabsCount = TAB_COUNT,
-                    ) {
-                        repeat(TAB_COUNT) { index ->
-                            LiquidBottomTab(onClick = { selectTab(index) }) {
-                                NavIcon(
-                                    outlinedIcon = if (index == TAB_WEEK) Icons.Outlined.ViewWeek else Icons.Outlined.Person,
-                                    filledIcon = if (index == TAB_WEEK) Icons.Filled.ViewWeek else Icons.Filled.Person,
-                                    label = if (index == TAB_WEEK) "本周" else "我的",
-                                )
-                            }
+                    repeat(TAB_COUNT) { index ->
+                        LiquidBottomTab(onClick = { selectTab(index) }) {
+                            NavIcon(
+                                outlinedIcon = if (index == TAB_WEEK) Icons.Outlined.ViewWeek else Icons.Outlined.Person,
+                                filledIcon = if (index == TAB_WEEK) Icons.Filled.ViewWeek else Icons.Filled.Person,
+                                label = if (index == TAB_WEEK) "本周" else "我的",
+                            )
                         }
-                    }
-                }
-                // 导入入口：仓库的 LiquidButton 原样做圆钮（Capsule 在 56×56 上就是圆），
-                // 材质、按压弹簧、跟手位移全部来自它，没有自己拼一层玻璃。
-                // surfaceColor 用 dock 同一个 GlassContainer，两块玻璃才是同一种白。
-                // 对齐到外层盒子的右端：盒子右侧留白正好是「间距 + 按钮宽」，
-                // 所以它距 dock 右边缘就是 PLUS_BUTTON_GAP，不靠 offset 硬推（漏出去的
-                // 子元素会逃出父布局边界，触摸命中会落在盒子外面，点不动）。
-                Box(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .graphicsLayer {
-                            val a = absorb.value
-                            // 位移与 drawBehind 里的水桥共用同一个常量，颈才咬得上按钮。
-                            // 落定时按钮中心已经在 dock 内部，加上 z 序压到 dock 下面，
-                            // 就是「被吞」而不是「贴上去」。
-                            translationX = -PLUS_ABSORB_SHIFT.toPx() * a
-                            // 锚左边缘：被吸时右边缘往左收，方向感是「朝 dock 里缩」
-                            transformOrigin = TransformOrigin(0f, 0.5f)
-                            scaleX = 1f - 0.35f * a
-                            scaleY = 1f - 0.08f * a
-                            // 前 55% 保持实体（这时还看得见水桥），进 dock 之后才化进玻璃里。
-                            // 不能更早淡：太早透明就只剩一条桥自己在那里伸着。
-                            alpha = 1f - ((a - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                        },
-                ) {
-                    LiquidButton(
-                        // 吸进去之后按钮视觉上已在 dock 里，但布局位置没动，
-                        // 不拦的话还能点到这块隐形区域。
-                        onClick = { if (tabIndex == TAB_WEEK) quickMenuVisible = true },
-                        backdrop = glassBackdrop,
-                        modifier = Modifier.size(PLUS_BUTTON_SIZE),
-                        height = PLUS_BUTTON_SIZE,
-                        horizontalPadding = 0.dp,
-                        surfaceColor = GlassContainer,
-                    ) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "导入课表",
-                            tint = DockInk,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    if (quickMenuVisible) {
-                        AnimatedPopupMenu(
-                            // 顺序即作用：教务导课能一次带进整学期，是填满课表的主路径，排第一；
-                            // 手动添课用于补单节课；JSON 导入是换机/别人给备份时的备选。
-                            items = listOf(
-                                PopupMenuItem("教务导课") { openSchoolImport() },
-                                PopupMenuItem("手动添课") { navController.navigate(ROUTE_ADD_COURSE) },
-                                PopupMenuItem("JSON 导入") {
-                                    importJsonLauncher.launch(
-                                        arrayOf("application/json", "text/plain", "application/octet-stream"),
-                                    )
-                                },
-                            ),
-                            onDismiss = { quickMenuVisible = false },
-                            width = 160.dp,
-                            // 向上展开：底边离按钮顶 10dp。这个值要算上按钮高度，
-                            // 因为 BottomEnd 锚的是按钮底边（56 + 10）。
-                            offsetY = PLUS_BUTTON_SIZE + 10.dp,
-                            expandUp = true,
-                        )
                     }
                 }
             }
@@ -845,12 +652,16 @@ fun AppRoot(vm: ScheduleViewModel) {
         // 也不会挡住任何触摸。
         GlassSheetOverlay(host = glassSheet, backdrop = glassBackdrop)
 
+        // 确认弹窗和选择面板共用同一份 backdrop，所以必须画在录制层**外面**的同一层。
+        // 它不再是独立 Dialog 窗口——那样拿不到真实 backdrop，玻璃会比面板透得多。
+        AppDialogOverlay(backdrop = glassBackdrop)
+
         // 空课表导入后的开学日期提醒。放在 dock 外面的一层，盖住整个页面；
         // 两个按钮都只是关掉它，不写任何数据——日期对不对由用户自己决定。
-        // 全 App 的提示都用同一张玻璃卡（GlassDialog），不再单独维护一种对话框样式。
+        // 全 App 的提示都用同一张卡（AppConfirmDialog），不再单独维护一种对话框样式。
         val promptedStartDate = semester?.startDate
         if (askStartDate && promptedStartDate != null) {
-            GlassDialog(
+            AppConfirmDialog(
                 title = "开学日期对一下",
                 icon = Icons.Outlined.DateRange,
                 onDismiss = { askStartDate = false },
@@ -1004,70 +815,5 @@ private fun NavIcon(
             color = DockInk,
             maxLines = 1,
         )
-    }
-}
-
-/**
- * dock 左端那颗「切换周次」：图标圆钮，与右端加号同尺寸、同玻璃、同按压弹簧。
- *
- * 位置来源：dock 外层盒子左右各留「间距 + 按钮宽」的对称空间让 dock 居中，右边给了加号，
- * 左边这一格一直空着。切周挪过来之后两边对称，两侧都是「动作」，中间仍是「我在哪」。
- *
- * 三个刻意的实现选择：
- *
- * - 显隐完全复用加号那条 `absorb` 进度驱动的图层变换：位移 + 锚点缩放 + 后段淡出，
- *   切到「我的」时不是「原地淡掉」，而是和加号一样被吸进 dock 左端，两条水桥同时收。
- *   全程只读 `absorb` 的绘制阶段值（面板外由调用方以 lambda 传入），不逐帧重组。
- * - 只在课表页出现：切周在「我的」页没有意义，而那时加号本来也被吸进 dock 了，
- *   两侧一起消失才是同一个状态，不会留下一个孤零零的钮。
- * - 点击开面板、长按回本周，两个动作都只转发一次，显隐与周次状态全由课表页掌握
- *   （见 WeekDockBridge）。长按没有可见提示，靠触感反馈（在 LiquidButton 里）宣告
- *   「按住生效了」，否则用户会以为没识别到、先松手变成开面板。
- */
-@Composable
-private fun WeekSwitchDockButton(
-    backdrop: com.kyant.backdrop.Backdrop,
-    activeTab: () -> Int,
-    absorb: () -> Float,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // 用组合期的一次读（切 tab 才变）拦命中，而不是在图层里读 alpha：
-    // absorb 是动画值，读它就等于让这颗钮每帧重组。加号那边也是同一套判法。
-    val shown = activeTab() == TAB_WEEK
-    Box(
-        modifier = modifier.graphicsLayer {
-            val a = absorb()
-            // 位移与 drawBehind 里的水桥共用同一个常量（取正号：往 dock 里收）。
-            translationX = PLUS_ABSORB_SHIFT.toPx() * a
-            // 锚右边缘：被吸时左边缘往右收，方向感是「朝 dock 里缩」，和加号镜像。
-            transformOrigin = TransformOrigin(1f, 0.5f)
-            scaleX = 1f - 0.35f * a
-            scaleY = 1f - 0.08f * a
-            // 前 55% 保持实体（这时还看得见水桥），进 dock 之后才化进玻璃里。
-            alpha = 1f - ((a - 0.55f) / 0.45f).coerceIn(0f, 1f)
-        },
-    ) {
-        LiquidButton(
-            // 吸进去之后按钮视觉上已在 dock 里，但布局位置没动，
-            // 不拦的话还能点到这块隐形区域。
-            onClick = { if (shown) onClick() },
-            onLongClick = { if (shown) onLongClick() },
-            backdrop = backdrop,
-            isInteractive = shown,
-            modifier = Modifier.size(PLUS_BUTTON_SIZE),
-            height = PLUS_BUTTON_SIZE,
-            horizontalPadding = 0.dp,
-            // 与加号同一个表面色，两块玻璃才是同一种白。
-            surfaceColor = GlassContainer,
-        ) {
-            Icon(
-                Icons.Outlined.SwapHoriz,
-                contentDescription = "切换周次",
-                tint = DockInk,
-                modifier = Modifier.size(20.dp),
-            )
-        }
     }
 }

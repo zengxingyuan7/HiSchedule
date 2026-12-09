@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,7 +40,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.ui.theme.GlassContainer
 import com.hischedule.app.ui.theme.GlassSheetFill
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
@@ -135,7 +135,10 @@ fun GlassSheetOverlay(
     }
 
     val current = retained ?: return
-    BackHandler(enabled = sheet != null) { host.dismiss() }
+    // 与弹窗同理：面板打开时重新注册，保证手势返回先关面板而不是退页面。
+    key(sheet != null) {
+        BackHandler(enabled = sheet != null) { host.dismiss() }
+    }
 
     Box(modifier.fillMaxSize()) {
         Box(
@@ -162,10 +165,11 @@ fun GlassSheetOverlay(
 }
 
 /**
- * 面板本体：标题 + 内容（滚轮 / 说明）+ 两个玻璃胶囊按钮。
+ * 面板本体：标题 + 内容（滚轮 / 说明）+ 可选的文字按钮（取消 / 确定）。
  *
  * 所有选择面板共用这一层壳，各自只往 [content] 里放滚轮——
- * 「取消 / 确定」的位置、字号、圆角、离底边的高度因此全 App 一致。
+ * 「取消 / 确定」的位置、字号、离底边的高度因此全 App 一致。
+ * 按钮不再铺第二层玻璃：苹果要求避免 glass on glass，嵌套控件用 vibrant 标签表现形状。
  */
 @Composable
 fun GlassSheet(
@@ -175,9 +179,11 @@ fun GlassSheet(
     // 传 null 表示这张面板没有「确认」这一步（点内容即生效，比如周次网格）：
     // 只画一颗居中的「关闭」，而不是硬塞一个没有语义的确定键。
     confirmText: String? = "确定",
-    cancelText: String = "取消",
+    // 传 null 连取消也不画：点格子即生效的面板（如「选择周次」）不需要一个「关闭」按钮，
+    // 点遮罩 / 手势返回 / 选中某一周都能关掉它。
+    cancelText: String? = "取消",
     confirmEnabled: Boolean = true,
-    // 确认键是销毁性动作（删除）时给红字：材质仍是同一颗玻璃胶囊，
+    // 确认键是销毁性动作（删除）时给红字：仍是同一枚文字按钮，
     // 只把字色换成 error，不另起一套「红色实心按钮」把面板的质感打断。
     confirmDestructive: Boolean = false,
     onConfirm: () -> Unit = {},
@@ -224,34 +230,41 @@ fun GlassSheet(
         )
         Spacer(Modifier.height(18.dp))
         content()
-        Spacer(Modifier.height(20.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 两颗都复用顶栏那套玻璃胶囊（材质、按压弹簧、跟手高光），只是画在面板的玻璃上：
-            // 采样源为空，所以只剩高光和阴影——这正好是「玻璃上再叠一层玻璃」应有的样子，
-            // 不需要再折射一次背景。
-            LiquidActionButton(
-                text = cancelText,
-                onClick = onDismiss,
-                surfaceColor = GlassContainer,
-                contentColor = TextSecondary,
-                modifier = Modifier.weight(1f).height(SHEET_BUTTON_HEIGHT),
-            )
-            if (confirmText != null) {
-                LiquidActionButton(
-                    text = confirmText,
-                    onClick = onConfirm,
-                    enabled = confirmEnabled,
-                    surfaceColor = GlassContainer,
-                    contentColor = if (confirmDestructive) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        InteractionInk
-                    },
-                    modifier = Modifier.weight(1f).height(SHEET_BUTTON_HEIGHT),
-                )
+        // 两个文案都传 null 时不画操作区，但不能让内容直接贴着面板底边：
+        // 原来按钮占的那段空间要空出来，最后一行周次离底边才有呼吸感。
+        if (cancelText == null && confirmText == null) {
+            Spacer(Modifier.height(SHEET_NO_BUTTON_BOTTOM))
+        }
+        if (cancelText != null || confirmText != null) {
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 面板已经是玻璃，里面不再叠第二层材质：按钮退成 vibrant 文字标签，
+                // 主次靠字重和颜色区分，反馈靠按下透明度 + 轻触感（见 TextActionButton）。
+                if (cancelText != null) {
+                    TextActionButton(
+                        text = cancelText,
+                        onClick = onDismiss,
+                        contentColor = TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (confirmText != null) {
+                    TextActionButton(
+                        text = confirmText,
+                        onClick = onConfirm,
+                        enabled = confirmEnabled,
+                        contentColor = if (confirmDestructive) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            InteractionInk
+                        },
+                        emphasized = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -261,7 +274,8 @@ fun GlassSheet(
 private val SHEET_CORNER = 32.dp
 private val SHEET_SIDE_GAP = 8.dp
 private val SHEET_BOTTOM_GAP = 8.dp
-private val SHEET_BUTTON_HEIGHT = 52.dp
+/** 没有「取消 / 确定」时，内容下方仍要留的空间：约等于一枚按钮加间距。 */
+private val SHEET_NO_BUTTON_BOTTOM = 44.dp
 private val SHEET_BLUR = 16.dp
 
 private const val SHEET_ENTER_MS = 260

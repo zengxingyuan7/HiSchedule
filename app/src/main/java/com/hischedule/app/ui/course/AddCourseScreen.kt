@@ -2,11 +2,7 @@ package com.hischedule.app.ui.course
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +12,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,7 +51,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
+import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.findCourseConflicts
 import com.hischedule.app.ui.ScheduleViewModel
@@ -77,11 +72,14 @@ import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.ChevronDirection
 import com.hischedule.app.ui.components.FormRow
 import com.hischedule.app.ui.components.InlineTextField
-import com.hischedule.app.ui.components.GlassDialog
+import com.hischedule.app.ui.components.AppConfirmDialog
+import com.hischedule.app.ui.components.CurrentWeekMark
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.components.LocalGlassSheetHost
+import com.hischedule.app.ui.components.WeekPickerGrid
+import com.hischedule.app.ui.components.WeekPresetChip
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
@@ -89,10 +87,7 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.DangerInk
-import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.IdleCell
-import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.WarningBg
@@ -506,6 +501,7 @@ fun AddCourseScreen(
                         WeekPickerSheet(
                             totalWeeks = totalWeeks,
                             initial = initialWeeks,
+                            currentWeek = currentTeachingWeek(semester),
                             onConfirm = { picked ->
                                 val formatted = WeekExpression.format(picked, totalWeeks)
                                 if (picked.isNotEmpty() && formatted.isNotBlank()) {
@@ -647,9 +643,9 @@ fun AddCourseScreen(
     }
 
     if (confirmDeleteCourse && editingCourse != null) {
-        // 删除整门课的确认：与「删除时段」「撞课」共用 [GlassDialog]，
+        // 删除整门课的确认：与「删除时段」「撞课」共用 [AppConfirmDialog]，
         // 圆角、留白、按钮顺序不会再各自漂移。
-        GlassDialog(
+        AppConfirmDialog(
             title = "删除「${name.trim().ifBlank { editingCourse.name }}」？",
             icon = Icons.Outlined.DeleteOutline,
             destructive = true,
@@ -679,7 +675,7 @@ fun AddCourseScreen(
         val deletingSlotLabel = slots.getOrNull(index)?.takeIf { !it.isUnset }?.label()
         val deletingSlotNo = slotNumbers.getOrElse(index) { index + 1 }
         val deletingCurrentSlot = editingCourse != null && slotIds.getOrNull(index) == editingId
-        GlassDialog(
+        AppConfirmDialog(
             title = when {
                 deletingSlotLabel != null -> "删除$deletingSlotLabel？"
                 deletingCurrentSlot -> "删除当前时段？"
@@ -726,7 +722,7 @@ fun AddCourseScreen(
     if (pendingConflictSave && conflicts.isNotEmpty()) {
         // 保存前的撞课确认：把撞上的课一条条摆出来，别让「保存成功」变成一次静默的事故。
         // 表单里那行提示照旧保留，但真正拦住手快的是这张卡。
-        GlassDialog(
+        AppConfirmDialog(
             title = "时间与已有课程冲突",
             icon = Icons.Outlined.Warning,
             iconTint = WarnInk,
@@ -985,6 +981,7 @@ private fun WeekPickerSheet(
     initial: Set<Int>,
     onConfirm: (Set<Int>) -> Unit,
     onDismiss: () -> Unit,
+    currentWeek: Int? = null,
 ) {
     var selected by remember { mutableStateOf(initial) }
 
@@ -1004,120 +1001,34 @@ private fun WeekPickerSheet(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 点中的那一个再点一次就取消：选中态本身就是开关的「开」。
-            PresetChip("单周", active = selected == oddWeeks) {
+            WeekPresetChip("单周", active = selected == oddWeeks) {
                 selected = if (selected == oddWeeks) emptySet() else oddWeeks
             }
             Spacer(Modifier.width(8.dp))
-            PresetChip("双周", active = selected == evenWeeks) {
+            WeekPresetChip("双周", active = selected == evenWeeks) {
                 selected = if (selected == evenWeeks) emptySet() else evenWeeks
             }
             Spacer(Modifier.width(8.dp))
-            PresetChip("全选", active = selected == allWeeks) {
+            WeekPresetChip("全选", active = selected == allWeeks) {
                 selected = if (selected == allWeeks) emptySet() else allWeeks
             }
         }
 
         Spacer(Modifier.height(16.dp))
 
-        Column(
+        // 与「选择周次」共用同一套格子：选中浅底描边，不再一块块黑格。
+        // 多选里本周用右下角小圆点标，不跟「已选」抢描边。
+        WeekPickerGrid(
+            totalWeeks = totalWeeks,
+            isSelected = { it in selected },
+            onPick = { week ->
+                selected = if (week in selected) selected - week else selected + week
+            },
             modifier = Modifier
                 .heightIn(max = 320.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            (1..totalWeeks).chunked(5).forEach { rowWeeks ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowWeeks.forEach { week ->
-                        WeekCell(
-                            week = week,
-                            active = week in selected,
-                            onClick = {
-                                selected = if (week in selected) selected - week else selected + week
-                            },
-                        )
-                    }
-                    // 最后一行不满 5 个时补空位，格子宽度才和上面几行对齐。
-                    repeat(5 - rowWeeks.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 快捷项胶囊：选中时黑底白字，和页面的黑白灰一致。
- *
- * 不用 Surface(onClick)：它自带 Material 涟漪，而这一刻胶囊正在黑白之间翻转，
- * 白色涟漪落在刚变白的胶囊上就是「闪一下」。这里改成按下缩一点点，
- * 与周次格子同一套反馈，翻转时看不到任何残留。
- */
-@Composable
-private fun PresetChip(text: String, active: Boolean, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = tween(durationMillis = 90),
-        label = "presetChipPress",
-    )
-    Box(
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(percent = 50))
-            .background(if (active) InteractionInk else Color.Transparent)
-            .border(
-                width = 1.dp,
-                color = if (active) Color.Transparent else Divider,
-                shape = RoundedCornerShape(percent = 50),
-            )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (active) OnInteractionInk else TextSecondary,
-        )
-    }
-}
-
-/**
- * 周次格子：等宽，选中黑底白字。
- *
- * 同样不用 Surface(onClick)：取消选中时底色从黑翻回浅色，而白色涟漪还在扩散，
- * 那一瞬间就是用户看到的「闪一下」。改成按下微缩 + 无涟漪，翻转干脆。
- */
-@Composable
-private fun RowScope.WeekCell(week: Int, active: Boolean, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = tween(durationMillis = 90),
-        label = "weekCellPress",
-    )
-    Box(
-        modifier = Modifier
-            .weight(1f)
-            .height(44.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) InteractionInk else CellIdle)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "$week",
-            style = MaterialTheme.typography.labelLarge,
-            fontSize = 13.sp,
-            color = if (active) OnInteractionInk else TextPrimary,
+            currentWeek = currentWeek,
+            currentMark = CurrentWeekMark.Dot,
         )
     }
 }
