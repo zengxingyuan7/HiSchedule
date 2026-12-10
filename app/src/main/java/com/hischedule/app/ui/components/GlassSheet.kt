@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,14 +29,18 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -125,14 +128,26 @@ fun GlassSheetOverlay(
     // 退场动画期间内容已经被置空，留一份快照把它画完，不然会「啪」地消失。
     var retained by remember { mutableStateOf<GlassSheetHost.Entry?>(null) }
     val progress = remember { Animatable(0f) }
-    val slidePx = with(LocalDensity.current) { SHEET_SLIDE.toPx() }
+    // 面板实测高度：入场位移按它算（见下面 slidePx）。
+    var cardHeight by remember { mutableIntStateOf(0) }
+    val fallbackSlidePx = with(LocalDensity.current) { SHEET_SLIDE.toPx() }
 
     LaunchedEffect(sheet) {
         if (sheet != null) {
             retained = sheet
+            // 换一张面板就重新量：上一张是滚轮、这一张是周次网格，高度差得远，
+            // 留着旧值会让第一帧按错的高度摆位（或露半个头、或在屏幕外空走）。
+            // 清零后这一帧的测量会把真值写回来，绘制时读到的就是它。
+            cardHeight = 0
             // 每次打开都从头播：上一张还没退完就点下一张时，不能从半空接上。
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(SHEET_ENTER_MS, easing = FastOutSlowInEasing))
+            // 先空出一帧再起动画：这一帧要把面板内容组合、测量完（周次面板是 20~30 颗圆，
+            // 每颗 4 条动画 + 一段文字），和动画的首帧挤在同一帧里就会顿一下。
+            // 面板此刻整个在屏幕下沿以外，这一帧花在它身上没有人看得见。
+            withFrameNanos { }
+            if (retained === sheet) {
+                progress.animateTo(1f, tween(SHEET_ENTER_MS, easing = FastOutSlowInEasing))
+            }
         } else if (retained != null) {
             progress.animateTo(0f, tween(SHEET_EXIT_MS, easing = FastOutSlowInEasing))
             retained = null
@@ -140,6 +155,12 @@ fun GlassSheetOverlay(
     }
 
     val current = retained ?: return
+    // 位移按**实测高度**，不再用固定的 520dp：固定值总比面板本身高一截，面板得先在屏幕外
+    // 空走那一段才露头 —— 260ms 的动画里前 60ms 屏幕上什么都不会发生，点下去就成了一记「卡」；
+    // 面板比 520dp 更高时又会反过来，进度 0 就已经露出半个脑袋。按实测高度，位移恰好等于
+    // 「整块板躲在屏幕下沿之外」（卡片自己的底部 padding 里含导航栏与 8dp 缝隙），
+    // 第一帧就开始往上走；首帧还没测量时仍用固定值兜底。
+    val slidePx = if (cardHeight > 0) cardHeight.toFloat() else fallbackSlidePx
     // 与弹窗同理：面板打开时重新注册，保证手势返回先关面板而不是退页面。
     key(sheet != null) {
         BackHandler(enabled = sheet != null) { host.dismiss() }
@@ -149,8 +170,11 @@ fun GlassSheetOverlay(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value }
-                .background(SheetScrim)
+                // 遮罩浓度直接在绘制期写进颜色，不用 `graphicsLayer { alpha }`：
+                // 那会给整屏建一张离屏层并每帧清一次，只为让一层纯色变淡，白白占一次全屏带宽。
+                .drawBehind {
+                    drawRect(SheetScrim.copy(alpha = SheetScrim.alpha * progress.value))
+                }
                 // 点遮罩关闭：和无障碍返回键同一条路，都只关面板、不动导航栈。
                 .clickable(interactionSource = null, indication = null) { host.dismiss() },
         )
@@ -158,6 +182,7 @@ fun GlassSheetOverlay(
             CompositionLocalProvider(LocalSheetBackdrop provides backdrop) {
                 Box(
                     Modifier
+                        .onSizeChanged { cardHeight = it.height }
                         .graphicsLayer { translationY = (1f - progress.value) * slidePx }
                         // 卡片自己吃掉点击：否则点在面板空白处会穿透到遮罩上，面板当场关掉。
                         .clickable(interactionSource = null, indication = null) {},
