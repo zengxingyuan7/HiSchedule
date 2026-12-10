@@ -1,6 +1,8 @@
 package com.hischedule.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -10,38 +12,53 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.OnAccent
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 玻璃面板里的周次网格：单选「选择周次」与多选「课程周期」共用。
  *
- * 格子是正圆，不再是圆角矩形——同一块面板里上方快捷项是胶囊、下方格子是 10dp 方角，
- * 两种形状并排像两套设计拼起来；改成圆之后上下读成一套，一周一颗也符合日历的直觉。
+ * 格子是正圆：一周一颗，符合日历的直觉，也和上方那一行文字动作读成一套。
+ *
+ * **7 列**是量出来的：面板内容宽约 340dp，5 列时一颗圆直径 60dp，摊在眼前像一排扣子；
+ * 7 列约 42dp，20 周从 4 行收成 3 行，面板也不用滚。
  *
  * 两种画法（[WeekPickStyle]），按「一次能选几周」分工，不是审美偏好：
  * - [WeekPickStyle.Solid]：单选（选择周次）。全场只有一颗实心圆，面积小、信号最强，
@@ -64,7 +81,7 @@ import com.hischedule.app.ui.theme.TextSecondary
  *
  * @param style 选中态画法，默认单选用的 [WeekPickStyle.Solid]；多选面板显式传
  *   [WeekPickStyle.Ring]，别的调用点不要跟着改。
- * @param columns 每行格数；最后一行不满时用等宽空位补齐，上面几行的列才不会错位。
+ * @param columns 每行格数，默认 7；最后一行不满时用等宽空位补齐，上面几行的列才不会错位。
  * @param currentWeek 本周周次，null 表示还没读出学期，此时不画任何标识。
  */
 @Composable
@@ -73,7 +90,7 @@ fun WeekPickerGrid(
     isSelected: (Int) -> Boolean,
     onPick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    columns: Int = 5,
+    columns: Int = 7,
     currentWeek: Int? = null,
     style: WeekPickStyle = WeekPickStyle.Solid,
 ) {
@@ -110,9 +127,9 @@ enum class WeekPickStyle {
 }
 
 /**
- * 一颗周次圆：直径跟着列宽走（`aspectRatio(1f)`）。
+ * 一颗周次圆：直径跟着列宽走（`aspectRatio(1f)`），7 列时约 42dp。
  *
- * 不能再用固定的 44dp 高度——5 列时宽度约 52dp，套圆形就会拉成椭圆。
+ * 不能写死高度——列宽一变（换列数、换屏宽）固定高度就会把圆拉成椭圆。
  */
 @Composable
 private fun RowScope.WeekPickerCell(
@@ -193,61 +210,98 @@ private fun RowScope.WeekPickerCell(
 }
 
 /**
- * 周次快捷项（单周 / 双周 / 全选）：和格子同一套颜色语言。
+ * 周次快捷项（单周 / 双周 / 全选）：三个文字动作，等分铺满，共用一条滑动横杠。
  *
- * 形状仍保持胶囊——这三位是带文字的快捷动作，做成圆会挤字；
- * 但「选中」一律是蓝色，和下方格子读成同一个语义，不再一蓝一墨两种。
+ * 为什么不再是胶囊：面板里的周次是「空心环」，胶囊却是「实心色块」，两种选中语言并置时
+ * 最抢眼的偏偏是顶部那颗药丸，注意力被从「选了哪几周」带走。退成文字后，面板里只剩圆
+ * 和一条 2dp 横杠，选中这件事收敛到一处。
  *
- * 三颗互斥，最多只有一颗是实心蓝，不会在面板顶部铺出一条蓝。
+ * 横杠是**一条**（不是每项各带一条）：切换时从旧位置滑到新位置，三个都没命中（手点成
+ * 混合周次）时原地淡出。「移动 / 出现 / 消失」都由这一条完成，才读得出是指示器。
+ *
+ * 点击是幂等的：点已经生效的那一项不做变化。三个都没命中时确认按钮本来就是灰的，
+ * 再点一次变成「一周都不选」只会让人以为自己点错了；要清空直接点格子。
  */
 @Composable
-fun WeekPresetChip(text: String, active: Boolean, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = tween(durationMillis = 90),
-        label = "presetChipPress",
-    )
-    val spec = tween<Color>(durationMillis = 150)
-    val fill by animateColorAsState(
-        targetValue = if (active) Accent else Color.Transparent,
-        animationSpec = spec,
-        label = "presetChipFill",
-    )
-    val stroke by animateColorAsState(
-        targetValue = if (active) Accent else Divider,
-        animationSpec = spec,
-        label = "presetChipStroke",
-    )
-    val label by animateColorAsState(
-        targetValue = if (active) OnAccent else TextSecondary,
-        animationSpec = spec,
-        label = "presetChipLabel",
-    )
-    val shape = RoundedCornerShape(percent = 50)
+fun WeekPresetTabs(
+    labels: List<String>,
+    activeIndex: Int?,
+    onPick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val segPx = with(density) { (maxWidth / labels.size).toPx() }
+        val barPx = with(density) { PresetBarWidth.toPx() }
 
-    Box(
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+        // 位置和透明度各一套动画：换项时只滑，不重播淡入；三个都没命中时只淡出、不滑回去。
+        val barX = remember { Animatable(0f) }
+        val barAlpha = remember { Animatable(0f) }
+        LaunchedEffect(activeIndex, segPx, barPx) {
+            if (activeIndex == null) {
+                barAlpha.animateTo(0f, tween(AppMotion.Fade))
+            } else {
+                launch { barAlpha.animateTo(1f, tween(AppMotion.Fade)) }
+                barX.animateTo(
+                    targetValue = segPx * activeIndex + (segPx - barPx) / 2f,
+                    animationSpec = tween(AppMotion.Expand, easing = FastOutSlowInEasing),
+                )
             }
-            .clip(shape)
-            .background(fill)
-            .border(1.dp, stroke, shape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-            color = label,
-        )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(PresetRowHeight),
+        ) {
+            Row(Modifier.fillMaxSize()) {
+                labels.forEachIndexed { index, label ->
+                    val active = index == activeIndex
+                    val color by animateColorAsState(
+                        targetValue = if (active) Accent else TextSecondary,
+                        animationSpec = tween(durationMillis = 150),
+                        label = "presetTabLabel",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .noRippleClick { onPick(index) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = AppType.RowTitle,
+                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                            color = color,
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset { IntOffset(barX.value.roundToInt(), 0) }
+                    .alpha(barAlpha.value)
+                    .size(PresetBarWidth, PresetBarHeight)
+                    .background(Accent, CircleShape),
+            )
+        }
     }
 }
 
-/** 圆与圆之间的空隙：圆形比矩形更需要呼吸，8dp 会显得挤成一团。 */
-private val CELL_GAP = 10.dp
+/** 三个文字动作那一行的高度：给足触控，又不至于把面板顶高。 */
+private val PresetRowHeight = 44.dp
+
+/** 横杠比文字窄一档，居中于每一段——太宽会读成一条分割线。 */
+private val PresetBarWidth = 22.dp
+
+private val PresetBarHeight = 2.dp
+
+/**
+ * 圆与圆之间的空隙。
+ *
+ * 7 列之后列宽本身就窄了，间距收到 8dp 才不至于把格子挤成一条条竖缝。
+ */
+private val CELL_GAP = 8.dp

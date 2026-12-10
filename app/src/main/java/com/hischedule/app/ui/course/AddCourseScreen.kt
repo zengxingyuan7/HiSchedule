@@ -85,7 +85,7 @@ import com.hischedule.app.ui.design.DialogNote
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.WeekPickerGrid
 import com.hischedule.app.ui.components.WeekPickStyle
-import com.hischedule.app.ui.components.WeekPresetChip
+import com.hischedule.app.ui.components.WeekPresetTabs
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
@@ -1035,11 +1035,12 @@ private fun CardDivider() {
 }
 
 /**
- * 周次面板：先给「单周 / 双周 / 全选」三个快捷项，再按 5 列排全部周次，点一下切换选中。
+ * 周次面板：先给「单周 / 双周 / 全选」三个文字动作，再按 7 列排全部周次，点一下切换选中。
  * 允许任意跳周（1,3,8 这种），写回时由 [WeekExpression.format] 压成 `1-8周` 或 `1,3,8周`。
  *
- * 快捷项是**开关**而不是单选项：已经全选时再点「全选」会整体放开，单周 / 双周同理——
- * 想改回「一周都不选」只能靠它，否则得挨个点掉二十个格子。
+ * 快捷项是**快捷填充**而不是开关：点「双周」= 把选择整体换成双周；再点一次不变化。
+ * 三个都没命中（手点成 1,3,8 这种混合）时，上面那条横杠会原地淡出——它表示的是
+ * 「当前整体落在哪个预设上」，不是「这个按钮被按过」。
  */
 @Composable
 private fun WeekPickerSheet(
@@ -1060,26 +1061,28 @@ private fun WeekPickerSheet(
         onDismiss = onDismiss,
         onConfirm = { onConfirm(selected) },
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 点中的那一个再点一次就取消：选中态本身就是开关的「开」。
-            WeekPresetChip("单周", active = selected == oddWeeks) {
-                selected = if (selected == oddWeeks) emptySet() else oddWeeks
-            }
-            Spacer(Modifier.width(8.dp))
-            WeekPresetChip("双周", active = selected == evenWeeks) {
-                selected = if (selected == evenWeeks) emptySet() else evenWeeks
-            }
-            Spacer(Modifier.width(8.dp))
-            WeekPresetChip("全选", active = selected == allWeeks) {
-                selected = if (selected == allWeeks) emptySet() else allWeeks
-            }
-        }
+        // 三个文字动作等分铺满，和下方 7 列网格共用一个左右缘；选中只靠一条 2dp 横杠，
+        // 面板里因此没有第二个「面」和空心环抢注意力。
+        // 点已生效的那一项不做变化（幂等）：空集时确认按钮本来就是灰的，再点一次变空
+        // 只会让人以为自己点错了，要清空直接点格子。
+        WeekPresetTabs(
+            labels = listOf("单周", "双周", "全选"),
+            activeIndex = when {
+                selected == allWeeks -> 2
+                selected == oddWeeks -> 0
+                selected == evenWeeks -> 1
+                else -> null
+            },
+            onPick = { index ->
+                selected = when (index) {
+                    0 -> oddWeeks
+                    1 -> evenWeeks
+                    else -> allWeeks
+                }
+            },
+        )
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
 
         // 与「选择周次」共用同一套周次圆，但这里画空心环（[WeekPickStyle.Ring]）：
         // 添课的周期经常一选十几周，实心圆排成三行就是一堵蓝墙；环只留轮廓，
