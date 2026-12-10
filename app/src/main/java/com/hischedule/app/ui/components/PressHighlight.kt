@@ -1,13 +1,12 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -23,13 +22,21 @@ import kotlinx.coroutines.launch
  *    和「按下这一行亮一下」的直觉不是一回事；
  *  - 白/浅涟漪在深色翻转时还会闪一帧（项目里踩过）。
  *
- * 这里用 draw 阶段的 Indication：按下画色块、松手立刻还原，状态只被 `draw()` 读，
+ * 这里用 draw 阶段的 Indication：按下画色块、松手淡出，状态只被 `draw()` 读，
  * 变化只触发重绘不触发重组，长按多久都稳稳地灰。
  * 色块画在 `drawContent()` 之前，垫在文字底下；形状由调用点的 `clip()` 决定。
+ *
+ * **松手要淡出 120ms，不能直接归零**：一次轻点总时长往往只有 60~90ms，
+ * 归零等于「按下去什么都没有」；涟漪之所以看着有反馈，一半功劳在松手后
+ * 还要继续扩散、再淡掉。淡出这一段补的就是这半拍（2026-12-11 用户报
+ * 「通道有灰色反馈，更新渠道没有」——两处用的根本不是同一种反馈）。
  *
  * 用法：`Modifier.clickable(interactionSource = null, indication = pressHighlight(RowPressed), …)`
  */
 fun pressHighlight(color: Color): Indication = PressHighlightIndication(color)
+
+/** 松手后淡出的时长。够长能被看见，短到不会挡住下一次点击。 */
+private const val PRESS_FADE_MS = 120
 
 private class PressHighlightIndication(
     private val color: Color,
@@ -48,14 +55,20 @@ private class PressHighlightNode(
     private val color: Color,
 ) : Modifier.Node(), DrawModifierNode {
 
-    private var pressed by mutableStateOf(false)
+    /** 0 → 1 的显隐进度：按下瞬间置 1，松手补间回 0。只在 draw 里读。 */
+    private val fade = Animatable(0f)
 
     override fun onAttach() {
         coroutineScope.launch {
             interactionSource.interactions.collect { interaction ->
+                // 每个事件单开一支协程：Animatable 的互斥锁会取消上一次 animateTo，
+                // 若直接在 collect 里 await，这次取消会把整个收集器一起掐掉（点击一次就永久失效）。
                 when (interaction) {
-                    is PressInteraction.Press -> pressed = true
-                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
+                    // 按下立刻满色：这里再补间的话，手指已经压住了颜色才慢慢上来，像慢半拍。
+                    is PressInteraction.Press ->
+                        coroutineScope.launch { fade.snapTo(1f) }
+                    is PressInteraction.Release, is PressInteraction.Cancel ->
+                        coroutineScope.launch { fade.animateTo(0f, tween(PRESS_FADE_MS)) }
                     else -> Unit
                 }
             }
@@ -63,7 +76,8 @@ private class PressHighlightNode(
     }
 
     override fun ContentDrawScope.draw() {
-        if (pressed) drawRect(color)
+        val alpha = fade.value
+        if (alpha > 0f) drawRect(color.copy(alpha = color.alpha * alpha))
         drawContent()
     }
 }

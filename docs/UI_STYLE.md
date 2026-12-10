@@ -189,7 +189,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
-| `pressHighlight(color)` | `components/PressHighlight.kt` | **整行可点**的行：按下铺纯色、无涟漪 |
+| `pressHighlight(color)` | `components/PressHighlight.kt` | **整行可点**的行：按下铺纯色、松手淡出 120ms、无涟漪 |
 | `noRippleClick` | `components/PressHighlight.kt` | **几个字可点**的文字入口：无任何按下反馈 |
 | `AnimatedListRow` | `components/AnimatedListRow.kt` | 列表行的出现 / 移除动画 |
 | `ScrollEdgeFade` | `components/ScrollEdgeFade.kt` | 滚动区上下边缘渐隐 |
@@ -312,6 +312,13 @@ Main 通道是子先父后，第一段位移会白丢一帧。
 ### 交互
 
 - 整行可点 → `pressHighlight`；文字入口 → `noRippleClick`；**都不要 Material 涟漪**。
+  - 松手不是归零，而是**淡出 120ms**（`PRESS_FADE_MS`）：一次轻点只有 60~90ms，
+    归零等于没反馈。这正是「通道有灰色反馈、更新渠道没有」的原因 ——
+    前者当初还留着 Material 涟漪，涟漪在松手后继续扩散一段；后者用色块，一闪就没。
+  - `RowPressed` 是按压色的唯一出处（浅 `#E8EAEE` / 深 `#2B3038`），
+    强度对齐涟漪在浅色下的观感（≈10% 黑）。别再调回 `#EFF0F2`（白卡上只差 5%，看不见）。
+  - 表单行（`FormRow`）、学期行、时刻表的「标题 + 值」行、节数加减圆钮、
+    课程时段里的「删除」胶囊，全部走同一套；**新写可点行时先看这里，别用默认 `clickable()`**。
 - 弹窗/面板关闭要有退场动画（`Animatable`，入 160 / 退 150）。
 - 覆盖层里的 `BackHandler` 必须用 `key(...)` 包住，否则被 NavHost 抢走。
 - 列表 `forEachIndexed` 必须 `key(稳定 id)`，不能用下标（删行会串）。

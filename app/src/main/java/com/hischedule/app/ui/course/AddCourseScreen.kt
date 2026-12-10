@@ -79,6 +79,7 @@ import com.hischedule.app.ui.components.FormRow
 import com.hischedule.app.ui.components.InlineTextField
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.design.DialogNote
@@ -97,6 +98,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.IdleCell
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.WarningInk
@@ -875,9 +877,14 @@ private fun SlotDeletePill(onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT)
-            // 没有底色也要给点击涟漪裁个圆角，否则按下去是一块方灰。
+            // 按下反馈与整行同一套（整块浅灰、无涟漪），只是裁成胶囊：
+            // 以前这里铺的是 Material 涟漪，一张卡里两种反馈语言。
             .clip(RoundedCornerShape(percent = 50))
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(

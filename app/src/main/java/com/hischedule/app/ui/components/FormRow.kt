@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextSecondary
 
 /**
@@ -49,7 +50,19 @@ fun FormRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            // 按压反馈与设置行同一套（整块浅灰、无涟漪）：同一张卡里的「通道」和
+            // 关于页的「更新渠道」是同一个动作，反馈不能一个涟漪一个色块。
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = pressHighlight(RowPressed),
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                }
+            )
             // 和设置页单行一样定死 54dp：原来用 vertical = 19.dp 撑高度，
             // 行内放 40dp 的下箭头时整行被顶到 78dp，放 30dp 的普通箭头又只有 68dp，
             // 同一张卡里的行高忽高忽低。固定之后不管尾部件多大都落在同一行高上。
