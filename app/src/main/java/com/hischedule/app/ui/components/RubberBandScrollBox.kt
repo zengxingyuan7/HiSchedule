@@ -25,6 +25,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -33,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** 手指位移里有多少变成橡皮筋的位移。余下的被吃掉，所以拖到头会「越拖越沉」。 */
 private const val DRAG_RESISTANCE = 0.45f
@@ -40,6 +44,79 @@ private const val DRAG_RESISTANCE = 0.45f
 /** 甩动的速度折算成回弹初速度的比例：太小了看不出来，太大了会弹飞一屏。 */
 private const val VELOCITY_TO_SPRING = 0.1f
 private const val MAX_SPRING_VELOCITY = 1500f
+
+/** 一支轴要「赢」另一支多少倍才算这一下手势的方向。1.5 是防抖，不是物理。 */
+private const val AXIS_DOMINANCE = 1.5f
+
+/**
+ * 这一下手势算「横滑」还是「竖滑」。
+ *
+ * 课表是两层套着的：横向 Pager 翻周、纵向滚动滚格子。嵌套滚动只按**轴**分发、不认手势方向，
+ * 于是格子停在顶上时横着划一下，手指只要带一点往下，那点纵向位移就没有容器肯收
+ * （纵向滚不动、Pager 也不吃 y），全落进纵向橡皮筋里 —— 整页往下沉几像素、松手再弹回来。
+ * 背景的网格线是长直线，动两像素看不出来；压在上面的 13sp 小字一动就非常扎眼，
+ * 用户描述成「『没』字在晃」，其实晃的是整页，只是只有字看得见。
+ *
+ * 所以手指落下后先看它往哪边走：累计位移（不是单帧增量，否则斜着划会来回翻）超过
+ * touchSlop 且明显压过另一支，就把方向定死，整个手势不再改主意 —— 与 iOS 的
+ * `directionalLockEnabled` 是同一件事。定死之前两支都不收位移。
+ */
+internal class DragAxisLock {
+    private var sumX = 0f
+    private var sumY = 0f
+
+    /** true = 横向手势；null = 还没定（手指刚落下、或位移还压在中间）。 */
+    var horizontal: Boolean? = null
+        private set
+
+    fun reset() {
+        sumX = 0f
+        sumY = 0f
+        horizontal = null
+    }
+
+    fun track(dx: Float, dy: Float, slop: Float) {
+        if (horizontal != null) return
+        sumX += dx
+        sumY += dy
+        val ax = abs(sumX)
+        val ay = abs(sumY)
+        when {
+            ax > slop && ax > ay * AXIS_DOMINANCE -> horizontal = true
+            ay > slop && ay > ax * AXIS_DOMINANCE -> horizontal = false
+        }
+    }
+
+    /** 这一次事件该不该由这一支收。方向未定时两支都不收（此时手指还没走出手感范围）。 */
+    fun allows(horizontally: Boolean): Boolean = horizontal == horizontally
+}
+
+/**
+ * 让 [lock] 跟着手指更新。
+ *
+ * 走 **Initial** 通道：父节点在同一次事件里先被通知，所以下面嵌套滚动读到的方向就是
+ * 这一下手指的方向，不会慢一帧（Main 通道是子先父后，第一段位移会白丢）。
+ */
+internal fun Modifier.trackDragAxis(lock: DragAxisLock): Modifier =
+    pointerInput(lock) {
+        val slop = viewConfiguration.touchSlop
+        awaitPointerEventScope {
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull()
+                    ?: continue
+                when {
+                    change.pressed && !change.previousPressed -> lock.reset()
+                    change.pressed -> {
+                        val delta = change.positionChange()
+                        lock.track(delta.x, delta.y, slop)
+                    }
+
+                    else -> lock.reset()
+                }
+            }
+        }
+    }
+
 
 /**
  * 课表两个方向共用的一条回弹曲线：阻尼 0.72 / 刚度 900。
@@ -78,8 +155,9 @@ fun RubberBandScrollBox(
 ) {
     val maxOffset = with(LocalDensity.current) { maxOverScroll.toPx() }
     val scope = rememberCoroutineScope()
-    val band = remember(maxOffset) {
-        RubberBand(maxOffset, scope)
+    val axisLock = remember { DragAxisLock() }
+    val band = remember(maxOffset, axisLock) {
+        RubberBand(maxOffset, scope, axisLock = axisLock)
     }
 
     // 兜底：手指抬起后如果没有任何 fling（速度为零的路径）、或者拖到一半被系统取消，
@@ -94,10 +172,11 @@ fun RubberBandScrollBox(
         Box(
             modifier = modifier
                 .nestedScroll(band.connection)
+                .trackDragAxis(axisLock)
                 .releaseOnPointerUp { velocity -> band.release(velocity) }
                 .verticalScroll(scrollState),
         ) {
-            Column(Modifier.graphicsLayer { translationY = band.offset }) {
+            Column(Modifier.graphicsLayer { translationY = band.pixelOffset }) {
                 content()
             }
         }
@@ -118,11 +197,23 @@ internal class RubberBand(
     private val horizontal: Boolean = false,
     /** 回弹曲线，默认两轴共用的 [BandSpring]。 */
     private val spec: SpringSpec<Float> = BandSpring,
+    /** 手势主方向锁：不是这一支轴的手势，一个像素都不收。 */
+    private val axisLock: DragAxisLock,
 ) {
     private var offsetState by mutableFloatStateOf(0f)
     private var job: Job? = null
 
-    val offset: Float get() = offsetState
+    /**
+     * 画到屏幕上的位移：**对齐到整像素**。
+     *
+     * Pager 排页用的是整数像素偏移，所以正常翻周时每一页里的字都落在整像素上；橡皮筋却是
+     * 手指的连续值。停在半个像素上时 Skia 只能按 1/4 像素分桶重算字模，13sp 的灰字于是
+     * 一帧一个样（看起来在「闪」）。取整之后字模缓存直接命中，画面与正常翻周完全一样，
+     * 顺带省掉每帧重新光栅化的开销 —— 拉到头那一下的顿感也来自这里。
+     *
+     * 只取整**绘制值**：累加仍走 `offsetState` 的浮点，否则慢慢拖会一直卡在 0 上（丢步）。
+     */
+    val pixelOffset: Float get() = offsetState.roundToInt().toFloat()
 
     private fun Offset.axis(): Float = if (horizontal) x else y
 
@@ -183,7 +274,12 @@ internal class RubberBand(
 
     val connection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (source != NestedScrollSource.UserInput || offsetState == 0f) return Offset.Zero
+            if (source != NestedScrollSource.UserInput) return Offset.Zero
+            // 横向手势里纵向一个像素都不动：这一下是翻周，不是滚格子。
+            // 手里有位移时这条尤其要紧 —— 手指斜着划一下，网格会跟着上下漂几像素再弹回来。
+            if (axisLock.horizontal == true && !horizontal) return Offset(0f, available.y)
+            if (!axisLock.allows(horizontal)) return Offset.Zero
+            if (offsetState == 0f) return Offset.Zero
             val delta = available.axis()
             // 同向说明还在往外拉，交给 onPostScroll 继续累加。
             if (delta == 0f || (offsetState > 0f) == (delta > 0f)) return Offset.Zero
@@ -197,6 +293,8 @@ internal class RubberBand(
         ): Offset {
             val delta = available.axis()
             if (source != NestedScrollSource.UserInput || delta == 0f) return Offset.Zero
+            // 不是这一支轴的手势：不吃也不动，交给别人（多半是谁都不要，就停在那儿）。
+            if (!axisLock.allows(horizontal)) return Offset.Zero
             drag(delta)
             // 全吃掉：已经拉到头了，再往外拖不该有别的控件跟着动。
             return axisOffset(delta)
