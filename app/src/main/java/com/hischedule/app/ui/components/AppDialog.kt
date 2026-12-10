@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.theme.GlassSheetFill
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
@@ -260,23 +261,27 @@ private fun AppDialogCard(
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                // 弹窗标题与说明的字号/间距统一在 [DialogType] 里，和底部面板同一档。
+                style = DialogType.Title,
                 fontWeight = FontWeight.SemiBold,
                 color = InteractionInk,
                 textAlign = TextAlign.Center,
             )
             if (subtitle != null) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(AppSpacing.Sm))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = DialogType.Note,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
                 )
+                Spacer(Modifier.height(AppSpacing.Md))
+            } else {
+                // 没有说明时，标题与正文之间留一档 16dp，和「标题 + 说明 + 正文」读起来同宽。
+                Spacer(Modifier.height(AppSpacing.Lg))
             }
-            Spacer(Modifier.height(9.dp))
             content()
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(AppSpacing.Xl))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

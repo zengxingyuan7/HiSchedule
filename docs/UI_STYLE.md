@@ -145,6 +145,15 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `rememberWheelRangeState` | `components/WheelRange.kt` | **区间滚轮**（节数、时段起止）的联动状态：两侧各记「用户定下的值」，被顶开只是临时位移，滚回来会自己回原位 |
 | `AnimatedPopupMenu` / `PopupMenuItem` | `components/AnimatedPopupMenu.kt` | 自绘下拉菜单（「更多」菜单）。**直接调用，不要再包一层 `XxxMenuPopup`** |
 | `ExpandReveal` | `components/ExpandReveal.kt` | 从行下缘长出内容（手风琴） |
+| `DialogType` | `components/DialogType.kt` | **弹窗排版的唯一出处**：标题 / 说明 / 按钮三档字号，居中弹窗与底部面板共用 |
+
+**弹窗排版只有一档**（2026-12-11 定，`DialogType`）：标题 17sp SemiBold、说明 13sp、按钮 17sp
+（主操作 SemiBold / 次操作 Medium，靠字重分主次）。间距固定为「标题→说明 8dp、说明→正文 12dp、
+正文→按钮 20dp」，没有说明时「标题→正文 16dp」。
+
+居中弹窗和底部面板取**同一套**：同一个确认动作不会因为在屏幕中间还是贴在底部而字不一样大。
+两条禁忌：**别拿 Material 的 `titleLarge`(22sp) 当弹窗标题**（那是页面级大标题，只有关于页那种地方用）；
+**别在面板里就地写 sp**——面板自己画壳时（`TermSyncSheet`）也从 `DialogType` 取。
 
 **确认动作按「触发点在哪」定载体**（2026-12-10 定）：手指刚点过的位置离确认键越近越好，
 倒一次手就是一次犹豫。

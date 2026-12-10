@@ -42,9 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.design.AppSpacing
-import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.GlassSheetFadeFill
 import com.hischedule.app.ui.theme.GlassSheetFill
 import com.hischedule.app.ui.theme.InteractionInk
@@ -262,7 +260,9 @@ fun GlassSheet(
     GlassSheetCard(modifier) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
+            // 与居中弹窗同一档标题（[DialogType]）：原来这里用 titleLarge 22sp，
+            // 同一个确认动作在屏幕中间和贴在底部字不一样大。
+            style = DialogType.Title,
             fontWeight = FontWeight.SemiBold,
             color = InteractionInk,
             // 删除确认的标题是一整句（「删除「第1学期」？」），窄屏会折两行；
@@ -274,15 +274,14 @@ fun GlassSheet(
             Spacer(Modifier.height(AppSpacing.Sm))
             Text(
                 text = note,
-                fontSize = AppType.BodySmall,
-                lineHeight = 19.sp,
+                style = DialogType.Note,
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(AppSpacing.Md))
         } else {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(AppSpacing.Lg))
         }
         content()
         // 两个文案都传 null 时不画操作区，但不能让内容直接贴着面板底边：
@@ -291,7 +290,7 @@ fun GlassSheet(
             Spacer(Modifier.height(SHEET_NO_BUTTON_BOTTOM))
         }
         if (cancelText != null || confirmText != null) {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(AppSpacing.Xl))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
