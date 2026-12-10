@@ -14,10 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,14 +35,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +59,7 @@ import com.hischedule.app.ui.components.WheelColon
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
+import com.hischedule.app.ui.components.rememberWheelRangeState
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
@@ -78,27 +74,6 @@ private val BREAK_MINUTES = listOf(0, 5, 10, 15, 20)
 /** 节数数字滚动的时长与曲线：比整行展开（220ms）略快，数字先到位、行再长完。 */
 private val COUNT_SPEC = tween<IntOffset>(180, easing = FastOutSlowInEasing)
 private val COUNT_FADE_SPEC = tween<Float>(180, easing = FastOutSlowInEasing)
-
-/**
- * 起止时刻的联动校正：正在滚的一侧说了算，另一侧按上课时长让开，保证结束 > 开始。
- * 用当天的分钟数（0..1439）比较和收敛，避免 LocalTime.plusMinutes 在 23 点后绕回次日。
- * 只剩最后一分钟时没有更晚的时刻可让，边界上允许相等。
- */
-internal fun normalizeTimeRange(
-    startTotal: Int,
-    endTotal: Int,
-    classMinutes: Int,
-    changedStart: Boolean,
-): Pair<Int, Int> {
-    if (endTotal > startTotal) return startTotal to endTotal
-    return if (changedStart) {
-        val fixed = minOf(startTotal + classMinutes, 1439)
-        startTotal to maxOf(fixed, startTotal)
-    } else {
-        val fixed = maxOf(endTotal - classMinutes, 0)
-        minOf(fixed, endTotal) to endTotal
-    }
-}
 
 private data class PeriodGroup(
     val label: String,
@@ -291,19 +266,10 @@ fun TimetableSettingsScreen(
                                     classMinutes = classMinutes,
                                     onClose = close,
                                     onConfirm = { start, end ->
-                                        // 结束没调到开始之后时，按当前上课时长补出一节课，
-                                        // 保证存进去的作息合法。
-                                        val (s, e) = normalizeTimeRange(
-                                            start.hour * 60 + start.minute,
-                                            end.hour * 60 + end.minute,
-                                            classMinutes,
-                                            changedStart = true,
-                                        )
+                                        // 面板保证交出来的这一对一定「结束不早于开始」，
+                                        // 这里直接落库，不再二次收敛（收敛会让看到的和存的不一样）。
                                         periods = periods.toMutableList().also {
-                                            it[index] = slot.copy(
-                                                start = LocalTime.of(s / 60, s % 60),
-                                                end = LocalTime.of(e / 60, e % 60),
-                                            )
+                                            it[index] = slot.copy(start = start, end = end)
                                         }
                                         close()
                                     },
@@ -330,9 +296,10 @@ fun TimetableSettingsScreen(
 }
 
 /**
- * 节次时间滚轮面板：开始和结束各两列纯数字滚轮同排（08 : 10 - 08 : 55），
- * 一屏一次改完。开始滚过结束时结束列立刻自动往后让，反之亦然；
- * 确认时再按同一规则兜底一次。
+ * 起止时刻面板：开始和结束各两列纯数字滚轮同排（08 : 10 - 08 : 55），一屏一次改完。
+ * 开始滚过结束时结束列让开一节，反之亦然；让开是临时位移，滚回来就跟着回来
+ * （规则在 [rememberWheelRangeState]）。用当天的分钟数（0..1439）作比较，避免
+ * `LocalTime.plusMinutes` 在 23 点后绕回次日。
  *
  * 开始、结束各用一个 [WheelFrame]：分割线因此分成两段、中间断开，
  * 「—」正好落在断口里，一眼能看出这是两个时刻而不是四个数字并排。
@@ -346,75 +313,18 @@ private fun TimeWheelSheet(
     onClose: () -> Unit,
     onConfirm: (LocalTime, LocalTime) -> Unit,
 ) {
-    // 先归一初始值：各列首次组合都会上报一次选中项，若原始数据起止倒置，
-    // 两个初始回调会互相校正，滚轮还没碰就已经跳了。
-    val initialRange = normalizeTimeRange(
-        initialStart.hour * 60 + initialStart.minute,
-        initialEnd.hour * 60 + initialEnd.minute,
-        classMinutes,
-        changedStart = true,
+    // 起止各两列（时 / 分），合成一天内的分钟数交给联动状态；两列都只是它的显示形式。
+    val range = rememberWheelRangeState(
+        start = initialStart.hour * 60 + initialStart.minute,
+        end = initialEnd.hour * 60 + initialEnd.minute,
+        minGap = classMinutes,
+        lo = 0,
+        hi = 1439,
     )
-    var startHour by remember { mutableIntStateOf(initialRange.first / 60) }
-    var startMinute by remember { mutableIntStateOf(initialRange.first % 60) }
-    var endHour by remember { mutableIntStateOf(initialRange.second / 60) }
-    var endMinute by remember { mutableIntStateOf(initialRange.second % 60) }
-    // 被联动列的滚动目标：-1 = 无。时刻由两列拼成，所以校正时要同时给出时和分。
-    var startHourSync by remember { mutableIntStateOf(-1) }
-    var startMinuteSync by remember { mutableIntStateOf(-1) }
-    var endHourSync by remember { mutableIntStateOf(-1) }
-    var endMinuteSync by remember { mutableIntStateOf(-1) }
-
-    fun applyStart(hour: Int, minute: Int) {
-        startHour = hour
-        startMinute = minute
-        val (_, e) = normalizeTimeRange(
-            hour * 60 + minute, endHour * 60 + endMinute, classMinutes, changedStart = true,
-        )
-        val currentEnd = endHour * 60 + endMinute
-        if (e != currentEnd) {
-            endHour = e / 60
-            endMinute = e % 60
-            endHourSync = endHour
-            endMinuteSync = endMinute
-        }
-    }
-
-    fun applyEnd(hour: Int, minute: Int) {
-        endHour = hour
-        endMinute = minute
-        val (s, _) = normalizeTimeRange(
-            startHour * 60 + startMinute, hour * 60 + minute, classMinutes, changedStart = false,
-        )
-        val currentStart = startHour * 60 + startMinute
-        if (s != currentStart) {
-            startHour = s / 60
-            startMinute = s % 60
-            startHourSync = startHour
-            startMinuteSync = startMinute
-        }
-    }
-
-    // 只撤掉「正在报值这一列」的待同步目标：另一列可能还在联动动画里，
-    // 连带撤掉会把它半路取消，两指同时滚时状态又会对不上滚轮。
-    fun onStartHourPicked(hour: Int) {
-        startHourSync = -1
-        applyStart(hour, startMinute)
-    }
-
-    fun onStartMinutePicked(minute: Int) {
-        startMinuteSync = -1
-        applyStart(startHour, minute)
-    }
-
-    fun onEndHourPicked(hour: Int) {
-        endHourSync = -1
-        applyEnd(hour, endMinute)
-    }
-
-    fun onEndMinutePicked(minute: Int) {
-        endMinuteSync = -1
-        applyEnd(endHour, minute)
-    }
+    val startHour = range.start / 60
+    val startMinute = range.start % 60
+    val endHour = range.end / 60
+    val endMinute = range.end % 60
 
     // 滚轮只显示两位纯数字（08 : 10），时分之间用冒号，起止之间用短横线。
     val hours = remember { (0..23).map { it.toString().padStart(2, '0') } }
@@ -423,9 +333,7 @@ private fun TimeWheelSheet(
     GlassSheet(
         title = title,
         onDismiss = onClose,
-        onConfirm = {
-            onConfirm(LocalTime.of(startHour, startMinute), LocalTime.of(endHour, endMinute))
-        },
+        onConfirm = { onConfirm(LocalTime.of(startHour, startMinute), LocalTime.of(endHour, endMinute)) },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -435,8 +343,10 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = hours,
                     initialIndex = startHour,
-                    onSelect = ::onStartHourPicked,
-                    syncIndex = startHourSync.takeIf { it >= 0 },
+                    // 一列只报「时」，另一半从当前显示值补：两边合起来才是联动要的那一个数。
+                    // 联动动画停下后的回声也因此和显示值相等，被状态过滤掉。
+                    onSelect = { hour -> range.onStartPicked(hour * 60 + range.start % 60) },
+                    syncIndex = startHour,
                     modifier = Modifier.weight(1f),
                     itemHeight = 52.dp,
                     centerStyle = MaterialTheme.typography.titleLarge,
@@ -446,8 +356,8 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = minutes,
                     initialIndex = startMinute,
-                    onSelect = ::onStartMinutePicked,
-                    syncIndex = startMinuteSync.takeIf { it >= 0 },
+                    onSelect = { minute -> range.onStartPicked(range.start / 60 * 60 + minute) },
+                    syncIndex = startMinute,
                     modifier = Modifier.weight(1f),
                     itemHeight = 52.dp,
                     centerStyle = MaterialTheme.typography.titleLarge,
@@ -460,8 +370,8 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = hours,
                     initialIndex = endHour,
-                    onSelect = ::onEndHourPicked,
-                    syncIndex = endHourSync.takeIf { it >= 0 },
+                    onSelect = { hour -> range.onEndPicked(hour * 60 + range.end % 60) },
+                    syncIndex = endHour,
                     modifier = Modifier.weight(1f),
                     itemHeight = 52.dp,
                     centerStyle = MaterialTheme.typography.titleLarge,
@@ -471,8 +381,8 @@ private fun TimeWheelSheet(
                 WheelColumn(
                     values = minutes,
                     initialIndex = endMinute,
-                    onSelect = ::onEndMinutePicked,
-                    syncIndex = endMinuteSync.takeIf { it >= 0 },
+                    onSelect = { minute -> range.onEndPicked(range.end / 60 * 60 + minute) },
+                    syncIndex = endMinute,
                     modifier = Modifier.weight(1f),
                     itemHeight = 52.dp,
                     centerStyle = MaterialTheme.typography.titleLarge,

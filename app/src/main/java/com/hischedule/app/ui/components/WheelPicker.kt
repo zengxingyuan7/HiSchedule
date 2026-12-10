@@ -3,6 +3,8 @@ package com.hischedule.app.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -33,6 +35,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
@@ -176,7 +179,9 @@ fun WheelDash(
  * 可手势滑动的单列滚轮：LazyColumn + snap 吸附，松手自动对齐整行。
  * 选中项由滚轮自己维护并向上报；需要联动（比如「结束不得早于开始」）时，
  * 调用方把校正后的目标下标放进 [syncIndex]，滚轮会动画滚过去。
- * 动画期间的中间项不向上报，否则两端会互相校正、来回打架。
+ *
+ * **只有手指滚出来的位置才向上报**（见 [byUser]）。外部联动摆上去的那些行不是用户的
+ * 选择，报回去会让调用方把自己刚摆好的值又改一遍：顶开 → 回弹 → 再顶开，来回打架。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -210,24 +215,25 @@ fun WheelColumn(
             ?: initialIndex.coerceIn(values.indices)
     }
 
+    // 这一列现在的位置是谁摆的：手指（点一下也算），还是外面的联动动画。
+    //
+    // 手指一落到这一列上就置 true——包括只按不拖、点选某一行：轻轻一点不产生任何
+    // DragInteraction，只认「拖拽」会把点选吞掉；反过来，拖完松手的惯性滑行不会再发
+    // down，这个标记会一直留着，惯性尾巴照常上报。
+    // 联动动画开始前置 false：动画经过的那些行不是用户的选择。
+    var byUser by remember { mutableStateOf(false) }
+
     // 外部联动：只在目标下标变化时滚一次。传 null 表示这一列不需要同步。
     // 两指同时滚时这一列可能还在手指下，此时先等着，停稳后再校正；否则动画和手势互抢，
     // 滚轮最终停在哪一行会和调用方的状态脱钩，保存出去的值就跟看到的不一样。
-    var syncing by remember { mutableStateOf(false) }
     LaunchedEffect(syncIndex) {
         val target = syncIndex ?: return@LaunchedEffect
         if (target !in values.indices) return@LaunchedEffect
         snapshotFlow { listState.isScrollInProgress }.first { !it }
         if (!isActive || target == centerIndex) return@LaunchedEffect
-        syncing = true
-        try {
-            listState.animateScrollToItem(target)
-        } finally {
-            syncing = false
-        }
-        // 动画被打断（用户中途又按住）时不补报，交给下面的停稳回调；
-        // 正常结束则补报一次，确保状态一定等于最终停下的那一行。
-        if (isActive) onSelect(target)
+        // 下面这段位移是调用方要的，不是用户的选择：中途经过的行不许上报。
+        byUser = false
+        listState.animateScrollToItem(target)
     }
 
     // 正中那行一换就**立刻**上报，不等「停稳」。
@@ -237,22 +243,31 @@ fun WheelColumn(
     // 看作「停好了」，可滚动状态还是 true——这时马上点「确定」，读到的仍是旧值
     // （2026-12-10 反馈：看着停稳了，一点还是旧数据）。
     // 现在中间那行的数据一变就写出去：眼睛看到的是哪一行，生效的就是哪一行。
-    // [syncing] 期间仍然不报：那是外部联动在滚，中间经过的行不是用户的选择，
-    // 由联动结束后补报最终目标。
     LaunchedEffect(centerIndex) {
-        if (!syncing) onSelect(centerIndex)
+        if (byUser) onSelect(centerIndex)
     }
 
     LaunchedEffect(centerIndex, listState.isScrollInProgress) {
         // 停稳后再补报一次：手指拖出去又拖回同一行时 centerIndex 没变，上面那条实时
         // 上报不会触发；这里保证「最终停在哪一行，值就是哪一行」。
-        if (!syncing && !listState.isScrollInProgress) onSelect(centerIndex)
+        if (byUser && !listState.isScrollInProgress) onSelect(centerIndex)
     }
 
     // 正中一行两侧各留 (visibleRows - 1) / 2 行空白：首项、末项也能被拖到正中，
     // 选中项永远停在描边框里。
     val sidePadding = itemHeight * ((visibleRows - 1) / 2)
-    Box(modifier = modifier.height(itemHeight * visibleRows)) {
+    Box(
+        modifier = modifier
+            .height(itemHeight * visibleRows)
+            // 手指一落到这一列上就认作「用户在自己滚」：拖拽的 DragInteraction 要等过了
+            // 触摸阈值才发，轻轻一按就松开（点选一行）时根本不会发，光靠它会把点选吞掉。
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    byUser = true
+                }
+            },
+    ) {
         LazyColumn(
             state = listState,
             flingBehavior = rememberSnapFlingBehavior(lazyListState = listState),
