@@ -1035,12 +1035,12 @@ private fun CardDivider() {
 }
 
 /**
- * 周次面板：先给「单周 / 双周 / 全选」三个文字动作，再按 7 列排全部周次，点一下切换选中。
+ * 周次面板：先给「单周 / 双周 / 全选」三个文字动作，再按 5 列排全部周次，点一下切换选中。
  * 允许任意跳周（1,3,8 这种），写回时由 [WeekExpression.format] 压成 `1-8周` 或 `1,3,8周`。
  *
- * 快捷项是**快捷填充**而不是开关：点「双周」= 把选择整体换成双周；再点一次不变化。
- * 三个都没命中（手点成 1,3,8 这种混合）时，上面那条横杠会原地淡出——它表示的是
- * 「当前整体落在哪个预设上」，不是「这个按钮被按过」。
+ * 快捷项是**开关**：点「双周」= 把选择整体换成双周，再点一次则全部取消。这是唯一的
+ * 一键清空入口——否则想撤掉二十个周次得挨个点。三个预设都不命中（手点成 1,3,8 这种
+ * 混合）时，上面那条横杠原地淡出：它表示「当前整体落在哪个预设上」，不是「按钮被按过」。
  */
 @Composable
 private fun WeekPickerSheet(
@@ -1061,10 +1061,10 @@ private fun WeekPickerSheet(
         onDismiss = onDismiss,
         onConfirm = { onConfirm(selected) },
     ) {
-        // 三个文字动作等分铺满，和下方 7 列网格共用一个左右缘；选中只靠一条 2dp 横杠，
+        // 三个文字动作等分铺满，和下方网格共用一个左右缘；选中只靠一条 2dp 横杠，
         // 面板里因此没有第二个「面」和空心环抢注意力。
-        // 点已生效的那一项不做变化（幂等）：空集时确认按钮本来就是灰的，再点一次变空
-        // 只会让人以为自己点错了，要清空直接点格子。
+        // 已生效的那一项**再点一次就清空**（开关），这是唯一的一键清空入口——否则想把
+        // 二十个周次全去掉得挨个点一遍。清空时横杠原地淡出，不是滑回第一项。
         WeekPresetTabs(
             labels = listOf("单周", "双周", "全选"),
             activeIndex = when {
@@ -1074,11 +1074,12 @@ private fun WeekPickerSheet(
                 else -> null
             },
             onPick = { index ->
-                selected = when (index) {
+                val preset = when (index) {
                     0 -> oddWeeks
                     1 -> evenWeeks
                     else -> allWeeks
                 }
+                selected = if (selected == preset) emptySet() else preset
             },
         )
 
