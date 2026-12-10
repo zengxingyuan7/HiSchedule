@@ -91,7 +91,7 @@ import kotlinx.coroutines.withContext
  * 原生导课页：登录、选学期、导入全在 App 内完成，**这一页没有 WebView**。
  *
  * 入口只有一条（学校列表里的一张卡），页面里再由 [JwNativeRouter] 自动判通道：
- * 校园网直连还是校外微门户，用户不用自己想。判错了点「教务账号」卡第一行「通道」，
+ * 校园网还是 WEBVPN（学校校外入口），用户不用自己想。判错了点「教务账号」卡第一行「通道」，
  * 弹菜单手选一条——那一行是**结论**，不是让用户在入口处先做选择；「自动」时也只写
  * 「自动」，不把这次探测到的通道名写出来。
  *
@@ -311,12 +311,12 @@ fun NativeImportScreen(
         note = null
         if (result.isEmpty()) {
             val base = failure ?: "没有找到有课的学期，可能这个账号没有课表权限"
-            // 校内直连在校园网外连不到教务：给一句人话，引导换通道
+            // 校园网通道在校园网外连不到教务：给一句人话，引导换通道
             // （原来引导「返回改用校外入口」，那是两张卡时代的说法）。
             error = if (!channel.offCampus &&
                 (base.contains("连不上") || base.contains("过期") || base.contains("HTTP"))
             ) {
-                "$base（如果在校外，请点上面「通道」换「校外微门户」）"
+                "$base（如果在校外，请点上面「通道」换「WEBVPN」）"
             } else {
                 base
             }
@@ -863,8 +863,9 @@ fun NativeImportScreen(
             // 展开——展开会把学号密码往下推一屏。
             // 菜单直接用课表页那套弹出菜单（[AnimatedPopupMenu]）：从这一行展开、
             // 带勾选，和关于页的「更新渠道」是同一种交互，不再是一整块对话框。
-            // **「自动判断」时不写具体通道**：那只是一次探测的结论，写出来会被读成「已经选定了」。
-            // 只有手动指定过，才在这里写通道名。
+            // **自动时只写「自动」**：那只是一次探测的结论，写出来会被读成「已经选定了」。
+            // 只有手动指定过，才在这里写通道名。文案也不叫「自动判断」——「判断」是它的实现，
+            // 用户要的是「不用我管」这个结果，两个字就够。
             Box {
                 FormRow(
                     label = "通道",
@@ -880,7 +881,7 @@ fun NativeImportScreen(
                         // 探测只是它背后的一次实现细节，写出来反而像多了个步骤要等。
                         // 手选过就写通道名（按 routePref 取，探测还没落定也不会写成上一条的名字）。
                         text = if (routePref == JwNativeRouter.AUTO) {
-                            "自动判断"
+                            "自动"
                         } else {
                             school.routes.firstOrNull { it.key == routePref }?.label ?: channel.label
                         },
@@ -903,7 +904,7 @@ fun NativeImportScreen(
                         items = buildList {
                             add(
                                 PopupMenuItem(
-                                    label = "自动判断",
+                                    label = "自动",
                                     checked = routePref == JwNativeRouter.AUTO,
                                     showCheck = true,
                                 ) { switchRoute(JwNativeRouter.AUTO) },
