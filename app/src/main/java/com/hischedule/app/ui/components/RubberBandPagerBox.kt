@@ -55,11 +55,13 @@ fun RubberBandPagerBox(
 ) {
     val maxOffset = with(LocalDensity.current) { maxOverScroll.toPx() }
     val scope = rememberCoroutineScope()
-    val band = remember(maxOffset) {
+    val axisLock = remember { DragAxisLock() }
+    val band = remember(maxOffset, axisLock) {
         RubberBand(
             maxOffset = maxOffset,
             scope = scope,
             horizontal = true,
+            axisLock = axisLock,
         )
     }
 
@@ -75,6 +77,7 @@ fun RubberBandPagerBox(
             if (enabled) {
                 Modifier
                     .nestedScroll(band.connection)
+                    .trackDragAxis(axisLock)
                     .releaseOnPointerUp { velocity -> band.release(velocity) }
             } else {
                 Modifier
@@ -85,8 +88,9 @@ fun RubberBandPagerBox(
             modifier = Modifier
                 .fillMaxSize()
                 // 只在绘制阶段读位移：不重组、不重绘网格，也不会把 Pager 的手势坐标搬走。
+                // 取整到整像素再搬（见 RubberBand.pixelOffset）：半像素会让 13sp 的字闪。
                 .drawWithContent {
-                    translate(left = band.offset) { this@drawWithContent.drawContent() }
+                    translate(left = band.pixelOffset) { this@drawWithContent.drawContent() }
                 },
             content = content,
         )

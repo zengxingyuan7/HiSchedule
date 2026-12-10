@@ -209,6 +209,19 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
   顿一下才继续）。改用 `drawWithContent { translate(left = offset) { drawContent() } }`，
   只搬绘制、不动坐标。**判断依据：要搬的这层里有没有正在处理手势的控件。**
 
+**一支轴只收自己那一下手势（`DragAxisLock`）**。嵌套滚动只按轴分发、不认手势方向：格子停在
+顶上时横着划一下，手指带一点往下，这点 y 谁都不收，全落进纵向橡皮筋 —— 整页下沉几像素再弹回。
+网格线是长直线看不出来，压在上面的 13sp 小字一动就像在「晃」。所以手指落下后按**累计位移**
+定方向（超过 `touchSlop` 且压过另一支 `AXIS_DOMINANCE`=1.5 倍就定死，整个手势不再改），
+只让对应轴收：横向手势里纵向一个像素都不动（iOS `directionalLockEnabled` 同一件事）。
+方向锁在 `trackDragAxis` 里走 **Initial** 通道读 —— 父节点先于子节点拿到同一次事件，
+Main 通道是子先父后，第一段位移会白丢一帧。
+
+**位移讲给绘制时对齐整像素**（`RubberBand.pixelOffset`）。Pager 排页用整数像素，正常翻周的
+字永远落在整像素上；橡皮筋是手指的连续值，停在半像素时 Skia 只能按 1/4 像素重算字模，
+13sp 灰字一帧一个样（看着在闪），而且每帧重光栅化正是「拉到头顿一下」的成本。
+累加仍走浮点（`offsetState`），只把绘制值取整，否则慢拖会丢步。
+
 ### 玻璃基础设施
 
 | 组件 | 文件 | 什么时候用 |
