@@ -63,6 +63,7 @@ import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.confirm
+import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
@@ -73,6 +74,7 @@ import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.Outline
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
@@ -475,7 +477,12 @@ private fun SemesterRow(
             .heightIn(min = SemesterRowMinHeight)
             // 勾中的行**不换底色**（2026-12-09 用户要求）：选中与否只由行尾那颗勾选框表示，
             // 整行垫墨色会把白卡切成一条条深浅不一的横带，扫读时反而更花。
-            .clickable(onClick = if (selecting) onToggleSelect else onSwitch)
+            // 按压反馈与设置行同一套：整块浅灰、无涟漪（松手淡出，轻点也看得见）。
+            .clickable(
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                onClick = if (selecting) onToggleSelect else onSwitch,
+            )
             .padding(start = SettingsStyle.RowPaddingStart, end = 12.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

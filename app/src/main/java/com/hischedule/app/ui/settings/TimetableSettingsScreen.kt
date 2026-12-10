@@ -60,8 +60,10 @@ import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.rememberWheelRangeState
+import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.theme.AppSurface
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalTime
@@ -496,7 +498,12 @@ private fun EditorValueRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            // 按压反馈全 App 统一成「整块浅灰」（pressHighlight），不铺涟漪。
+            .clickable(
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -525,7 +532,12 @@ private fun CircleIconButton(icon: ImageVector, label: String, onClick: () -> Un
         modifier = Modifier
             .size(30.dp)
             .clip(RoundedCornerShape(percent = 50))
-            .clickable(onClick = onClick),
+            // 和同一张卡里的行用同一种反馈：整块浅灰垫在圆里，不铺涟漪。
+            .clickable(
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(imageVector = icon, contentDescription = label, tint = TextSecondary)

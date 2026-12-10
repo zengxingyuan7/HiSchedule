@@ -174,7 +174,10 @@ val LightAppColors = AppColors(
     // 在白卡上看着发灰）。纯白 + 0.72 透明度，落在页面灰底上仍是白，落在白卡上靠
     // 自绘阴影和那圈高光分边界。
     glassDock = Color.White,
-    rowPressed = Color(0xFFEFF0F2),
+    // 按压色：整行铺的一块浅灰。原来的 #EFF0F2 压在白卡上只差 5% 亮度，
+    // 和 Material 涟漪（10% 黑 ≈ #E6E6E6）放在一起看就是「一边有一点、一边没有」。
+    // 收到 #E8EAEE（≈8%）——白卡上看得见，又没重到像选中态。
+    rowPressed = Color(0xFFE8EAEE),
     idleCell = Color(0xFFF3F4F6),
 
     warningBg = Color(0xFFFDF4E3),
