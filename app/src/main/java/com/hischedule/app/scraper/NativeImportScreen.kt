@@ -1155,13 +1155,13 @@ fun NativeImportScreen(
     // ------------------------------------------------------------ 清缓存确认
     // 菜单里点一下就清票、清 Cookie、清学期缓存，代价是下次要重新登一次；这一步不能
     // 顺手做完。入口在右上角「⋯」里，属于屏幕上半部分，所以用居中弹窗，不用贴底面板。
-    // 不用红色：清的是缓存，账号和密码都留着，不该读成「删除」。
+    // 确认键染红（2026-12-11 用户要求）：它虽然不删账号，但确实把登录态清空了。
     if (confirmClearTicket) {
         ConfirmDialog(
             title = "清除登录缓存",
             note = "清除后下次需要重新登录，已保存的账号和密码不受影响",
             confirmText = "清除",
-            destructive = false,
+            destructive = true,
             onConfirm = {
                 confirmClearTicket = false
                 clearTicket()
