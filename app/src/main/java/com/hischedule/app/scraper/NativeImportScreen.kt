@@ -105,7 +105,7 @@ import kotlinx.coroutines.withContext
  * 直接把服务端渲染的可用方式列出来，选一个发码，收到码填进来提交即可。
  * 「随时改用别人的账号」= 账号簿（[JwAccountStore]）里存着每个导过课的人，
  * 入口在登录卡「学号」行右侧：换的就是这一栏的人，点一下换人、密码自动填好，
- * 验证码由对方在企业微信里发给你。不放顶栏「⋯」里——那两项（网页登录 / 清空登录状态）
+ * 验证码由对方在企业微信里发给你。不放顶栏「⋯」里——那两项（网页登录 / 清除登录缓存）
  * 都是协议出问题时才用的后路，日常动作不该和它们挤在一起。
  */
 @Composable
@@ -684,7 +684,12 @@ fun NativeImportScreen(
         if (pref != JwNativeRouter.AUTO) JwNativeRouter.invalidate()
     }
 
-    /** 清空这台设备上留下的登录票据（菜单里的「清空登录状态」）。 */
+    /**
+     * 清除这台设备上留下的登录缓存（菜单里的「清除登录缓存」）。
+     *
+     * 清的是「票、Cookie、学期列表」这三样一次性状态，**不动账号簿和密码**：
+     * 用户要的是「重新登一次」，不是「把我存的账号删了」。
+     */
     fun clearTicket() {
         val account = user.trim()
         // 两条通道的票一起清：菜单写的是「本机登录状态」，只清当前那一条
@@ -706,7 +711,7 @@ fun NativeImportScreen(
         selected = emptySet()
         reauth = null
         error = null
-        note = "已清空本机登录状态，下次需要重新登录"
+        note = "已清除登录缓存，下次需要重新登录"
     }
 
     // 底部是窄胶囊（[DockPillWidth] 140dp），文案压到四字以内，长了会挤成一团。
@@ -780,7 +785,7 @@ fun NativeImportScreen(
                                 PopupMenuItem("用网页登录") {
                                     onOpenWeb(school.webTarget(channel.offCampus))
                                 },
-                                PopupMenuItem("清空本机登录状态") { clearTicket() },
+                                PopupMenuItem("清除登录缓存") { clearTicket() },
                             ),
                             onDismiss = { showMore = false },
                             // 与课表页「更多」菜单同一组参数：宽度、行高、间隙全走默认值。
