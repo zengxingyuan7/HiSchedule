@@ -11,61 +11,35 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 记住的教务账号密码：登录一次之后一直留着，之后进入导课页由它在后台静默填表提交，
- * 用户不用再看一遍登录页（2026-12-09 起改为长期保存，不再随离开页面清空）。
+ * 旧版「网页导课记住的账号密码」的清理入口 + 全局加密工具。
  *
- * 落盘时机是「登录成功」那一刻（见 ImportScreen），只在 Cookie 失效时才会用到；
- * 用户主动点「切换账号」时一并清掉（ImportScreen.clearLoginData）。
+ * 早期网页导课会记住学号密码、在后台静默代填提交；这条路已经废了（手动网页导入
+ * 由用户在网页上自己填，不代填也不留存），所以读/写方法一并删掉，只剩 [clear]：
+ * 把老版本可能写在本机的那些记录抹掉，别给升级上来的用户留残余密码。
+ *
+ * 现在本类的实际用途是给 [JwAccountStore] / [JwTicketStore] 提供同一把 AES 密钥的
+ * 加解密（[encryptSecret] / [decryptSecret]），免得两处各生成一把、也免得实现漂移。
  *
  * 密码不落明文：用 Android Keystore 托管的 AES-256-GCM 密钥加密后存盘。
  * 密钥生成在系统安全硬件（TEE）里、不导出，其他应用与 adb 备份都拿不到明文；
- * 密文带随机 IV，同一密码每次落盘结果都不同。学号本身不是秘密，仍按明文存（用来预填）。
+ * 密文带随机 IV，同一密码每次落盘结果都不同。
  *
- * 兜底：极少数机型的 Keystore 初始化失败时退回旧的明文键——登录功能比存储强度重要，
+ * 兜底：极少数机型的 Keystore 初始化失败时退回明文键——功能比存储强度重要，
  * 且 App 私有目录本身其他应用读不到。
  */
 object JwCredentialStore {
 
     private const val PREF = "jw_credentials"
-    private const val KEY_USER = "user"
 
-    /** 旧版明文密码键：只读不写，读到即迁移成密文并删掉。 */
+    /** 旧版明文密码键：只删不写。 */
+    private const val KEY_USER = "user"
     private const val KEY_PASSWORD = "password"
 
-    /** 加密密码：「iv:密文」，两段都是 base64。 */
+    /** 旧版加密密码键：「iv:密文」，两段都是 base64。 */
     private const val KEY_PASSWORD_ENC = "password_enc"
 
     private const val KS_ALIAS = "jw_credentials_key"
     private const val GCM_TAG_BITS = 128
-
-    fun user(context: Context): String = prefs(context).getString(KEY_USER, "").orEmpty()
-
-    fun password(context: Context): String {
-        val prefs = prefs(context)
-        prefs.getString(KEY_PASSWORD_ENC, null)?.let { return decrypt(context, it) }
-        // 旧版本存的是明文：读一次就顺手迁移，把明文键清掉。
-        val legacy = prefs.getString(KEY_PASSWORD, "").orEmpty()
-        if (legacy.isNotEmpty()) {
-            save(context, "", legacy)
-        }
-        return legacy
-    }
-
-    fun save(context: Context, user: String, password: String) {
-        val editor = prefs(context).edit()
-        if (user.isNotBlank()) editor.putString(KEY_USER, user)
-        if (password.isNotBlank()) {
-            val enc = encrypt(context, password)
-            if (enc != null) {
-                editor.putString(KEY_PASSWORD_ENC, enc)
-                editor.remove(KEY_PASSWORD)
-            } else {
-                // Keystore 不可用：退回明文键，保登录功能可用。
-                editor.putString(KEY_PASSWORD, password)
-            }
-        }
-        editor.apply()
-    }
 
     fun clear(context: Context) {
         prefs(context).edit()

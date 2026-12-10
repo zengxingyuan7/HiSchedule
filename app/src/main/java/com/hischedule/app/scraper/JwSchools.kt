@@ -35,7 +35,7 @@ data class JwSchool(
     /**
      * 原生登录的候选通道，**顺序即默认优先级**（第一条是校内直连）。
      * 进导课页后由 [JwNativeRouter] 自动选一条；用户也可以手选。
-     * 空表示这所学校只能走网页登录（[loginUrl] 那条 WebView 通路）。
+     * 空表示这所学校没有原生通道，只能走手动网页导入（[loginUrl] 那条 WebView 通路）。
      */
     val routes: List<JwNativeChannel> = emptyList(),
 ) {

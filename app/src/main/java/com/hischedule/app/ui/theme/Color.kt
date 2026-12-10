@@ -347,9 +347,6 @@ val CourseTones: List<CourseTone>
 val DimmedCourseTone: CourseTone
     @Composable get() = LocalAppColors.current.dimmedCourseTone
 
-/** 兼容旧代码里只要一个底色色的场景（如首页圆形头像的底）。 */
-val CoursePalette: List<Color> = LightCourseTones.map { it.header }
-
 /**
  * 课名 → 配色表。不能用「课名哈希 % 色板长度」：十门课里撞两三次很常见。
  * 传入的课名按「课程创建先后」排，已有课程的颜色不会被整体挪位。
@@ -369,9 +366,6 @@ fun courseTone(name: String, tones: List<CourseTone> = LightCourseTones): Course
     val hash = name.fold(0) { acc, c -> acc * 31 + c.code }
     return tones[kotlin.math.abs(hash) % tones.size]
 }
-
-fun courseColorMap(namesInCreationOrder: Collection<String>): Map<String, Color> =
-    courseToneMap(namesInCreationOrder).mapValues { it.value.header }
 
 /**
  * 落库用的 argb 始终取浅色 header：这是数据字段，不是界面颜色。
