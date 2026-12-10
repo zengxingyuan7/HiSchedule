@@ -9,7 +9,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Numbers
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -24,7 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.glass.rememberGlassHaptics
+import com.hischedule.app.ui.BrowsingState
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.theme.TextPrimary
@@ -56,7 +55,11 @@ fun MineScreen(
     onOpenAbout: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
-    val semester by vm.currentSemester.collectAsState(initial = null)
+    // 这一页的课表信息跟着「正在看的那张」走：课表页停在旧学期时，
+    // 上面三行（课表管理、开学日期、教学周数）显示的就是那张，改也改在那张上。
+    // 只有提醒仍然只认全自动判定的当前课表，不受浏览影响。
+    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
+    val semester = browsing.semester
 
     // 通知入口右侧摘要：哪些提醒开着就显示哪几项；全关时右侧留空——
     // 原来写一句灰字「已关闭」，看着像又一条状态，其实是把「没有」也摆出来。
@@ -75,22 +78,6 @@ fun MineScreen(
         val next = !(showOtherOptimistic ?: settings.showOtherWeekCourses)
         showOtherOptimistic = next
         vm.setShowOtherWeekCourses(next)
-        Unit
-    }
-
-    // 震动反馈开关同样乐观更新，默认关闭。
-    var hapticsOptimistic by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(settings.hapticsEnabled) { hapticsOptimistic = null }
-    val hapticsChecked = hapticsOptimistic ?: settings.hapticsEnabled
-    val glassHaptics = rememberGlassHaptics()
-    val toggleHaptics = {
-        val next = !(hapticsOptimistic ?: settings.hapticsEnabled)
-        hapticsOptimistic = next
-        // 开启那一下必须响，且要绕过总开关（此刻 appHapticsEnabled 还是 false）：
-        // 这是用户唯一能当场验证「马达可用、强度合适」的机会，无声等于没生效。
-        // 关闭那一下保持安静——用户刚说「别震了」，再震一次会被当成没关掉。
-        if (next) glassHaptics.confirm(bypassGate = true)
-        vm.setHapticsEnabled(next)
         Unit
     }
 
@@ -124,30 +111,35 @@ fun MineScreen(
                 onClick = { onOpenSemester() },
             )
             SettingsDivider()
-            // 开学日从「课表管理」里独立出来：它决定整个课表是哪一周，
-            // 属于跨课表都要看一眼的设置项，放在这一页一步可达。
-            SettingsNavRow(
-                // 用旗子而不是日历：上面「课表管理」已经是日历图标，两枚日历挨在一起分不清。
-                icon = Icons.Outlined.Flag,
-                title = "开学日期",
-                // 显示用中文年月日（2026年9月1日），不暴露 LocalDate 的 2026-09-01 横杠写法。
-                value = semester?.startDate?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" }
-                    ?: "未设置",
-                onClick = { onOpenStartDate() },
-            )
-            SettingsDivider()
-            // 周数和开学日一起决定「今天是第几周」：一个定起点，一个定全长。
-            // 挨着放，改完日期顺手就能调周数，不用绕去学期管理的弹窗里。
-            SettingsNavRow(
-                // 用「123」而不是周视图：dock 上的「本周」tab 已经是 ViewWeek，
-                // 而 dock 在「我的」页常驻——同一屏两枚一样的图形，会读成同一个东西。
-                // 这一行本来就是讲一个数（共 20 周），数字符号也更贴它的含义。
-                icon = Icons.Outlined.Numbers,
-                title = "教学周数",
-                value = semester?.let { "共 ${it.totalWeeks} 周" } ?: "未设置",
-                onClick = { onOpenWeeks() },
-            )
-            SettingsDivider()
+            // 开学日与教学周数都挂在某一节课表上：一张课表都没有时这两行无处可改，
+            // 直接不显示（以前是点进去再弹一句「还没有课表」，属于看得见结果的提示）。
+            if (semester != null) {
+                // 开学日从「课表管理」里独立出来：它决定整个课表是哪一周，
+                // 属于跨课表都要看一眼的设置项，放在这一页一步可达。
+                SettingsNavRow(
+                    // 用旗子而不是日历：上面「课表管理」已经是日历图标，两枚日历挨在一起分不清。
+                    icon = Icons.Outlined.Flag,
+                    title = "开学日期",
+                    // 显示用中文年月日（2026年9月1日），不暴露 LocalDate 的 2026-09-01 横杠写法。
+                    value = semester.startDate
+                        ?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" }
+                        ?: "未设置",
+                    onClick = { onOpenStartDate() },
+                )
+                SettingsDivider()
+                // 周数和开学日一起决定「今天是第几周」：一个定起点，一个定全长。
+                // 挨着放，改完日期顺手就能调周数，不用绕去学期管理的弹窗里。
+                SettingsNavRow(
+                    // 用「123」而不是周视图：dock 上的「本周」tab 已经是 ViewWeek，
+                    // 而 dock 在「我的」页常驻——同一屏两枚一样的图形，会读成同一个东西。
+                    // 这一行本来就是讲一个数（共 20 周），数字符号也更贴它的含义。
+                    icon = Icons.Outlined.Numbers,
+                    title = "教学周数",
+                    value = "共 ${semester.totalWeeks} 周",
+                    onClick = { onOpenWeeks() },
+                )
+                SettingsDivider()
+            }
             SettingsNavRow(
                 icon = Icons.Outlined.Schedule,
                 title = "上课时间",
@@ -173,20 +165,6 @@ fun MineScreen(
                 badge = "测试功能",
                 value = notificationSummary,
                 onClick = { onOpenNotifications() },
-            )
-        }
-
-        // 震动反馈独立成块（与「课程提醒」同级）：它控制的是全局的触感体验，
-        // 不是课表显示类的小偏好，单独一块更符合它的分量。
-        // 震感由 toggleHaptics 自己给（开启响、关闭静音），开关这里不再走通用路径。
-        SettingsCard {
-            SettingsSwitchRow(
-                icon = Icons.Outlined.Vibration,
-                title = "震动反馈",
-                badge = "测试功能",
-                checked = hapticsChecked,
-                onCheckedChange = { toggleHaptics() },
-                haptic = false,
             )
         }
 

@@ -24,6 +24,13 @@ data class SemesterEntity(
     val name: String,
     val startDate: String,
     val totalWeeks: Int,
+    /**
+     * 教务侧的 `"xnm-xqm"`（如 `"2025-12"`），从教务同步来的学期才有。
+     *
+     * 有了它，「这个学期是不是同一个」就不必再靠学期名的正则去猜，也不会因为教务
+     * 改了学期文案而重复建学期。
+     */
+    val jwTermKey: String? = null,
 )
 
 @Entity(
@@ -51,6 +58,11 @@ data class CourseEntity(
     val startPeriod: Int,
     val endPeriod: Int,
     val note: String,
+    /**
+     * 课程来源（`CourseOrigin.code`）。老库升级后一律是 `manual`：
+     * 只有之后从教务同步进来的行才标 `jw`，那部分才允许在下次同步时被自动移除。
+     */
+    val origin: String = "manual",
 )
 
 /** 一套作息时间表：节次序列化为 "节号|开始|结束;..."。 */
@@ -115,6 +127,9 @@ interface ScheduleDao {
     @Delete
     suspend fun deleteCourse(course: CourseEntity)
 
+    @Delete
+    suspend fun deleteCourses(courses: List<CourseEntity>)
+
     /** 删学期即可：courses 上的外键是 CASCADE，课程跟着一起走。 */
     @Query("DELETE FROM semesters WHERE id = :semesterId")
     suspend fun deleteSemester(semesterId: String)
@@ -126,7 +141,7 @@ interface ScheduleDao {
         CourseEntity::class,
         ScheduleTemplateEntity::class,
     ],
-    version = 9,
+    version = 11,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -239,6 +254,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 → v10：给学期加教务侧的 `"xnm-xqm"` 标识（可空）。
+         *
+         * 只是加一列，老数据留 NULL —— 「没从教务同步过」就是 NULL，此时仍旧按学期名
+         * 里的「学年 + 第几学期」比对（见 `ScheduleViewModel.sameTerm`）。下次从教务同步到
+         * 同名学期时把它补上，之后匹配就走这个键，不再受教务改文案影响。
+         */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE semesters ADD COLUMN jwTermKey TEXT")
+            }
+        }
+
+        /**
+         * v10 → v11：给课程加「来源」列，导课从「清空重写」改成「对账」。
+         *
+         * 老数据一律记 `manual`：升级后第一次同步时它们既不会被当成教务课程删掉，
+         * 也不会因为匹配不上而重复插入（同身份的旧行会被就地更新）。
+         */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE courses ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual'")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "hischedule.db")
                 .addMigrations(
@@ -250,6 +290,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                 .build()
                 .also { instance = it }

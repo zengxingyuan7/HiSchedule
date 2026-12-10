@@ -2,11 +2,14 @@ package com.hischedule.app.data
 
 import android.content.Context
 import com.hischedule.app.domain.Course
+import com.hischedule.app.domain.CourseMergePlan
+import com.hischedule.app.domain.CourseOrigin
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.DEFAULT_TEMPLATE_ID
 import com.hischedule.app.domain.DEFAULT_TEMPLATE_NAME
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.PeriodTime
+import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.ScheduleTemplate
 import com.hischedule.app.domain.Semester
 import kotlinx.coroutines.flow.Flow
@@ -37,10 +40,29 @@ class ScheduleRepository(
 
     suspend fun setCurrentSemester(id: String?) = settings.setCurrentSemester(id)
 
+    /** 记住「正在看」的那张课表：只在课表页/我的页展示用，不影响当前课表与提醒。 */
+    suspend fun setBrowsingSemester(id: String?) = settings.setBrowsingSemester(id)
+
     /** 导入只覆盖当前学期，其他学期不受影响。 */
     suspend fun replaceCourses(semesterId: String, courses: List<Course>) {
         dao.clearCourses(semesterId)
         dao.upsertCourses(courses.map { it.copy(semesterId = semesterId).toEntity() })
+    }
+
+    /**
+     * 教务同步：按身份对账，不清空。
+     *
+     * 手动添的课（[com.hischedule.app.domain.CourseOrigin.MANUAL]）永远不删；
+     * 只有「上次从教务来、这次教务没返回」的课程会被移除。返回的 [CourseMergePlan]
+     * 里带着三个数字，界面拿它报「新增 / 更新 / 移除」。
+     */
+    suspend fun mergeCourses(semesterId: String, incoming: List<Course>): CourseMergePlan {
+        val existing = dao.courses(semesterId).first().map(CourseEntity::toDomain)
+        val plan = planCourseMerge(existing, incoming.map { it.copy(semesterId = semesterId) })
+        if (plan.deletes.isNotEmpty()) dao.deleteCourses(plan.deletes.map { it.toEntity() })
+        if (plan.updates.isNotEmpty()) dao.upsertCourses(plan.updates.map { it.toEntity() })
+        if (plan.inserts.isNotEmpty()) dao.upsertCourses(plan.inserts.map { it.toEntity() })
+        return plan
     }
 
     suspend fun addCourse(course: Course): Long = dao.insertCourse(course.toEntity())
@@ -153,8 +175,6 @@ class ScheduleRepository(
     suspend fun setReleaseChannel(channel: com.hischedule.app.domain.UpdateChannel) =
         settings.setReleaseChannel(channel)
 
-    suspend fun setHapticsEnabled(enabled: Boolean) = settings.setHapticsEnabled(enabled)
-
     /** 标记「默认学期已经建过一次」，之后删光学期也不会再自动重建。 */
     suspend fun setDefaultSemesterCreated() = settings.setDefaultSemesterCreated()
     suspend fun setPeriodTime(period: Int, start: java.time.LocalTime, end: java.time.LocalTime) =
@@ -173,8 +193,12 @@ class ScheduleRepository(
 
 private val TEMPLATE_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-private fun SemesterEntity.toDomain() = Semester(id, name, LocalDate.parse(startDate), totalWeeks)
-private fun Semester.toEntity() = SemesterEntity(id, name, startDate.toString(), totalWeeks)
+private fun SemesterEntity.toDomain() =
+    // 空串 = 开学日未知（见 Semester.startDate）：以前从教务导入但没校历的学期就是这样。
+    Semester(id, name, runCatching { LocalDate.parse(startDate) }.getOrNull(), totalWeeks, jwTermKey)
+
+private fun Semester.toEntity() =
+    SemesterEntity(id, name, startDate?.toString().orEmpty(), totalWeeks, jwTermKey)
 
 private fun ScheduleTemplateEntity.toDomain() = ScheduleTemplate(
     id = id,
@@ -209,6 +233,7 @@ private fun CourseEntity.toDomain() = Course(
     startPeriod = startPeriod,
     endPeriod = endPeriod,
     note = note,
+    origin = CourseOrigin.fromCode(origin),
 )
 
 private fun Course.toEntity() = CourseEntity(
@@ -226,4 +251,5 @@ private fun Course.toEntity() = CourseEntity(
     startPeriod = startPeriod,
     endPeriod = endPeriod,
     note = note,
+    origin = origin.code,
 )

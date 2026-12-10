@@ -23,6 +23,8 @@ private val TIME_KEY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH
 class SettingsDataStore(private val context: Context) {
     private object Keys {
         val SEMESTER = stringPreferencesKey("current_semester_id")
+        /** 「正在看」的课表；和「当前课表」分开存，退出软件后仍停在用户选的那张。 */
+        val BROWSING = stringPreferencesKey("browsing_semester_id")
         val NOTIFY = booleanPreferencesKey("notifications_enabled")
         val CLASS_REMINDER_MINUTES = intPreferencesKey("class_reminder_minutes")
         val DAILY_REMINDER = booleanPreferencesKey("daily_reminder_enabled")
@@ -33,13 +35,13 @@ class SettingsDataStore(private val context: Context) {
         val SHOW_OTHER_WEEK_COURSES = booleanPreferencesKey("show_other_week_courses")
         val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
         val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
-        val HAPTICS = booleanPreferencesKey("haptics_enabled")
         val DEFAULT_SEMESTER_CREATED = booleanPreferencesKey("default_semester_created")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         UserSettings(
             currentSemesterId = prefs[Keys.SEMESTER],
+            browsingSemesterId = prefs[Keys.BROWSING],
             // 没写过这个 key 时是「关闭」：提醒默认不开，用户自己打开后才会申请通知权限。
             notificationsEnabled = prefs[Keys.NOTIFY] == true,
             classReminderMinutes = prefs[Keys.CLASS_REMINDER_MINUTES]?.takeIf { it in 1..60 } ?: 10,
@@ -55,8 +57,6 @@ class SettingsDataStore(private val context: Context) {
             autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] != false,
             // 没写过这个 key 时是「正式版」：默认只收正式渠道，预览版由用户自己切。
             releaseChannel = UpdateChannel.fromKey(prefs[Keys.RELEASE_CHANNEL]),
-            // 没写过这个 key 时是「关闭」：触感是偏好不是默认体验。
-            hapticsEnabled = prefs[Keys.HAPTICS] == true,
             // 没写过这个 key 时视为「还没自动建过默认学期」。
             defaultSemesterCreated = prefs[Keys.DEFAULT_SEMESTER_CREATED] == true,
         )
@@ -64,6 +64,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setCurrentSemester(id: String?) = context.dataStore.edit { prefs ->
         if (id == null) prefs.remove(Keys.SEMESTER) else prefs[Keys.SEMESTER] = id
+    }
+
+    suspend fun setBrowsingSemester(id: String?) = context.dataStore.edit { prefs ->
+        if (id == null) prefs.remove(Keys.BROWSING) else prefs[Keys.BROWSING] = id
     }
 
     suspend fun setNotifications(enabled: Boolean) = context.dataStore.edit { it[Keys.NOTIFY] = enabled }
@@ -95,10 +99,6 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setReleaseChannel(channel: UpdateChannel) = context.dataStore.edit {
         it[Keys.RELEASE_CHANNEL] = channel.name
-    }
-
-    suspend fun setHapticsEnabled(enabled: Boolean) = context.dataStore.edit {
-        it[Keys.HAPTICS] = enabled
     }
 
     suspend fun setDefaultSemesterCreated() = context.dataStore.edit {

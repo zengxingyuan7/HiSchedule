@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Environment
 import android.provider.MediaStore
@@ -14,7 +13,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
@@ -25,7 +23,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -60,7 +57,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -68,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,8 +83,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.Dialog
-import androidx.core.content.FileProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,6 +138,7 @@ import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.shortLocation
 import com.hischedule.app.glass.liquidPressTransform
+import com.hischedule.app.ui.BrowsingState
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.CourseDetailSheet
@@ -165,11 +161,11 @@ import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.DimmedCourseTone
 import com.hischedule.app.ui.theme.CourseTones
 import com.hischedule.app.ui.theme.LightAppColors
+import com.hischedule.app.ui.theme.LocalAppColors
 import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
-import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TopScrim
 import com.hischedule.app.ui.theme.courseToneMap
 import com.kyant.backdrop.Backdrop
@@ -187,11 +183,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import com.hischedule.app.ui.components.PillButton
 import com.hischedule.app.ui.theme.Divider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -199,6 +193,21 @@ import java.time.LocalDate
 
 private val CELL_HEIGHT = 62.dp
 private val TIME_COLUMN_WIDTH = 44.dp
+
+// ── 课表内容的几何：页面与「保存为图片」共用，只此一份 ──────────────────────
+// 页面的 padding、网格内部算列宽用的版心、导出图的白边，全部读这几个值。
+// 以前同一个 8 / 10 在三处各写一遍，改一处另两处就悄悄错开，图上的列宽先从
+// 「好像有点不一样」开始走样。
+private val WEEK_PAD_START = 8.dp
+private val WEEK_PAD_END = 10.dp
+
+/** 表头上下留白：只作用于页面；导出图按内容高度直接排版。 */
+private val WEEK_HEADER_PAD_TOP = 2.dp
+private val WEEK_HEADER_PAD_BOTTOM = 6.dp
+
+/** 星期字与日期圆之间的空隙、日期圆的直径。表头高度 = 星期字高 + 这两项。 */
+private val WEEK_DATE_GAP = 2.dp
+private val WEEK_DATE_DIAMETER = 26.dp
 
 /**
  * 右下角「回到本周」胶囊：总宽比露出来的多一截，多出来的右端刻意留在屏幕外。
@@ -253,8 +262,96 @@ private fun periodTimeStyle(): TextStyle =
     MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp)
 
 /**
+ * 课表页的全部外观：文字样式 + 文字与线条的颜色。
+ *
+ * 页面与「保存为图片」共用同一个对象，图片只调 [onLight] 换颜色，样式原样沿用。
+ * 所以以后调字号、字重、行高，导出图会自动跟着变 —— 不需要再翻一遍画图代码，
+ * 也不会出现「页面改了、图还是老样子」。
+ */
+private class WeekLook(
+    val periodNumber: TextStyle,
+    val periodTime: TextStyle,
+    val weekday: TextStyle,
+    val month: TextStyle,
+    val date: TextStyle,
+    val divider: Color,
+    val numberColor: Color,
+    val timeColor: Color,
+    val monthColor: Color,
+    val weekdayColor: Color,
+    val dateColor: Color,
+    val todayCircleColor: Color,
+    val todayTextColor: Color,
+) {
+    /**
+     * 导出用：文字样式一并保留，颜色换成固定的浅色一套。
+     *
+     * 必须固定浅色：PNG 存进相册、发出去以后就没有「当前主题」了，深色那套浅色字
+     * 画在白底上会直接读不出来。
+     */
+    fun onLight(): WeekLook = WeekLook(
+        periodNumber = periodNumber,
+        periodTime = periodTime,
+        weekday = weekday,
+        month = month,
+        date = date,
+        divider = LightAppColors.divider,
+        numberColor = LightAppColors.textPrimary,
+        timeColor = LightAppColors.textSecondary,
+        monthColor = LightAppColors.textPrimary,
+        weekdayColor = LightAppColors.textPrimary,
+        dateColor = LightAppColors.textSecondary,
+        todayCircleColor = LightAppColors.textPrimary,
+        todayTextColor = LightAppColors.surface,
+    )
+}
+
+/**
+ * 页面上那一套外观。颜色直接读 [LocalAppColors]，与 Theme.kt 里
+ * onSurface / onSurfaceVariant / surface 的映射是同一份真值，不会再分叉。
+ */
+@Composable
+private fun rememberWeekLook(): WeekLook {
+    val weekdayStyle = MaterialTheme.typography.labelLarge.copy(
+        fontSize = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    // 月份竖排：「11」在上、「月」在下，正好塞进节次列那一条窄栏。
+    val monthStyle = MaterialTheme.typography.labelLarge.copy(
+        fontWeight = FontWeight.Medium,
+        lineHeight = 15.sp,
+        textAlign = TextAlign.Center,
+    )
+    val dateStyle = MaterialTheme.typography.labelLarge.copy(
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+    )
+    val numberStyle = periodNumberStyle()
+    val timeStyle = periodTimeStyle()
+    val divider = Divider
+    val colors = LocalAppColors.current
+    return remember(weekdayStyle, monthStyle, dateStyle, numberStyle, timeStyle, divider, colors) {
+        WeekLook(
+            periodNumber = numberStyle,
+            periodTime = timeStyle,
+            weekday = weekdayStyle,
+            month = monthStyle,
+            date = dateStyle,
+            divider = divider,
+            numberColor = colors.textPrimary,
+            timeColor = colors.textSecondary,
+            monthColor = colors.textPrimary,
+            weekdayColor = colors.textPrimary,
+            dateColor = colors.textSecondary,
+            todayCircleColor = colors.textPrimary,
+            todayTextColor = colors.surface,
+        )
+    }
+}
+
+/**
  * 列与列之间只靠虚线分隔，和纸质课表一样。虚线颜色由绘制调用方传入：
- * 屏幕上取主题分割线，分享图片固定取浅色（导出图始终白底）。
+ * 屏幕上取主题分割线，导出图固定取浅色（始终白底）。
  */
 /** 分隔虚线的画笔复用一份：原来每帧每列都新建一个，切周重绘时白白分配几十个对象。 */
 private val DividerDash = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))
@@ -263,7 +360,6 @@ private val DividerDash = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))
 @Composable
 fun WeekScreen(
     vm: ScheduleViewModel,
-    onOpenSemester: () -> Unit = {},
     onEditCourse: (Course) -> Unit = {},
     // 顶栏右侧「+」的三个入口：动作本身（导航 / 导入）留在 AppRoot，
     // 本页只负责把菜单摆出来、把点击转过去。
@@ -271,9 +367,12 @@ fun WeekScreen(
     onOpenAddCourse: () -> Unit = {},
     onImportJson: () -> Unit = {},
 ) {
-    val courses by vm.courses.collectAsState()
+    // 课表页画的是「正在浏览的那张课表」，不是「当前课表」：
+    // 两者只在用户显式设为当前时才同步（见 ScheduleViewModel.browsing）。
     val semesters by vm.semesters.collectAsState()
-    val semester by vm.currentSemester.collectAsState(initial = null)
+    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
+    val semester = browsing.semester
+    val courses by vm.browsingCourses.collectAsState()
     val dataReady by vm.dataReady.collectAsState()
     // 本页只关心作息时间。原来整份 settings 都订阅，翻一周就写一次「上次浏览的周次」，
     // 写回 DataStore 又让 settings 重新发射，于是每翻一周整页都要多重组一次。
@@ -310,6 +409,10 @@ fun WeekScreen(
     // 「今天」与「第一周周一」原来每页组合时各算一次：翻周时 3 页同时组合，就是 3 次
     // LocalDate.now()（每次都要解析时区）+ 3 次周一对齐。提到顶层后只有本周页整体重组才算。
     val today = LocalDate.now()
+    // 开学日未知（只可能来自「导课没拿到校历」）：不画日期、不标今天，也不显示「第 X 周」。
+    // 以前这里会拿「本周一」顶上去当假表头，第 1 周落在哪全凭导入那天，周次整个是错的。
+    // 只有「还没有课表」的一周预览仍然需要一张占位表头（它本来就不声称自己是第几周）。
+    val hasStartDate = semester?.startDate != null
     // 有学期：教学周从开学日之后（含当天）的第一个周一起算，这是原有的教学周口径。
     // 没有学期：表格画的就是「本周」，要取本周一。
     // 不能在这里继续用 semesterWeekOneMonday(today)——那个函数给的是「今天之后的第一个周一」，
@@ -320,7 +423,7 @@ fun WeekScreen(
     }
     val todayWeek = currentTeachingWeek(semester)
     // 没有学期时只画「一周预览」：页数取 1，而不是默认的 20 周。
-    // 此时连课程都没有（courses 是按当前学期取的），多给几页也只是一串空表。
+    // 此时连课程都没有（courses 是按正在浏览的那张课表取的），多给几页也只是一串空表。
     val totalWeeks = semester?.totalWeeks ?: 1
     // 有没有课只影响「本周没有课」小提示和浮动按钮，不再决定表格画不画：
     // 空课表也要照常把格子铺出来，否则整页一张引导卡看着像页面坏了。
@@ -352,10 +455,17 @@ fun WeekScreen(
     }
     // Pager 页索引即周次-1。初始落在当前教学周；还没开学时由下面的 LaunchedEffect
     // 读一次上次浏览的周次再滚过去。
-    val pagerState = rememberPagerState(
-        initialPage = (todayWeek ?: 1).coerceIn(1, totalWeeks) - 1,
-        pageCount = { totalWeeks },
-    )
+    //
+    // Pager 的 state 跟着「正在浏览的课表」重建：从「还没有课表」的一周预览切到
+    // 真有课表时，页内容要按新的学期重排一次表头（月份/日期）与网格。
+    // 不重建的话，那一页可能停在预览态（只有星期、没有月份和日期，还挂着
+    // 「还没有课表」），而顶栏已经按新学期画好了「第 X 周」，两截对不上。
+    val pagerState = key(semester?.id) {
+        rememberPagerState(
+            initialPage = (todayWeek ?: 1).coerceIn(1, totalWeeks) - 1,
+            pageCount = { totalWeeks },
+        )
+    }
     val scope = rememberCoroutineScope()
     // 顶栏「更多」的按压状态由这里持有：按钮自己用它做形变，下面的灰幕用同一个实例
     // 把挖的洞跟着按钮一起偏移，洞边才不会在拖动时露出来。
@@ -365,7 +475,7 @@ fun WeekScreen(
     // 当前周不要在顶层直接读 currentPage：它每跨过半页就变一次，顶层读会让整个
     // WeekScreen（含 pager 与所有已组合的页）重新组合一遍，手指刚滑到一半就掉帧。
     // 改成派生值，谁需要谁在很小的范围里读。
-    val selectedWeekState = remember { derivedStateOf { pagerState.currentPage + 1 } }
+    val selectedWeekState = remember(pagerState) { derivedStateOf { pagerState.currentPage + 1 } }
 
     // 点中的那一叠课：通常只有一节，课时撞在一起时会有两门（点到的 + 被它压住的）。
     var selectedCourses by remember { mutableStateOf<List<Course>>(emptyList()) }
@@ -377,6 +487,12 @@ fun WeekScreen(
     var selectedWeekIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuExpanded by remember { mutableStateOf(false) }
     var importMenuExpanded by remember { mutableStateOf(false) }
+    // 「更多」会随课表一起消失（空课表时整颗收起），切到另一张也要收起：
+    // 菜单状态若不复位，等再有了课表、这一支重新进入组合，它会自己弹出来。
+    LaunchedEffect(semester?.id) {
+        menuExpanded = false
+        importMenuExpanded = false
+    }
     // 周次面板由 AppRoot 的玻璃宿主来画（必须落在页面录制层外面，见 GlassSheet.kt）。
     val glassSheet = LocalGlassSheetHost.current
 
@@ -406,7 +522,7 @@ fun WeekScreen(
         }
     }
 
-    // ── 课表 JSON 分享 / 导入 ──────────────────────────────────────────────
+    // ── 课表 JSON 导出 / 导入 ──────────────────────────────────────────────
     // 导出走系统「另存为」面板（CreateDocument），用户自己挑存到哪——
     // 既能存本机也能存到网盘，比 FileProvider + ACTION_SEND 少一套 paths.xml 配置。
     // JSON 文本先存在状态里，回调触发时再写盘：launcher 回调拿不到别的捕获变量以外的
@@ -431,29 +547,35 @@ fun WeekScreen(
     }
     val exportScheduleJson: () -> Unit = {
         scope.launch {
-            val result = vm.exportCurrentJson()
-            if (result == null) {
-                vm.postMessage("还没有课表，先导入或新建一张再分享")
-            } else {
-                pendingExportJson = result
-                // 文件名沿用学期名，但把文件系统不允许的字符换成下划线。
-                val safeName = result.first.replace(Regex("""[\\/:*?"<>|]"""), "_")
-                exportJsonLauncher.launch("Hi课表_${safeName}.json")
-            }
+            // 一张课表都没有时「更多」整颗不出现，这个入口点不到；这里静默返回，
+            // 不弹「还没有课表」——提示要留给用户真的做了动作却没成的场合。
+            val result = vm.exportBrowsingJson() ?: return@launch
+            pendingExportJson = result
+            // 文件名沿用学期名，但把文件系统不允许的字符换成下划线。
+            val safeName = result.first.replace(Regex("""[\\/:*?"<>|]"""), "_")
+            exportJsonLauncher.launch("Hi课表_${safeName}.json")
         }
     }
 
-    LaunchedEffect(semester?.id, todayWeek) {
+    LaunchedEffect(semester?.id, todayWeek, browsing.isCurrent) {
+        // 回看 / 预看别的课表时从第 1 周开始：「第几周」和「上次浏览到第几周」
+        // 都是当前课表的说法，套到另一张上只会落到一张旧课表的末几周。
+        if (!browsing.isCurrent) {
+            if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
+            return@LaunchedEffect
+        }
         // 一次性读回上次浏览的周次，不要把它变成订阅状态：它一变整页就重组。
         val saved = vm.settings.first().lastViewedWeek
         val target = (todayWeek ?: saved).coerceIn(1, totalWeeks) - 1
         if (target != pagerState.currentPage) pagerState.scrollToPage(target)
     }
     // 只在翻页停稳后记一次，连续切换只写最后一次：滑动过程中不写盘，避免拖慢动画。
-    LaunchedEffect(pagerState) {
+    // 只记当前课表的周次：回看旧课表时写进去，下次打开当前课表会莫名落到那一周。
+    LaunchedEffect(pagerState, browsing.isCurrent) {
         snapshotFlow { pagerState.settledPage }
             .drop(1)
             .collectLatest { page ->
+                if (!browsing.isCurrent) return@collectLatest
                 delay(400)
                 vm.setLastViewedWeek(page + 1)
             }
@@ -515,106 +637,69 @@ fun WeekScreen(
     // 那正是翻周掉帧的主要来源。这里只换缓存归属，不改文字样式与动画。
     val gridMeasurer = rememberTextMeasurer()
 
-    // 表头三段文字样式同样提到顶层：原来每页组合各 copy 一次，跨页其实完全相同，
-    // 只是白分配对象、并让 TextMeasurer 的 key 每次都换新实例。
-    val headerWeekdayStyle = MaterialTheme.typography.labelLarge.copy(
-        fontSize = 15.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
-    // 月份竖排：「11」在上、「月」在下，正好塞进节次列那一条窄栏。
-    val headerMonthStyle = MaterialTheme.typography.labelLarge.copy(
-        fontWeight = FontWeight.Medium,
-        lineHeight = 15.sp,
-        textAlign = TextAlign.Center,
-    )
-    val headerDateStyle = MaterialTheme.typography.labelLarge.copy(
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-    )
+    // 课表外观（文字样式 + 颜色）只在这里取一次。页面与「保存为图片」共用这同一个
+    // 对象，图片只调 onLight() 换颜色 —— 样式不可能各改各的。
+    val weekLook = rememberWeekLook()
 
-    // ── 分享图片 ─────────────────────────────────────────────────────────────
-    // 预览用的位图：点「分享图片」时现画一张，关掉预览就丢掉，不常驻内存。
-    var previewImage by remember { mutableStateOf<Bitmap?>(null) }
-    var previewWeek by remember { mutableStateOf(1) }
-    var savingImage by remember { mutableStateOf(false) }
+    // ── 保存为图片 ───────────────────────────────────────────────────────────
+    // 点「保存为图片」时现画一张位图，再弹预览面板：面板由 AppRoot 的玻璃宿主画在
+    // 录制层外面（见 GlassSheet.kt），关掉面板位图即丢弃，不常驻内存。
     val fontResolver = LocalFontFamilyResolver.current
-    // 样式在组合阶段取好：点击回调不在组合环境里，那里读不到 MaterialTheme。
-    // 颜色固定用浅色一套：导出的 PNG 会发到聊天软件、存进相册，不能跟着系统暗色变暗。
+    // 只有图片抬头（周次 / 课表名）是导出专有的；表头与网格的样式、颜色全部走 weekLook。
     val imageStyles = WeekImageStyles(
         title = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
         caption = MaterialTheme.typography.labelMedium,
-        periodNumber = periodNumberStyle(),
-        periodTime = periodTimeStyle(),
-        weekday = headerWeekdayStyle,
-        month = headerMonthStyle,
-        date = headerDateStyle,
         titleColor = LightAppColors.textPrimary,
         captionColor = LightAppColors.textSecondary,
-        numberColor = LightAppColors.textPrimary,
-        timeColor = LightAppColors.textSecondary,
-        monthColor = LightAppColors.textPrimary,
-        weekdayColor = LightAppColors.textPrimary,
-        dateColor = LightAppColors.textSecondary,
-        todayTextColor = Color.White,
-        dividerColor = Color(0xFFEBEBEE),
     )
     // 课程色同样固定浅色一套：深色课程块画在白底导出图上会糊成一团。
     val exportToneMap = remember(courses) {
         courseToneMap(courses.sortedBy { it.id }.map { it.name }, LightAppColors.courseTones)
     }
-    // 现画一张再弹预览：画的就是手指停住的这一页，不是今天所在的周。
-    val shareWeekImage: () -> Unit = {
-        val week = selectedWeekState.value
-        val data = weekCoursesMap[week]
-        previewImage = renderWeekImage(
-            spec = WeekImageSpec(
-                week = week,
-                monday = weekOneMonday.plusWeeks((week - 1).toLong()),
-                today = today,
-                semesterName = semester?.name,
-                coursesByDay = data?.byDay.orEmpty(),
-                toneMap = exportToneMap,
-                periodTimes = periodTimes,
-                periodCount = periodCount,
-            ),
-            styles = imageStyles,
-            fontResolver = fontResolver,
-        )
-        previewWeek = week
-    }
-
-    val preview = previewImage
-    if (preview != null) {
-        WeekImagePreviewDialog(
-            bitmap = preview,
-            week = previewWeek,
-            saving = savingImage,
-            onDismiss = { if (!savingImage) previewImage = null },
-            onSave = {
-                if (!savingImage) {
-                    savingImage = true
-                    val name = weekImageFileName(semester?.name, previewWeek)
-                    scope.launch {
-                        val saved = withContext(Dispatchers.IO) {
-                            runCatching { saveWeekImage(context, preview, name) }
+    // 现画一张再弹面板：画的就是手指停住的这一页，不是今天所在的周。
+    // 没有课表时顶栏那颗「更多」整颗不出现（见 topBar），这个入口根本点不到；
+    // 这里 `shown != null` 只是防御性判断，不再为它弹「还没有课表」——
+    // 弹了反而像凭空冒出来的一句。
+    val openWeekImage: () -> Unit = {
+        val shown = semester
+        if (shown != null) {
+            // 开学日不用再拦：新建课表自带默认开学日，导课也会带校历；
+            // 万一某张真的没有（教务没取到校历），表头退回「本周」的日期照样能画，
+            // 不值得为这种边角情况单独弹一句提示。
+            val week = selectedWeekState.value
+            val data = weekCoursesMap[week]
+            val bitmap = renderWeekImage(
+                spec = WeekImageSpec(
+                    week = week,
+                    monday = weekOneMonday.plusWeeks((week - 1).toLong()),
+                    today = today,
+                    semesterName = shown.name,
+                    coursesByDay = data?.byDay.orEmpty(),
+                    toneMap = exportToneMap,
+                    periodTimes = periodTimes,
+                    periodCount = periodCount,
+                ),
+                styles = imageStyles,
+                look = weekLook,
+                fontResolver = fontResolver,
+            )
+            val fileName = weekImageFileName(shown.name, week)
+            glassSheet?.show { close ->
+                WeekImageSheet(
+                    bitmap = bitmap,
+                    week = week,
+                    fileName = fileName,
+                    onClose = close,
+                    onSave = { name ->
+                        withContext(Dispatchers.IO) {
+                            runCatching { saveWeekImage(context, bitmap, name) }
                                 .getOrDefault(false)
                         }
-                        savingImage = false
-                        if (saved) {
-                            previewImage = null
-                            vm.postMessage("已保存到相册")
-                        } else {
-                            vm.postMessage("保存失败，请重试")
-                        }
-                    }
-                }
-            },
-            onShare = {
-                val name = weekImageFileName(semester?.name, previewWeek)
-                runCatching { shareWeekImage(context, preview, name) }
-                    .onFailure { vm.postMessage("分享失败：${it.message ?: "打不开分享面板"}") }
-            },
-        )
+                    },
+                    onSaveFailed = { vm.postMessage("保存失败，请重试") },
+                )
+            }
+        }
     }
 
     // 底部留白 = 手势条 + dock 下方的缝 + dock 本身，正好是 dock 压在内容上的那一截。
@@ -684,36 +769,57 @@ fun WeekScreen(
                     WeekTitle(
                         week = { selectedWeekState.value },
                         scrollState = gridScrollState,
-                        showWeek = semester != null,
-                        // 只要建了学期就有周次可切（空课表也是整学期的空表）。
-                        onClick = if (semester != null) openWeekPicker else null,
+                        // 周数下面那行灰字：正在看的这张课表叫什么。
+                        semesterName = semester?.name,
+                        // 开学日未知时没有「今天第几周」可言，改成一行「开学日未设置」，
+                        // 不再显示按假日期算出来的周次（也就没有周次面板可点）。
+                        showWeek = semester != null && hasStartDate,
+                        showMissingStartDate = semester != null && !hasStartDate,
+                        // 一张课表都没有时左上角也要有字，否则整页像没加载完。
+                        showNoSemester = semester == null,
+                        // 只要建了学期、且知道开学日就有周次可切（空课表也是整学期的空表）。
+                        onClick = if (semester != null && hasStartDate) openWeekPicker else null,
                     )
                 }
-                Box {
-                    // 更多操作按钮：与导入、返回同一套液态玻璃圆钮。
-                    RoundIconButton(
-                        onClick = { menuExpanded = true },
-                        highlight = moreHighlight,
-                    ) {
-                        Icon(
-                            Icons.Filled.MoreVert,
-                            contentDescription = "更多操作",
-                            tint = InteractionInk,
-                            modifier = Modifier.size(RoundButtonIconSize),
-                        )
+                // 一张课表都没有时，「保存为图片 / 导出为 JSON」没有对象可拿：
+                // 整颗「更多」连菜单一起收起来。页面中间已经写着「还没有课表」，
+                // 右上角再摆一个只能点了被拒的入口，等于自说自话。
+                // 「+」不受影响，空课表正是它最需要出现的时候。
+                if (semester != null) {
+                    Box {
+                        // 更多操作按钮：与导入、返回同一套液态玻璃圆钮。
+                        RoundIconButton(
+                            onClick = { menuExpanded = true },
+                            highlight = moreHighlight,
+                        ) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                contentDescription = "更多操作",
+                                tint = InteractionInk,
+                                modifier = Modifier.size(RoundButtonIconSize),
+                            )
+                        }
+                        // 自绘下拉菜单：保存为图片 / 导出 JSON 已从原分享按钮并进来。
+                        if (menuExpanded) {
+                            // 每个条目都先收起菜单再执行动作：动画结束才切界面，
+                            // 否则切换后各 tab 页仍留在组合树里，这个 Popup 窗口会残留在新界面上。
+                            // 菜单只负责「把课表拿出去」：保存为图片 / 导出为 JSON（从高频到低频）。
+                            AnimatedPopupMenu(
+                                items = listOf(
+                                    PopupMenuItem("保存为图片") { openWeekImage() },
+                                    PopupMenuItem("导出为 JSON") { exportScheduleJson() },
+                                ),
+                                onDismiss = { menuExpanded = false },
+                                // 40dp 圆钮 + 14dp 间隙：默认 44dp 时菜单顶边离圆底只有 4dp，
+                                // 看着像从圆里长出来的，手指也容易误点到第一行。
+                                offsetY = 54.dp,
+                            )
+                        }
                     }
-                    // 自绘下拉菜单：分享图片 / 导出 JSON 已从原分享按钮并进来。
-                    if (menuExpanded) {
-                        WeekMenuPopup(
-                            onDismiss = { menuExpanded = false },
-                            onOpenSemester = onOpenSemester,
-                            onShareImage = shareWeekImage,
-                            onExportJson = exportScheduleJson,
-                        )
-                    }
+                    // 两颗圆钮之间留 12dp：8dp 时投影会连在一起，看着像一个长条按钮。
+                    // 跟着「更多」一起收：只剩一颗圆钮时这 12dp 会变成右边多出的一条缝。
+                    Spacer(Modifier.width(12.dp))
                 }
-                // 两颗圆钮之间留 12dp：8dp 时投影会连在一起，看着像一个长条按钮。
-                Spacer(Modifier.width(12.dp))
                 Box {
                     // 导入入口：原来挂在 dock 右侧，按新布局规则移到「更多」右边。
                     RoundIconButton(
@@ -731,11 +837,17 @@ fun WeekScreen(
                         AnimatedPopupMenu(
                             // 顺序即作用：教务导课能一次带进整学期，是填满课表的主路径，排第一；
                             // 手动添课用于补单节课；JSON 导入是换机/别人给备份时的备选。
-                            items = listOf(
-                                PopupMenuItem("教务导课") { onOpenSchoolImport() },
-                                PopupMenuItem("手动添课") { onOpenAddCourse() },
-                                PopupMenuItem("JSON 导入") { onImportJson() },
-                            ),
+                            items = buildList {
+                                // 顺序即作用：教务导课能一次带进整学期，是填满课表的主路径，排第一；
+                                // 手动添课用于补单节课；JSON 导入是换机/别人给备份时的备选。
+                                add(PopupMenuItem("教务导课") { onOpenSchoolImport() })
+                                // 一张课表都没有时「手动添课」无处落课：这一项直接不出现，
+                                // 比点进去再弹一句「还没有课表」干净。
+                                if (semester != null) {
+                                    add(PopupMenuItem("手动添课") { onOpenAddCourse() })
+                                }
+                                add(PopupMenuItem("JSON 导入") { onImportJson() })
+                            },
                             onDismiss = { importMenuExpanded = false },
                             width = 160.dp,
                             // 和「更多」的菜单同一个垂直间距，两处弹下来的位置感觉一致。
@@ -826,10 +938,13 @@ fun WeekScreen(
                                     weekOneMonday = weekOneMonday,
                                     today = today,
                                     selectedWeek = week,
+                                    // 「有学期但开学日未知」才不画月份和日期：那排数字只能靠猜。
+                                    // 一张课表都没有时，表格画的是「本周」（weekOneMonday 已经
+                                    // 退回本周一），月份和日期都是真的，照常画——否则空态打开
+                                    // 就是一条光秃秃的星期行，左边的月份也跟着消失。
+                                    showDates = semester == null || hasStartDate,
                                     measurer = gridMeasurer,
-                                    weekdayStyle = headerWeekdayStyle,
-                                    monthStyle = headerMonthStyle,
-                                    dateStyle = headerDateStyle,
+                                    look = weekLook,
                                 )
                                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                                     WeekGrid(
@@ -857,6 +972,7 @@ fun WeekScreen(
                                             selectedOtherWeekIds = otherWeekIds
                                             selectedWeekIds = weekData?.all.orEmpty().map { it.id }.toSet()
                                         },
+                                        look = weekLook,
                                     )
 
                                     // 一句「本周没有课」只在「课表里有课、只是这周不上」时成立。
@@ -871,6 +987,21 @@ fun WeekScreen(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = CELL_HEIGHT * 2),
+                                            // 开学日未知时没有「本周」可言，换成「这一周」。
+                                            text = if (hasStartDate) "本周没有课" else "这一周没有课",
+                                        )
+                                    }
+
+                                    // 还没有学期：周次无从算起，整张表是空的。
+                                    // 顶栏已经写了「课表 / 还没有创建」，这里说的是另一件事——
+                                    // 这张空表本身没有内容，位置跟着课表一起滚走。
+                                    // 样式直接复用「本周没有课」那套日历线稿，两句话是同一类注解。
+                                    if (semester == null) {
+                                        NoCourseThisWeekHint(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = CELL_HEIGHT * 2),
+                                            text = "还没有课表",
                                         )
                                     }
                                 }
@@ -907,12 +1038,16 @@ fun WeekScreen(
             height = topBarHeight + TopScrimTail,
             // 圆钮圆心：顶栏行内垂直居中，距屏幕顶端 = 状态栏 + 32dp。
             buttonCenterY = statusBarHeight + topBarRowHeight / 2,
-            // 两颗圆钮各挖一个洞，圆心与按压状态一一对应，位置差一点都不行。
+            // 圆钮各挖一个洞，圆心与按压状态一一对应，位置差一点都不行。
             // 从右往左：+（导入）距右 36dp，「更多」再往左一颗按钮 + 12dp。
-            holes = listOf(
-                ScrimHole(TopScrimHoleInset, importHighlight),
-                ScrimHole(TopScrimHoleInset + TopScrimButtonStep, moreHighlight),
-            ),
+            // 空课表时「更多」整颗收起，「+」仍在原位（这一排靠右对齐），
+            // 所以只去掉它那一颗的洞，否则灰幕上会多出一块没有按钮的透明缺口。
+            holes = buildList {
+                add(ScrimHole(TopScrimHoleInset, importHighlight))
+                if (semester != null) {
+                    add(ScrimHole(TopScrimHoleInset + TopScrimButtonStep, moreHighlight))
+                }
+            },
         )
         // 灰幕铺到状态栏之后，深色图标会糊在深色底上：反白期间转成白色图标。
         StatusBarIconTone(
@@ -956,31 +1091,23 @@ fun WeekScreen(
     }
 }
 
-/** 「更多操作」下拉菜单：白底圆角浮层 + 纯文字行，自绘 Popup，不再用 Material DropdownMenu。 */
-@Composable
-private fun WeekMenuPopup(
-    onDismiss: () -> Unit,
-    onOpenSemester: () -> Unit,
-    onShareImage: () -> Unit,
-    onExportJson: () -> Unit,
-) {
-    // 每个条目都先收起菜单再执行动作：动画结束才切界面，
-    // 否则切换后各 tab 页仍留在组合树里，这个 Popup 窗口会残留在新界面上。
-    // 三个「往课表里加东西」的入口（手动添课 / 教务导课 / JSON 导入）都在
-    // 顶栏右侧的「+」里，这里只剩「切课表」和「把课表拿出去」两类，按作用排：
-    // 切换课表（换上下文）→ 分享图片 / 导出 JSON（输出，从高频到低频）。
-    AnimatedPopupMenu(
-        items = listOf(
-            PopupMenuItem("切换课表") { onOpenSemester() },
-            PopupMenuItem("分享图片") { onShareImage() },
-            PopupMenuItem("导出为 JSON") { onExportJson() },
-        ),
-        onDismiss = onDismiss,
-        // 40dp 圆钮 + 14dp 间隙：默认 44dp 时菜单顶边离圆底只有 4dp，
-        // 看着像从圆里长出来的，手指也容易误点到第一行。
-        offsetY = 54.dp,
-    )
-}
+/**
+ * 右下角「回到本周」胶囊：总宽比露出来的多一截，多出来的右端刻意留在屏幕外。
+ *
+ * [BACK_TO_WEEK_OVERHANG] 是往右推出的距离——胶囊右端越过屏幕边缘被裁掉，
+ * 屏幕内只看到左半边的圆角和文字。这样整颗按钮贴着右边缘，右手拇指从边上滑进来
+ * 第一个碰到的就是它，不用刻意往屏幕中间够。
+ *
+ * 可见宽度 = 宽度 - overhang = 96dp，装得下「回到本周」四个 14sp 字 + 左右各 12dp 留白。
+ * 再大就占掉太多课表，且显得像枚主按钮——它只在离开本周时出现，是低频的回退操作。
+ *
+ * 翻进 / 翻出本周时从屏幕右缘滑进 / 滑出（见下方 slide）。胶囊本身保持组合，
+ * 本周时只是滑到屏幕外且不接收触摸，这样返回本周再翻走时动画还能接着播。
+ *
+ * 显隐只用 offset 平移（布局阶段，不建绘制层），不用 graphicsLayer 的 alpha / scale /
+ * translationX —— 那三个任一都会触发离屏合成层，backdrop 的阴影首帧按矩形边界合成、
+ * 呈方角，之后再弹回圆角（用户实测的「闪一下」）。滑进滑出则透明度恒为 1，圆角始终正确。
+ */
 
 /**
  * 右下角「回到本周」：离开本周时才出现的液态玻璃胶囊。
@@ -1038,25 +1165,37 @@ private fun BackToWeekPill(
 }
 
 /**
- * 顶栏标题：粗体的「第 X 周」+ 右侧实心倒三角，点整块就开周次面板；不挂学年 / 学期名。
+ * 顶栏标题：粗体的「第 X 周」+ 右侧实心倒三角，点整块就开周次面板；
+ * 下面跟一行灰色小字写当前这张课表的名字（学年 + 第几学期）。
  *
  * 单独成组件是为了把「当前周次」这个状态读取关在标题里 —— 读在 WeekScreen 顶层的话，
  * 每翻过半页都会让整个课表重新组合一轮。
  *
  * 课表往上滑、进入文字范围后，标题从黑色切成白色：顶栏是透明的，文字就压在
- * 课表内容之上，黑字遇到深色课程块会糊，反白之后始终能读。
+ * 课表内容之上，黑字遇到深色课程块会糊，反白之后始终能读。下面那行学期小字
+ * 跟着同一段动画一起翻色（灰 → 半透明白），两行的变化永远同步，不会一黑一白。
  * 用滚动偏移判断而不是像素取样：周标题在 64dp 标题行里垂直居中（约 16dp 起），
  * 滚动超过 16dp 时表头就已经顶到文字下沿了。
  *
- * 没有学期时课表照样画（一周预览，见 [WeekScreen] 的 totalWeeks），但没有周次可言，
- * 左上角补一行小灰字「还没有课表」，别让顶栏看起来漏了一块。
+ * 没有学期时课表照样画（一周预览，见 [WeekScreen] 的 totalWeeks），但没有周次可言：
+ * 标题改显「课表 / 还没有创建」，结构与「第 X 周 / 课表名」完全同构。
+ * 早先这里整块留空，靠网格中央那行「还没有课表」解释状态；用户反馈「左上角没有字
+ * 感觉很空」——顶栏少一块字，整页像没加载完。现在空态提示分两层：
+ * 顶栏说「哪一页、什么情况」，网格里那行仍是空表的注解，两句措辞不同，不算重复。
  */
 @Composable
 private fun WeekTitle(
     week: () -> Int,
     scrollState: ScrollState,
+    // 当前这张课表的名字：放在周数下面当副标题，让用户一眼知道「第 14 周」是哪张课表的第 14 周。
+    semesterName: String? = null,
     // 没有学期时没有周次可言，标题改显「还没有课表」，不响应点击也不显示倒三角。
     showWeek: Boolean = true,
+    // 有学期但开学日未知（导课没拿到校历）：不显示「第 X 周」，改显一行小字说明。
+    showMissingStartDate: Boolean = false,
+    // 一张课表都没有：顶栏不能整块空着（用户反馈「左上角没有字感觉很空」）。
+    // 显示「课表 / 还没有创建」，主副两行与有课表时的结构一致。
+    showNoSemester: Boolean = false,
     // 为 null 表示还没有学期：不可点、无标记；非 null 时点文字/三角都开周次面板。
     onClick: (() -> Unit)? = null,
 ) {
@@ -1066,6 +1205,31 @@ private fun WeekTitle(
     val overTimetable by remember(scrollState, overlapThreshold) {
         derivedStateOf { scrollState.value > overlapThreshold }
     }
+    // 深色页底本来就是暗的，标题不需要「滑进课表就反白」；
+    // 只有浅色页才需要在灰幕上切成白字。
+    // 读 LocalDarkTheme 而不是 isSystemInDarkTheme()：后者的 LocalConfiguration
+    // 在本 App 里不会随系统 uiMode 更新（见 MainActivity.systemDark）。
+    //
+    // 两个颜色提到分支外面：三种标题形态（第 X 周 / 开学日未设置 / 还没有创建）
+    // 共用同一对结果，任何一行字滑进灰幕都要一起翻色。之前只写在「第 X 周」分支里，
+    // 空课表的「课表 / 还没有创建」和「开学日未设置」滚起来还是黑字（用户指出）。
+    val dark = LocalDarkTheme.current
+    val titleColor by animateColorAsState(
+        targetValue = if (overTimetable && !dark) OnInteractionInk else InteractionInk,
+        animationSpec = tween(durationMillis = 120),
+        label = "weekTitleColor",
+    )
+    // 副标题跟着标题一起翻色：灰字压在深色课程块上同样会糊，反白后也要淡一点，
+    // 免得抢过周数本身。
+    val subtitleColor by animateColorAsState(
+        targetValue = if (overTimetable && !dark) {
+            OnInteractionInk.copy(alpha = 0.72f)
+        } else {
+            TextSecondary
+        },
+        animationSpec = tween(durationMillis = 120),
+        label = "weekSubtitleColor",
+    )
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
@@ -1073,20 +1237,12 @@ private fun WeekTitle(
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         if (showWeek) {
-            // 深色页底本来就是暗的，标题不需要「滑进课表就反白」；
-            // 只有浅色页才需要在灰幕上切成白字。
-            // 读 LocalDarkTheme 而不是 isSystemInDarkTheme()：后者的 LocalConfiguration
-            // 在本 App 里不会随系统 uiMode 更新（见 MainActivity.systemDark）。
-            val dark = LocalDarkTheme.current
-            val titleColor by animateColorAsState(
-                targetValue = if (overTimetable && !dark) OnInteractionInk else InteractionInk,
-                animationSpec = tween(durationMillis = 120),
-                label = "weekTitleColor",
-            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
+                    // 下面多了一行小字，周数从 28sp 收到 24sp：两行合起来仍塞得进 64dp 顶栏，
+                    // 又不会因为字号没变反而把「第 X 周」挤到顶栏边缘。
                     text = "第${week()}周",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = titleColor,
                 )
@@ -1103,11 +1259,46 @@ private fun WeekTitle(
                     )
                 }
             }
-        } else {
+            if (!semesterName.isNullOrBlank()) {
+                Text(
+                    text = semesterName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    // 学期名较长时收成省略号：这一行是辅助信息，不该把顶栏撑开或换行。
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else if (showMissingStartDate) {
+            // 开学日未知时的占位：说明「为什么没有周次」，也指明去哪儿补。
+            // 颜色仍走 subtitleColor：这行字同样会滚到课表上面，不跟着翻色就会糊掉。
             Text(
-                text = "还没有课表",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "开学日未设置",
+                style = MaterialTheme.typography.bodyMedium,
+                color = subtitleColor,
+                maxLines = 1,
+            )
+        } else if (showNoSemester) {
+            // 一张课表都没有：给页面名 + 一句状态，占据左上角那两块本会空着的高度。
+            //
+            // 不写「还没有课表」——网格中央那行小字已经是它，同一句话出现两次很明显。
+            // 主标题用「课表」：这一行原本是「第 X 周」的位置，读作「课表：还没有创建」，
+            // 与「第 14 周：2026-2027 第 1 学期」是同一种句式。
+            //
+            // 颜色与「第 X 周」共用 titleColor / subtitleColor，滚动时一起反白：
+            // 空表也会把表头和网格线滚到顶栏下面，黑字压上去同样会糊。
+            // 仍然不可点：没有周次可切，点击也没有对象。
+            Text(
+                text = "课表",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+            )
+            Text(
+                text = "还没有创建",
+                style = MaterialTheme.typography.bodySmall,
+                color = subtitleColor,
+                maxLines = 1,
             )
         }
     }
@@ -1430,10 +1621,10 @@ private fun WeekHeader(
     weekOneMonday: LocalDate,
     today: LocalDate,
     selectedWeek: Int,
+    /** false = 不知道开学日（校历没取到）：只画星期，不画月份、日期和「今天」。 */
+    showDates: Boolean = true,
     measurer: TextMeasurer,
-    weekdayStyle: TextStyle,
-    monthStyle: TextStyle,
-    dateStyle: TextStyle,
+    look: WeekLook,
     modifier: Modifier = Modifier,
 ) {
     val monday = remember(weekOneMonday, selectedWeek) {
@@ -1444,30 +1635,42 @@ private fun WeekHeader(
     // 表头也收成一次自绘：原来 16 个 Text/Box 节点，Pager 预组合相邻页时要逐个组合、布局；
     // 现在只测 9 段文字 + 画一次。排版同样放在组合阶段，滑入视口只剩 draw。
     // 「今天在第几列」也在这里定下来：绘制时直接比下标，不用对 7 个 LocalDate 逐个 equals。
-    val header = remember(monday, today, weekdayStyle, monthStyle, dateStyle, measurer) {
+    val header = remember(monday, today, showDates, look, measurer) {
         val days = (0..6).map { monday.plusDays(it.toLong()) }
         WeekHeaderVisuals(
-            month = measurer.measure(AnnotatedString("${monday.monthValue}\n月"), monthStyle),
-            weekdays = WEEKDAYS.map { measurer.measure(AnnotatedString(it), weekdayStyle) },
-            dates = days.map {
-                measurer.measure(AnnotatedString(it.dayOfMonth.toString()), dateStyle)
+            month = if (showDates) {
+                measurer.measure(AnnotatedString("${monday.monthValue}\n月"), look.month)
+            } else {
+                null
+            },
+            weekdays = WEEKDAYS.map { measurer.measure(AnnotatedString(it), look.weekday) },
+            dates = if (showDates) {
+                days.map { measurer.measure(AnnotatedString(it.dayOfMonth.toString()), look.date) }
+            } else {
+                emptyList()
             },
             days = days,
-            todayIndex = days.indexOf(today),
+            todayIndex = if (showDates) days.indexOf(today) else -1,
         )
     }
 
     val weekdayHeight = remember(header) { header.weekdays.maxOf { it.size.height }.toFloat() }
-    val contentHeight = weekdayHeight + with(density) { 2.dp.toPx() + 26.dp.toPx() }
-    val monthColor = MaterialTheme.colorScheme.onSurface
-    val weekdayColor = TextPrimary
-    val dateColor = TextSecondary
-    val todayTextColor = MaterialTheme.colorScheme.surface
+    // 没有日期那排就不留它的高度：空着一条反而像表头画了一半。
+    // 这一段高度和导出图（renderWeekImage 里的 headerHeight）用的是同一组常量。
+    val contentHeight = weekdayHeight + if (showDates) {
+        with(density) { (WEEK_DATE_GAP + WEEK_DATE_DIAMETER).toPx() }
+    } else {
+        0f
+    }
     // 自绘后没有真实 Text 节点，先拼好给读屏的一句话，不必每次重组再拼。
-    val description = remember(monday, selectedWeek) {
-        val last = monday.plusDays(6)
-        "第${selectedWeek}周，${monday.monthValue}月${monday.dayOfMonth}日" +
-            "至${last.monthValue}月${last.dayOfMonth}日"
+    val description = remember(monday, selectedWeek, showDates) {
+        if (!showDates) {
+            "第${selectedWeek}周，开学日未设置"
+        } else {
+            val last = monday.plusDays(6)
+            "第${selectedWeek}周，${monday.monthValue}月${monday.dayOfMonth}日" +
+                "至${last.monthValue}月${last.dayOfMonth}日"
+        }
     }
 
     // 绘制常量（列宽、7 个圆心、月份纵向位置）全部进 cache 块：尺寸或内容变了才重算，
@@ -1475,21 +1678,23 @@ private fun WeekHeader(
     Spacer(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 8.dp, end = 10.dp, top = 2.dp, bottom = 6.dp)
+            .padding(
+                start = WEEK_PAD_START,
+                end = WEEK_PAD_END,
+                top = WEEK_HEADER_PAD_TOP,
+                bottom = WEEK_HEADER_PAD_BOTTOM,
+            )
             .height(with(density) { contentHeight.toDp() })
             .semantics { contentDescription = description }
             .drawWithCache {
-                // 与网格同理：表头画法也只留一份，「分享图片」直接复用。
+                // 与网格同理：表头画法也只留一份，「保存为图片」直接复用。
                 onDrawBehind {
                     drawWeekHeaderBody(
                         header = header,
                         weekdayHeight = weekdayHeight,
                         contentWidth = size.width,
                         contentHeight = size.height,
-                        monthColor = monthColor,
-                        weekdayColor = weekdayColor,
-                        dateColor = dateColor,
-                        todayTextColor = todayTextColor,
+                        look = look,
                     )
                 }
             },
@@ -1499,7 +1704,7 @@ private fun WeekHeader(
 /**
  * 表头的绘制主体：左侧竖排月份、7 列星期字与日期、今天那枚实心圆。
  *
- * 和 [drawWeekGridBody] 一样，为「分享图片」抽出来 —— 导出图上的表头必须与页面一致。
+ * 和 [drawWeekGridBody] 一样，为「保存为图片」抽出来 —— 导出图上的表头必须与页面一致。
  * [contentWidth] / [contentHeight] 由调用方给：页面传 `size`，导出时传图片的版心。
  */
 private fun DrawScope.drawWeekHeaderBody(
@@ -1507,44 +1712,43 @@ private fun DrawScope.drawWeekHeaderBody(
     weekdayHeight: Float,
     contentWidth: Float,
     contentHeight: Float,
-    monthColor: Color,
-    weekdayColor: Color,
-    dateColor: Color,
-    todayTextColor: Color,
+    look: WeekLook,
 ) {
     val timeW = TIME_COLUMN_WIDTH.toPx()
     val colW = (contentWidth - timeW) / 7f
-    val gap = 2.dp.toPx()
-    val circleSize = 26.dp.toPx()
+    val gap = WEEK_DATE_GAP.toPx()
+    val circleSize = WEEK_DATE_DIAMETER.toPx()
     val month = header.month
-    // 左列和原布局一致：底部留 4dp 后垂直居中。
-    val monthTop = (contentHeight - 4.dp.toPx() - month.size.height) / 2f
-    val monthLeft = (timeW - month.size.width) / 2f
+    if (month != null) {
+        // 左列和原布局一致：底部留 4dp 后垂直居中。
+        val monthTop = (contentHeight - 4.dp.toPx() - month.size.height) / 2f
+        val monthLeft = (timeW - month.size.width) / 2f
+        drawText(month, color = look.monthColor, topLeft = Offset(monthLeft, monthTop))
+    }
     val circleTop = weekdayHeight + gap
     // 7 列的圆心一次算好，绘制循环里不再重复乘加。
     val colCenters = FloatArray(7) { timeW + it * colW + colW / 2f }
-
-    drawText(month, color = monthColor, topLeft = Offset(monthLeft, monthTop))
 
     header.weekdays.forEachIndexed { index, weekday ->
         val centerX = colCenters[index]
         drawText(
             weekday,
-            color = weekdayColor,
+            color = look.weekdayColor,
             topLeft = Offset(centerX - weekday.size.width / 2f, 0f),
         )
+        // 没有日历（开学日未知）时只画星期：日期排整排省略。
+        val date = header.dates.getOrNull(index) ?: return@forEachIndexed
         val isToday = index == header.todayIndex
         if (isToday) {
             drawCircle(
-                color = monthColor,
+                color = look.todayCircleColor,
                 radius = circleSize / 2f,
                 center = Offset(centerX, circleTop + circleSize / 2f),
             )
         }
-        val date = header.dates[index]
         drawText(
             date,
-            color = if (isToday) todayTextColor else dateColor,
+            color = if (isToday) look.todayTextColor else look.dateColor,
             topLeft = Offset(
                 centerX - date.size.width / 2f,
                 circleTop + (circleSize - date.size.height) / 2f,
@@ -1555,7 +1759,7 @@ private fun DrawScope.drawWeekHeaderBody(
 
 /** 表头一次排版的结果：月份、7 个星期字、7 个日期，绘制时不再测量。 */
 private class WeekHeaderVisuals(
-    val month: TextLayoutResult,
+    val month: TextLayoutResult?,
     val weekdays: List<TextLayoutResult>,
     val dates: List<TextLayoutResult>,
     val days: List<LocalDate>,
@@ -1813,6 +2017,8 @@ private fun WeekGrid(
     // 点一格拿到的可能是一叠课：同一时间撞了两门，上面那块会盖住下面那块。
     // 第二个参数是「这叠里哪些行是这一周不上的」——由块本身给出，不再靠课程 id 反查。
     onCourseClick: (List<Course>, Set<Long>) -> Unit,
+    /** 文字样式与颜色：与「保存为图片」共用同一个对象，见 [WeekLook]。 */
+    look: WeekLook,
     modifier: Modifier = Modifier,
 ) {
     // 两套模型 + 绘制结果都缓存下来：开关只是从这两套里挑一套用，
@@ -1833,20 +2039,16 @@ private fun WeekGrid(
     val description = remember(model) { model.describe() }
 
     // 节次列的预排版：一周之内完全不变，periodTimes 变了才重排。
-    val numberStyle = periodNumberStyle()
-    val timeStyle = periodTimeStyle()
-    val numberColor = MaterialTheme.colorScheme.onSurface
-    val timeColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val periodRows = remember(periodTimes, periodCount, numberStyle, timeStyle) {
+    val periodRows = remember(periodTimes, periodCount, look.periodNumber, look.periodTime) {
         (1..periodCount).map { period ->
             val slot = periodTimes.firstOrNull { it.period == period }
             PeriodRow(
-                number = measurer.measure(AnnotatedString("$period"), numberStyle),
+                number = measurer.measure(AnnotatedString("$period"), look.periodNumber),
                 start = slot?.let {
-                    measurer.measure(AnnotatedString(it.start.toString().take(5)), timeStyle)
+                    measurer.measure(AnnotatedString(it.start.toString().take(5)), look.periodTime)
                 },
                 end = slot?.let {
-                    measurer.measure(AnnotatedString(it.end.toString().take(5)), timeStyle)
+                    measurer.measure(AnnotatedString(it.end.toString().take(5)), look.periodTime)
                 },
             )
         }
@@ -1869,20 +2071,19 @@ private fun WeekGrid(
     val visuals = visualsCache.getOrPut(showOtherWeeks) {
         buildWeekGridVisuals(model, maxWidth, density, measurer, periodCount)
     }
-    val gridDividerColor = Divider
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(CELL_HEIGHT * periodCount)
-            .padding(start = 8.dp, end = 10.dp)
+            .padding(start = WEEK_PAD_START, end = WEEK_PAD_END)
             // 整页是画出来的，读屏软件读不到，补一句摘要说明这一周有哪些课。
             .semantics { contentDescription = description }
             .drawWithCache {
-                // 绘制主体抽到 drawWeekGridBody：「分享图片」用同一份代码画到离屏 Bitmap 上，
+                // 绘制主体抽到 drawWeekGridBody：「保存为图片」用同一份代码画到离屏 Bitmap 上，
                 // 两边不会各写一套画法而慢慢走样。
                 onDrawBehind {
-                    drawWeekGridBody(visuals, periodRows, numberColor, timeColor, gridDividerColor)
+                    drawWeekGridBody(visuals, periodRows, look)
                 }
             }
             // 课程块不再是真实节点，点击改为按坐标命中：位置本来就是公式算的。
@@ -1898,16 +2099,14 @@ private fun WeekGrid(
 /**
  * 课表网格的绘制主体：分隔虚线、节次列、课程块。
  *
- * 从 [WeekGrid] 的 drawWithCache 里原样搬出来，是为了让「分享图片」能用同一份画法
+ * 从 [WeekGrid] 的 drawWithCache 里原样搬出来，是为了让「保存为图片」能用同一份画法
  * 画到离屏 Bitmap 上 —— 导出的图必须和屏幕上看到的一模一样，不能维护两套。
  * 坐标原点在内容区左上角（8dp / 10dp 的内边距之内），与原来的绘制约定一致。
  */
 private fun DrawScope.drawWeekGridBody(
     visuals: WeekGridVisuals,
     periodRows: List<PeriodRow>,
-    numberColor: Color,
-    timeColor: Color,
-    dividerColor: Color,
+    look: WeekLook,
 ) {
     val cell = visuals.cell
     val timeW = visuals.timeW
@@ -1917,7 +2116,7 @@ private fun DrawScope.drawWeekGridBody(
     // clipPath 只按当前 Path 设置裁剪，不长期持有引用，所以可以安全复用。
     val blockPath = Path()
 
-    drawPath(visuals.dashPath, dividerColor, style = dashStroke)
+    drawPath(visuals.dashPath, look.divider, style = dashStroke)
 
     // 节次列：第几节 + 起止时间，逐格垂直居中。
     val gap = 1.dp.toPx()
@@ -1931,7 +2130,7 @@ private fun DrawScope.drawWeekGridBody(
         var y = index * cell + (cell - contentH) / 2f
         drawText(
             row.number,
-            color = numberColor,
+            color = look.numberColor,
             topLeft = Offset((timeW - row.number.size.width) / 2f, y),
         )
         y += numberH
@@ -1939,7 +2138,7 @@ private fun DrawScope.drawWeekGridBody(
             y += gap
             drawText(
                 it,
-                color = timeColor,
+                color = look.timeColor,
                 topLeft = Offset((timeW - it.size.width) / 2f, y),
             )
             y += startH
@@ -1948,7 +2147,7 @@ private fun DrawScope.drawWeekGridBody(
             y += gap
             drawText(
                 it,
-                color = timeColor,
+                color = look.timeColor,
                 topLeft = Offset((timeW - it.size.width) / 2f, y),
             )
         }
@@ -2037,7 +2236,7 @@ private fun buildWeekGridVisuals(
     measurer: TextMeasurer,
     periodCount: Int,
 ): WeekGridVisuals = with(density) {
-    val widthPx = (maxWidth - 8.dp - 10.dp).toPx()
+    val widthPx = (maxWidth - WEEK_PAD_START - WEEK_PAD_END).toPx()
     val cell = CELL_HEIGHT.toPx()
     val timeW = TIME_COLUMN_WIDTH.toPx()
     val colW = (widthPx - timeW) / 7f
@@ -2162,7 +2361,12 @@ private fun Course.overlaps(other: Course): Boolean =
  * 中段弹了个系统提示；贴着表头，它才是「这一周这张表」的注解。
  */
 @Composable
-private fun NoCourseThisWeekHint(modifier: Modifier = Modifier) {
+private fun NoCourseThisWeekHint(
+    modifier: Modifier = Modifier,
+    // 同一套样式（日历线稿 + 13sp 中粗灰字）也用在「还没有课表」上，
+    // 两句话在页面里是同一类注解，只有文案不同。
+    text: String = "本周没有课",
+) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2203,7 +2407,7 @@ private fun NoCourseThisWeekHint(modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "本周没有课",
+            text = text,
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -2215,8 +2419,13 @@ private fun NoCourseThisWeekHint(modifier: Modifier = Modifier) {
 
 
 // ── 课表图片：导出、预览、保存 ─────────────────────────────────────────────
-// 分享出去的是「这一周实际上什么课」的整张表：不画灰块（非本周课程），也不受
-// 屏幕上已经滚到哪里影响。图片由同一个绘制函数画到离屏 Bitmap，风格与页面完全一致。
+// 导出的永远只是「这一周实际上什么课」，不受屏幕滚动位置、也不受「显示非本周课程」
+// 开关影响。图片由与页面同一份绘制代码画到离屏 Bitmap，外观由同一个 [WeekLook] 给出。
+//
+// **一致性契约**：图片不另画一套。任何新增的视觉元素（底色、边框、图标、新文字）
+// 都必须加进 [drawWeekHeaderBody] / [drawWeekGridBody]，或者在 [WeekLook] 里补一项；
+// 只写在 [WeekGrid] 的组合式 / Modifier 上（背景、描边、叠层）只会出现在屏幕上，
+// 图片会悄悄漏掉 —— 要改课表长什么样，就改这两个绘制函数。
 
 /** 导出图的版心宽度（dp）：与手机屏幕同宽，列宽比例才和页面上一致。 */
 private const val IMAGE_DESIGN_WIDTH_DP = 393
@@ -2237,26 +2446,19 @@ private class WeekImageSpec(
 )
 
 /** 导出图用到的文字样式与颜色：与页面上那几处一一对应，不另立一套视觉。 */
+/**
+ * 导出图专有的那部分外观：只有抬头（周次 + 课表名）用的两段字。
+ * 表头、节次列、网格虚线与课程块一律走页面同一个 [WeekLook]（颜色调 onLight），
+ * 所以这里只放「页面上没有」的东西，不重复定义任何一处页面样式。
+ */
 private class WeekImageStyles(
     val title: TextStyle,
     val caption: TextStyle,
-    val periodNumber: TextStyle,
-    val periodTime: TextStyle,
-    val weekday: TextStyle,
-    val month: TextStyle,
-    val date: TextStyle,
     val titleColor: Color,
     val captionColor: Color,
-    val numberColor: Color,
-    val timeColor: Color,
-    val monthColor: Color,
-    val weekdayColor: Color,
-    val dateColor: Color,
-    val todayTextColor: Color,
-    val dividerColor: Color,
 )
 
-/** 相册 / 分享里的文件名：课表名 + 第几周，文件系统不认的字符换成下划线。 */
+/** 相册里的文件名：课表名 + 第几周，文件系统不认的字符换成下划线。 */
 private fun weekImageFileName(semesterName: String?, week: Int): String {
     val prefix = semesterName?.replace(Regex("""[\\/:*?"<>|]"""), "_") ?: "课表"
     return "Hi课表_${prefix}_第${week}周"
@@ -2265,27 +2467,33 @@ private fun weekImageFileName(semesterName: String?, week: Int): String {
 /**
  * 把某一周画成位图：标题（第几周 + 课表名）、表头、网格。
  *
- * 复用页面上的两段绘制代码（[drawWeekHeaderBody] / [drawWeekGridBody]），所以导出的图
- * 和屏幕上看到的一致。区别只在画布：离屏 Bitmap 没有视口限制，12 节课也不会被屏幕下沿
- * 截断 —— 分享「这一周的课表」要的是整张表，不是当前滚到的那一屏。
+ * 外观不在这里另立一套：[look] 就是屏幕上那个对象，只调 [WeekLook.onLight] 换颜色，
+ * 然后把同一份样式交给页面用的两个绘制函数（[drawWeekHeaderBody] / [drawWeekGridBody]）。
+ * 所以页面改字号、列宽、圆点大小，图片自动跟着变。
+ *
+ * 区别只在画布：离屏 Bitmap 没有视口限制，12 节课也不会被屏幕下沿截断 ——
+ * 导出「这一周的课表」要的是整张表，不是当前滚到的那一屏。
  *
  * **固定不含非本周课程**：`otherWeekByDay` 传 `emptyMap()`，不论页面上的开关是开是关，
- * 分享出去的永远是「这一周实际上什么课」。
+ * 导出的永远是「这一周实际上什么课」。
  */
 private fun renderWeekImage(
     spec: WeekImageSpec,
     styles: WeekImageStyles,
+    look: WeekLook,
     fontResolver: FontFamily.Resolver,
 ): Bitmap {
     val density = Density(IMAGE_SCALE)
     // 按目标密度新建测量器：文字直接以 2.75 倍排版，位图放大后笔画仍是实的。
     val measurer = TextMeasurer(fontResolver, density, LayoutDirection.Ltr, 16)
+    val exportLook = look.onLight()
 
     val widthPx = (IMAGE_DESIGN_WIDTH_DP * IMAGE_SCALE).roundToInt()
     val width = widthPx.toFloat()
     val widthDp = with(density) { widthPx.toDp() }
-    val padLeft = with(density) { 8.dp.toPx() }
-    val padRight = with(density) { 10.dp.toPx() }
+    // 和页面同一个内边距：列宽比例才与屏幕上一致。
+    val padLeft = with(density) { WEEK_PAD_START.toPx() }
+    val padRight = with(density) { WEEK_PAD_END.toPx() }
     val contentWidth = width - padLeft - padRight
 
     val title = measurer.measure(AnnotatedString("第${spec.week}周"), styles.title)
@@ -2297,17 +2505,23 @@ private fun renderWeekImage(
 
     val days = (0..6).map { spec.monday.plusDays(it.toLong()) }
     val header = WeekHeaderVisuals(
-        month = measurer.measure(AnnotatedString("${spec.monday.monthValue}\n月"), styles.month),
-        weekdays = WEEKDAYS.map { measurer.measure(AnnotatedString(it), styles.weekday) },
+        month = measurer.measure(
+            AnnotatedString("${spec.monday.monthValue}\n月"),
+            exportLook.month,
+        ),
+        weekdays = WEEKDAYS.map { measurer.measure(AnnotatedString(it), exportLook.weekday) },
         dates = days.map {
-            measurer.measure(AnnotatedString(it.dayOfMonth.toString()), styles.date)
+            measurer.measure(AnnotatedString(it.dayOfMonth.toString()), exportLook.date)
         },
         days = days,
         todayIndex = days.indexOf(spec.today),
     )
     val weekdayHeight = header.weekdays.maxOf { it.size.height }.toFloat()
-    // 与 WeekHeader 里 contentHeight 的算法一致：星期字高 + 2dp 间隙 + 26dp 日期圆。
-    val headerHeight = weekdayHeight + with(density) { 28.dp.toPx() }
+    // 与 WeekHeader 的 contentHeight 完全同一算法（同一组常量）：
+    // 星期字高 + 日期圆上方的间隙 + 日期圆直径。
+    val headerHeight = weekdayHeight + with(density) {
+        (WEEK_DATE_GAP + WEEK_DATE_DIAMETER).toPx()
+    }
 
     // 灰块一律不画：这是分享图，只留本周真上的课。
     val model = buildWeekGridModel(
@@ -2322,12 +2536,18 @@ private fun renderWeekImage(
     val periodRows = (1..spec.periodCount).map { period ->
         val slot = spec.periodTimes.firstOrNull { it.period == period }
         PeriodRow(
-            number = measurer.measure(AnnotatedString("$period"), styles.periodNumber),
+            number = measurer.measure(AnnotatedString("$period"), exportLook.periodNumber),
             start = slot?.let {
-                measurer.measure(AnnotatedString(it.start.toString().take(5)), styles.periodTime)
+                measurer.measure(
+                    AnnotatedString(it.start.toString().take(5)),
+                    exportLook.periodTime,
+                )
             },
             end = slot?.let {
-                measurer.measure(AnnotatedString(it.end.toString().take(5)), styles.periodTime)
+                measurer.measure(
+                    AnnotatedString(it.end.toString().take(5)),
+                    exportLook.periodTime,
+                )
             },
         )
     }
@@ -2339,7 +2559,8 @@ private fun renderWeekImage(
     // 让标题和表头之间比平时近一截。
     val captionHeight = if (caption != null) captionGap + caption.size.height.toFloat() else 0f
     val headerTop = topPad + title.size.height + captionHeight + headerGap
-    val gridTop = headerTop + headerHeight + with(density) { 2.dp.toPx() }
+    // 表头到网格的距离取页面上那段底部留白：图片和屏幕上看起来一样紧。
+    val gridTop = headerTop + headerHeight + with(density) { WEEK_HEADER_PAD_BOTTOM.toPx() }
     val gridHeight = with(density) { CELL_HEIGHT.toPx() } * spec.periodCount
     val heightPx = ceil(gridTop + gridHeight + with(density) { 20.dp.toPx() }).toInt()
     val titleLeft = with(density) { 20.dp.toPx() }
@@ -2353,7 +2574,7 @@ private fun renderWeekImage(
         size = Size(width, heightPx.toFloat()),
     ) {
         // 底色刷白：PNG 透明底在聊天软件里会被压到深色气泡上，课表就看不清了。
-        drawRect(Color.White)
+        drawRect(LightAppColors.surface)
         drawText(title, color = styles.titleColor, topLeft = Offset(titleLeft, topPad))
         if (caption != null) {
             drawText(
@@ -2362,27 +2583,18 @@ private fun renderWeekImage(
                 topLeft = Offset(titleLeft, topPad + title.size.height + captionGap),
             )
         }
-        // 表头与网格的坐标原点都在内容区左上角（让开 8dp / 10dp 的内边距）。
+        // 表头与网格的坐标原点都在内容区左上角（让开左右内边距）。
         translate(left = padLeft, top = headerTop) {
             drawWeekHeaderBody(
                 header = header,
                 weekdayHeight = weekdayHeight,
                 contentWidth = contentWidth,
                 contentHeight = headerHeight,
-                monthColor = styles.monthColor,
-                weekdayColor = styles.weekdayColor,
-                dateColor = styles.dateColor,
-                todayTextColor = styles.todayTextColor,
+                look = exportLook,
             )
         }
         translate(left = padLeft, top = gridTop) {
-            drawWeekGridBody(
-                visuals,
-                periodRows,
-                styles.numberColor,
-                styles.timeColor,
-                styles.dividerColor,
-            )
+            drawWeekGridBody(visuals, periodRows, exportLook)
         }
     }
     return image.asAndroidBitmap()
@@ -2417,106 +2629,60 @@ private fun saveWeekImage(context: Context, bitmap: Bitmap, name: String): Boole
     return true
 }
 
-/** 调系统分享面板：图片先落到 cacheDir/share/，由 FileProvider 授权给对方应用读。 */
-private fun shareWeekImage(context: Context, bitmap: Bitmap, name: String) {
-    val dir = File(context.cacheDir, "share").apply { mkdirs() }
-    val file = File(dir, "$name.png")
-    file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    val chooser = Intent.createChooser(send, "分享课表图片")
-    // 从 Dialog 里起 Activity，个别 ROM 会要求带 NEW_TASK。
-    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(chooser)
-}
-
 /**
- * 分享前的预览：整张图铺在卡片里（超出一屏可以上下滚），底部两枚胶囊 —— 保存 / 分享。
+ * 「保存为图片」的预览面板：整张图铺在玻璃卡片里（超出一屏可以上下滚），
+ * 底部是「取消 / 保存到相册」两枚纯文字按钮——面板本身已经是玻璃，
+ * 里面不再叠第二层材质按钮（Apple 的 glass on glass）。
  *
  * 一定先预览再存：课表是「一眼看整张」的东西，直接扔进相册用户没法确认抓到的是哪一周。
  */
 @Composable
-private fun WeekImagePreviewDialog(
+private fun WeekImageSheet(
     bitmap: Bitmap,
     week: Int,
-    saving: Boolean,
-    onDismiss: () -> Unit,
-    onSave: () -> Unit,
-    onShare: () -> Unit,
+    fileName: String,
+    onClose: () -> Unit,
+    onSave: suspend (String) -> Boolean,
+    onSaveFailed: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = AppSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
-                Text(
-                    text = "分享第${week}周课表",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "只显示本周实际上课的课程",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, Divider, RoundedCornerShape(14.dp))
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "第${week}周课表图片预览",
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(bitmap.width.toFloat() / bitmap.height),
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-                PillButton(
-                    text = if (saving) "保存中…" else "保存到相册",
-                    container = InteractionInk,
-                    content = OnInteractionInk,
-                    border = null,
-                    enabled = !saving,
-                    onClick = onSave,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton(
-                        text = "取消",
-                        container = Color.Transparent,
-                        content = TextSecondary,
-                        border = BorderStroke(1.dp, Divider),
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f),
-                    )
-                    PillButton(
-                        text = "分享",
-                        container = Color.Transparent,
-                        content = TextPrimary,
-                        border = BorderStroke(1.dp, Divider),
-                        onClick = onShare,
-                        modifier = Modifier.weight(1f),
-                    )
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    GlassSheet(
+        title = "第 ${week} 周课表",
+        onDismiss = onClose,
+        cancelText = "取消",
+        confirmText = if (saving) "保存中…" else "保存到相册",
+        confirmEnabled = !saving,
+        note = "只显示本周实际上课的课程",
+        onConfirm = {
+            if (!saving) {
+                saving = true
+                scope.launch {
+                    val saved = onSave(fileName)
+                    saving = false
+                    // 存成功不提示：面板收起就是完成信号；只有失败才需要说一句。
+                    if (saved) onClose() else onSaveFailed()
                 }
             }
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                // 图片圆角只裁它自己，不碰外面那层玻璃。
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, Divider, RoundedCornerShape(14.dp))
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "第${week}周课表图片预览",
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(bitmap.width.toFloat() / bitmap.height),
+            )
         }
     }
 }

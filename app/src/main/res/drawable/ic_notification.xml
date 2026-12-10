@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  通知栏小图标：日历线稿，纯白单色。
+
+  系统会把小图标整块染成状态栏前景色，只认 alpha，所以这里只画形状、不画颜色；
+  24dp 下笔画要够粗，细线会糊成一团灰点。
+
+  外框与内页用 evenOdd 挖空，两个装订环画在外框上方、不与框体相交 —— 相交的话
+  重叠处会被 evenOdd 再挖掉一块，顶上就出豁口了。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 外框实心 + 内页挖空（顶部那条留作「表头」） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4,5h16v16H4zM6,10h12v9H6z" />
+
+    <!-- 两个装订环 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8,2h2v3H8zM14,2h2v3h-2z" />
+</vector>

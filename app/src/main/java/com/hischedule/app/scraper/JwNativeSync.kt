@@ -1,0 +1,133 @@
+package com.hischedule.app.scraper
+
+import com.hischedule.app.domain.Course
+import org.json.JSONArray
+import java.time.LocalDate
+
+/**
+ * 原生版「一键同步」：不再借已登录的 WebView 跑 JS，而是直接用 [JwNativeSession]
+ * POST 正方那两个移动端接口。
+ *
+ * 接口和参数与 [JwTermSync] 完全一致（那边是 WebView 版，这里是 HTTP 版）：
+ *  - 课表：`POST /kbcx/xskbcxMobile_cxXsKb.html?sf_request_type=ajax`，body `xnm&xqm&kzlx=ck`；
+ *  - 校历：`POST /kbcx/xskbcxMobile_cxZc.html`，同一个 body，返回每周一段日期。
+ *
+ * 判定「地址对了」的标准仍然是**返回合法 JSON**（空学期也返回 `{"kbList":[]}`），
+ * 不是「有没有课」。解析直接复用 [JwParser.parseMobileKbList]，字段映射不重写。
+ *
+ * 为什么不再需要那套前缀猜测：原生请求的 base 是我们自己定的
+ * （校内 `https://jw.gdou.edu.cn`、校外 `https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn`），
+ * 不会出现「页面被反代改写、`_path` 跟当前目录不一致」的情况。
+ */
+object JwNativeSync {
+
+    private const val TERM_PATH = "/kbcx/xskbcxMobile_cxXsKb.html?sf_request_type=ajax"
+    private const val CAL_PATH = "/kbcx/xskbcxMobile_cxZc.html"
+
+    /**
+     * 逐学期探测，只要有课的（带门数）。
+     *
+     * 串行而不是并发：教务对同一会话的并发请求很敏感，串行也才能给出「查到第几个」的进度。
+     * 单个学期失败就跳过，不让一次超时把整轮扫描拖死。
+     */
+    fun scan(
+        session: JwNativeSession,
+        terms: List<JwTerm>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<JwTermSync.Found> {
+        val found = mutableListOf<JwTermSync.Found>()
+        var lastError: String? = null
+        var failed = 0
+        terms.forEachIndexed { index, term ->
+            val body = runCatching { fetchTermJson(session, term) }
+                .onFailure {
+                    failed += 1
+                    lastError = it.message
+                }
+                .getOrNull()
+            if (body != null) {
+                JwNativeSessions.cacheTerm(term.key, body)
+                val count = distinctNames(body)
+                if (count > 0) found += JwTermSync.Found(term, count)
+            }
+            onProgress(index + 1, terms.size)
+        }
+        // 每个学期都失败、而且一次都没拿到 JSON：这不是「没课」，是会话掉了 / 网络不通，
+        // 直接把原因抛上去，别让界面显示「没有找到有课的学期」误导用户。
+        if (found.isEmpty() && failed == terms.size && lastError != null) {
+            throw java.io.IOException(lastError!!)
+        }
+        return found
+    }
+
+    /**
+     * 取一个学期：先要课表，再要校历（真实开学日 + 学期周数）。
+     *
+     * 校历失败不影响导入，但开学日留空（未知），界面不显示「第 X 周」——
+     * 不再像以前那样退回 9 月 1 日 / 2 月 1 日的占位日期（与 WebView 版同一套取舍）。
+     */
+    fun take(session: JwNativeSession, term: JwTerm): JwTermSync.Bundle? {
+        val base = term.toSemester() ?: return null
+        val body = JwNativeSessions.cachedTerm(term.key)
+            ?: runCatching { fetchTermJson(session, term) }.getOrNull()
+            ?: return null
+        JwNativeSessions.cacheTerm(term.key, body)
+        val courses: List<Course> = JwParser.parseMobileKbList(body, base)
+        if (courses.isEmpty()) return null
+        val cal = runCatching { fetchCalendar(session, term) }.getOrNull()
+        val weekOne = cal?.first
+        val weeks = cal?.second ?: 0
+        val semester = if (weekOne != null) {
+            base.copy(
+                startDate = weekOne,
+                totalWeeks = weeks.takeIf { it > 0 } ?: base.totalWeeks,
+            )
+        } else {
+            base
+        }
+        return JwTermSync.Bundle(semester = semester, courses = courses, weekOne = weekOne)
+    }
+
+    // ---------------------------------------------------------------- 接口
+
+    private fun body(term: JwTerm) = "xnm=${term.xnm}&xqm=${term.xqm}&kzlx=ck"
+
+    private fun fetchTermJson(session: JwNativeSession, term: JwTerm): String {
+        // 「继续向前查找」会把已经查过的学期再走一遍，命中缓存就不再打教务。
+        JwNativeSessions.cachedTerm(term.key)?.let { return it }
+        val text = session.postApi(TERM_PATH, body(term))
+        // 会话掉了会返回 CAS 登录页 / 教务登录页，而不是 JSON：明确报出来，
+        // 让上层换成「请重新登录」，别把它当成「这个学期没课」。
+        if (!text.contains("kbList")) {
+            if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+                throw java.io.IOException("登录已过期，请重新登录")
+            }
+            throw java.io.IOException("课表接口没有返回课表数据")
+        }
+        return text
+    }
+
+    /** 校历：`[{"rq":"2026-03-02/2026-03-08"}, ...]`，第一段起点 = 第 1 周周一。 */
+    private fun fetchCalendar(session: JwNativeSession, term: JwTerm): Pair<LocalDate, Int>? {
+        val text = session.postApi(CAL_PATH, body(term))
+        val array = runCatching { JSONArray(text) }.getOrNull() ?: return null
+        if (array.length() == 0) return null
+        val raw = array.optJSONObject(0)?.optString("rq").orEmpty()
+        val start = raw.substringBefore('/').trim()
+        if (start.length < 10) return null
+        val date = runCatching { LocalDate.parse(start.substring(0, 10)) }.getOrNull() ?: return null
+        return date to array.length()
+    }
+
+    /** 门数按课名去重：连堂课在 JSON 里是多条，直接数条数会翻倍。 */
+    private fun distinctNames(json: String): Int = runCatching {
+        val root = org.json.JSONTokener(json).nextValue() as? org.json.JSONObject ?: return 0
+        val list = root.optJSONArray("kbList") ?: return 0
+        buildSet {
+            for (i in 0 until list.length()) {
+                list.optJSONObject(i)?.optString("kcmc")?.trim()
+                    ?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }.size
+    }.getOrDefault(0)
+}

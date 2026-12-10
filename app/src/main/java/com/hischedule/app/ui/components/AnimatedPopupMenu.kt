@@ -48,7 +48,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
-import com.hischedule.app.glass.rememberGlassHaptics
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.MenuOverlayFill
@@ -329,7 +328,6 @@ private fun PopupMenuList(
     requestClose: (after: () -> Unit) -> Unit,
 ) {
     var activeIndex by remember { mutableIntStateOf(-1) }
-    val haptics = rememberGlassHaptics()
     val rowHeightPx = with(LocalDensity.current) { rowHeight.roundToPx() }
     val menuWidthPx = with(LocalDensity.current) { width.roundToPx() }
     val topPaddingPx = with(LocalDensity.current) { 6.dp.roundToPx() }
@@ -395,8 +393,7 @@ private fun PopupMenuList(
                             // 直接落位：胶囊是按下才出现的，不能从上一位置滑过来。
                             // 之后每一次换行才走 updateValue 的跟手弹簧。
                             if (hit >= 0) dampedDragAnimation.snapToValue(hit.toFloat())
-                            // 手指按下（开始长按拖动）就给一次轻触反馈，同时面板回缩一下。
-                            haptics.press()
+                            // 手指按下（开始长按拖动）时面板回缩一下。
                             dampedDragAnimation.press()
                         },
                         onDrag = { change, _ ->
@@ -405,10 +402,9 @@ private fun PopupMenuList(
                             // 之前只在 next >= 0 时才写，导致手指移出后胶囊停在最后一行。
                             if (next != activeIndex) {
                                 activeIndex = next
-                                // 只有落在有效行才轻拨一下；移出时静默。
+                                // 只有落在有效行才让胶囊跟过去；移出时静默。
                                 if (next >= 0) {
                                     dampedDragAnimation.updateValue(next.toFloat())
-                                    haptics.tick(0.45f)
                                 }
                             }
                             // 不再 consume 拖动事件：InteractiveHighlight 的手势探针

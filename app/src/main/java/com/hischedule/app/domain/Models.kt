@@ -19,9 +19,69 @@ const val MAX_SEMESTER_WEEKS = 25
 data class Semester(
     val id: String,
     val name: String,
-    val startDate: LocalDate,
+    /**
+     * 开学日（第 1 周所在周的起点）。
+     *
+     * **null 表示还不知道**：从教务导课但没取到校历，也没人手动设过。
+     * 这种学期照样有课、照样能翻周，但「今天是第几周」和表头日期都无从算起——
+     * 界面因此不显示「第 X 周」，也不再拿 9 月 1 日 / 2 月 1 日的假日期占位，
+     * 免得整学期的周次被算错几周还没人知道（用户在课表设置里填一次就有了）。
+     */
+    val startDate: LocalDate?,
     val totalWeeks: Int = DEFAULT_SEMESTER_WEEKS,
+    /**
+     * 教务侧的学期标识（`"xnm-xqm"`，如 `"2025-12"`）：从教务同步来的学期才有，
+     * 手建的学期是 null。
+     *
+     * 只用来判断「是不是同一个学期」，不参与显示。见 `ScheduleViewModel.sameTerm`：
+     * 两边都有这个键时直接比键，不受教务改文案影响；缺键时退回比规范化的学期名。
+     */
+    val jwTermKey: String? = null,
 )
+
+/**
+ * 学期序号：优先认名字里的「第1/第2（一/二）学期」，认不出来再按开学月份推。
+ *
+ * 「课表管理」的分组排序、开学年份的推算都用它，口径必须一致。
+ */
+val Semester.termIndex: Int
+    get() {
+        Regex("""第\s*([一二两12])\s*学期""").find(name)?.let { match ->
+            return if (match.groupValues[1] == "二" || match.groupValues[1] == "两" || match.groupValues[1] == "2") {
+                2
+            } else {
+                1
+            }
+        }
+        // 名字里认不出来时退回开学月份；开学日未知就按「第 1 学期」（8 月后开学的惯例）。
+        return if ((startDate?.monthValue ?: 9) >= 8) 1 else 2
+    }
+
+/** 学年区间「2026-2027」：优先取名字里的，认不出按开学日推（8 月后开学算当年）。 */
+val Semester.academicYearRange: String
+    get() {
+        Regex("""(\d{4})\s*[-–—]\s*(\d{4})""").find(name)?.let {
+            return "${it.groupValues[1]}-${it.groupValues[2]}"
+        }
+        val year = startDate?.year ?: LocalDate.now().year
+        val start = if ((startDate?.monthValue ?: 9) >= 8) year else year - 1
+        return "$start-${start + 1}"
+    }
+
+/**
+ * 开学年份：由「学年 + 第几学期」唯一确定，不给用户选。
+ *
+ * 国内学年就是 9 月到次年 8 月：第 1 学期（秋季）在前一年 9 月，第 2 学期（春季）在后一年 3 月，
+ * 没有第三种可能。留一格年份滚轮只会让人滑出一张不存在的课表（周次、当前课表、提醒全跟着算飞）。
+ */
+val Semester.startYear: Int
+    get() {
+        val first = Regex("""(\d{4})""").find(academicYearRange)?.value?.toIntOrNull()
+        return when {
+            first != null -> if (termIndex == 2) first + 1 else first
+            else -> startDate?.year ?: LocalDate.now().year
+        }
+    }
 
 /** 课程：属于某一学期，周次用表达式保存，支持同一门课不同周次不同教室。 */
 data class Course(
@@ -41,7 +101,25 @@ data class Course(
     val startPeriod: Int,
     val endPeriod: Int,
     val note: String = "",
+    /** 这条课程从哪来。导入对账靠它区分「能删的教务课程」和「永远不删的手动课程」。 */
+    val origin: CourseOrigin = CourseOrigin.MANUAL,
 )
+
+/**
+ * 课程来源。
+ *
+ * 只影响同步时的删除策略：教务这次没返回的 [JW] 课程会被移除，[MANUAL] 的一律留着。
+ * 历史数据升级后统一算 [MANUAL]——宁可多留一门让用户自己删，也不让第一次同步误删。
+ */
+enum class CourseOrigin(val code: String) {
+    MANUAL("manual"),
+    JW("jw");
+
+    companion object {
+        fun fromCode(raw: String?): CourseOrigin =
+            entries.firstOrNull { it.code == raw } ?: MANUAL
+    }
+}
 
 data class PeriodTime(val period: Int, val start: LocalTime, val end: LocalTime)
 
@@ -89,6 +167,13 @@ enum class UpdateChannel {
 data class UserSettings(
     val currentSemesterId: String? = null,
     /**
+     * 「正在看」的课表（课表管理里点的那张）。
+     *
+     * 和 [currentSemesterId] 是两件事：当前课表由「今天落在哪张课表的日期范围内」自动判定、
+     * 决定课前提醒；这个只是课表页/我的页此刻展示哪一张，用户点过就记住，退出软件再打开也不掉。
+     */
+    val browsingSemesterId: String? = null,
+    /**
      * 默认学期是否已经创建过（首次打开自动建的那次，或之后任何途径出现过学期）。
      * 只用来控制「自动建默认学期」只发生一次：之后用户把学期删光，不再自作主张重建。
      */
@@ -122,8 +207,6 @@ data class UserSettings(
     val autoCheckUpdate: Boolean = true,
     /** 更新通道。默认正式版；想提前收到 Beta 的用户可以在关于页切到预览版。 */
     val releaseChannel: UpdateChannel = UpdateChannel.STABLE,
-    /** 应用内震动反馈总开关（玻璃/按钮/开关/回弹的所有触感）。默认关闭。 */
-    val hapticsEnabled: Boolean = false,
 )
 
 val DEFAULT_PERIOD_TIMES = listOf(
@@ -192,9 +275,9 @@ fun compactCourseName(name: String, maxChars: Int): String {
 fun semesterWeekOneMonday(startDate: LocalDate): LocalDate =
     startDate.plusDays(((8 - startDate.dayOfWeek.value) % 7).toLong())
 
-/** 当前教学周，完全按开学日推算；超出范围返回 null（不显示高亮、不标假期）。 */
+/** 当前教学周，完全按开学日推算；开学日未知、超出范围都返回 null（不显示高亮、不标假期）。 */
 fun currentTeachingWeek(semester: Semester?, today: LocalDate = LocalDate.now()): Int? {
-    if (semester == null) return null
+    if (semester == null || semester.startDate == null) return null
     val week = teachingWeekOf(semester, today) ?: return null
     return week.takeIf { it in 1..semester.totalWeeks }
 }
@@ -209,6 +292,8 @@ fun currentTeachingWeek(semester: Semester?, today: LocalDate = LocalDate.now())
 enum class SemesterPhase { NOT_STARTED, ONGOING, ENDED }
 
 fun semesterPhase(semester: Semester, today: LocalDate = LocalDate.now()): SemesterPhase {
+    // 开学日未知时连「开没开学」都判断不了，沿用原来的「未开学」口径。
+    if (semester.startDate == null) return SemesterPhase.NOT_STARTED
     val week = teachingWeekOf(semester, today)
     return when {
         week == null -> SemesterPhase.NOT_STARTED
@@ -219,8 +304,9 @@ fun semesterPhase(semester: Semester, today: LocalDate = LocalDate.now()): Semes
 
 /** 相对第一周周一的周次，早于第一周返回 null；不裁剪到 totalWeeks，便于区分「刚过完」和「刚要开始」。 */
 private fun teachingWeekOf(semester: Semester, today: LocalDate): Int? {
+    val start = semester.startDate ?: return null
     val days = java.time.temporal.ChronoUnit.DAYS
-        .between(semesterWeekOneMonday(semester.startDate), today)
+        .between(semesterWeekOneMonday(start), today)
     if (days < 0) return null
     return (days / 7).toInt() + 1
 }

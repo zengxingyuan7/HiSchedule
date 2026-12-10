@@ -57,10 +57,16 @@
 
 ## 界面规范
 
-全应用采用自绘组件体系：TopAppBar、AlertDialog、TimePicker、DatePicker、RadioButton、FilterChip、
-ListItem、DropdownMenu、Button 等官方控件全部移除，一律换成项目自绘组件。Material 3 依赖仅保留
+全应用采用自绘组件体系：TopAppBar、AlertDialog、DropdownMenu、ModalBottomSheet、Button、
+TextButton 等官方交互控件全部移除，一律换成项目自绘组件。Material 3 依赖仅保留
 `Scaffold`、`Surface`、`Text`、`Icon`、`MaterialTheme`、`Switch`、`HorizontalDivider`、
-`ModalBottomSheet`、`SnackbarHost` 等结构性基元。
+`LinearProgressIndicator`、`SnackbarHost` 等结构性基元。
+
+**所有界面只由 token 与公共组件拼装，页面里不写数值、不写色值、不新增控件长法：**
+
+- 规范全文与组件清单：[docs/UI_STYLE.md](docs/UI_STYLE.md)
+- 给 AI / 新人的入口：[AGENTS.md](AGENTS.md)
+- 机械校验：`./gradlew uiGuard`（原始色值、Material 组件、独立 Dialog 会被直接拦下）
 
 - **主题**（`ui/theme/`）：`lightColorScheme` 提供色彩角色。页面底 `AppBackground #F7F9FB`、
   卡片 `AppSurface #FFFFFF`、分组容器 `SurfaceLow #F2F6FA` ~ `SurfaceHighest #E1E8F1`、
@@ -69,9 +75,13 @@ ListItem、DropdownMenu、Button 等官方控件全部移除，一律换成项�
   天蓝、薰衣草、玫粉、长春花、杏黄、橙、薄荷青、珊瑚红、嫩绿、雾蓝、藕紫、陶土。
   课程按添加顺序依次取色，同一学期内不同课程配色不重复；非本周课程用同一结构的灰调
   （`DimmedCourseTone`），比彩色块明显后退一层。
-- **公共自绘组件**（`ui/components/`）：`PillButton`、`SheetHeader`、`WheelSheets`、`PromptCard`、
-  `AppSwitch`、`PageTopBar`、`Chevron`、`RoundIconButton`、`CardActionDock`、
-  `settings/SettingsCard` + `SettingsRow` 等。弹层统一为「底部面板 + 滚轮」交互。
+- **设计 token**（`ui/design/AppTokens.kt`）：间距 `AppSpacing`、圆角 `AppRadius`、字号 `AppType`
+  （只有 22/17/15/14/13/12/10 七档）、动效 `AppMotion`。
+- **公共自绘组件**：`ui/design/` 的 `AppTag` / `PageNote` / `PageFooterNote` / `SoftPillButton` /
+  `HintSlot`；`ui/components/` 的 `ScrollPage` / `PageTopBar` / `AppDialog` / `GlassSheet` /
+  `AnimatedPopupMenu` / `AppSwitch` / `LiquidActionButton` / `TextActionButton` / `Chevron` /
+  `ExpandReveal` / `WheelSheets` / `settings/SettingsCard` + `SettingsRow` 等。
+  弹层统一为「底部面板 + 滚轮」交互。
 - **页面**：底部两个 Tab——「课表」（`WeekScreen`）与「我的」（`MineScreen`），玻璃 dock 只在这两个路由显示。
   学期管理、教务导入、学校选择 / 搜索、通知设置、课表设置、开学日、教学周、课程编辑、关于页均为独立子页。
 - **语言**：`MainActivity.attachBaseContext` 固定 `zh-CN`，保证界面文案一致。
@@ -133,7 +143,19 @@ ListItem、DropdownMenu、Button 等官方控件全部移除，一律换成项�
 
 ## 已知限制
 
-- 「导出课表图片」尚未实现。
+- 「保存课表图片」只写入相册（`Pictures/Hi课表`），不提供系统分享入口。
 - 国内 ROM 可能限制后台 Alarm，课前提醒建议将 App 加入电池优化白名单。
 - 寒暑假期间不显示当前周高亮，数据仍可查看。
 - 教务识别依赖页面结构，学校教务改版后需更新对应适配器。
+
+## 开源许可
+
+本项目以 **GNU General Public License v3.0**（GPL-3.0）发布，许可证全文见 [LICENSE](LICENSE)。
+
+Copyright (C) 2026 zengxingyuan7
+
+- 可以自由使用、修改、再分发；但一旦**分发**（发 APK、上架应用商店、提供下载链接），
+  就必须同样以 GPL-3.0 开源，并提供对应版本的完整源码。
+- 只是自己使用、不做分发时，不受「必须开源」的约束。
+- 修改版请保留本许可证与版权声明，不得改为闭源许可。
+- 第三方依赖（Kyant0 Backdrop / Shapes、AndroidX 等）保留其原有许可（Apache-2.0 等）。

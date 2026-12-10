@@ -594,7 +594,8 @@ class JwParserTest {
         """.trimIndent()
         val parsed = JwParser.parseSemester(html)!!
         assertEquals("2026-2027 第1学期", parsed.name)
-        assertEquals(LocalDate.of(2026, 9, 1), parsed.startDate)
+        // 课表页本身不给开学日：以前按 9 月 1 日猜，现在留空（未知），等校历来定。
+        assertEquals(null, parsed.startDate)
     }
 
     @Test
@@ -602,7 +603,7 @@ class JwParserTest {
         val html = "<html><body><div>当前学年学期：2026-2027学年第2学期</div></body></html>"
         val parsed = JwParser.parseSemester(html)!!
         assertEquals("2026-2027 第2学期", parsed.name)
-        assertEquals(LocalDate.of(2027, 2, 1), parsed.startDate)
+        assertEquals(null, parsed.startDate)
     }
 
     @Test

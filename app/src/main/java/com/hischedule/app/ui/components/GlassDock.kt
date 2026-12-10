@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,9 +32,12 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.glass.applyLiquidPress
+import com.hischedule.app.ui.DOCK_PILL_GAP
+import com.hischedule.app.ui.DOCK_PILL_ICON_SIZE
+import com.hischedule.app.ui.DOCK_PILL_LABEL_SIZE
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.GlassDockFill
+import com.hischedule.app.ui.theme.GlassButtonFill
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
@@ -68,8 +72,8 @@ fun GlassDock(
     enabled: Boolean = true,
     contentColor: Color = InteractionInk,
     height: Dp = DockHeight,
-    iconSize: Dp = DockIconSize,
-    textSize: TextUnit = DockTextSize,
+    iconSize: Dp = DOCK_PILL_ICON_SIZE,
+    textSize: TextUnit = DOCK_PILL_LABEL_SIZE,
     paddingH: Dp = DockPaddingH,
     content: (@Composable ColumnScope.(Color) -> Unit)? = null,
 ) {
@@ -84,8 +88,18 @@ fun GlassDock(
     // 2026-12-09：用户要求「底部按钮改成白底」，所以这一层从原来的中性灰
     // （0xFFEDEDEF）换成了白（见主题的 glassDock）。边界现在靠自绘阴影 + 高光那圈。
     // 不要退回 surfaceContainer：那个 token 的色相是偏蓝的冷灰，压 0.72 之后整颗胶囊发蓝，
-    // 和顶栏那颗不填色、只靠背景的中性玻璃并排放着是两块颜色（用户明确指出过）。
-    val surface = GlassDockFill.copy(alpha = 0.72f)
+    // 和顶栏那颗并排放着是两块颜色（用户明确指出过）。
+    // 2026-12-10：顶栏玻璃按钮也补上了同一层（[GlassButtonFill]），三处只剩一个出处。
+    val surface = GlassButtonFill
+    // 表面色必须在**绘制阶段**读，不能直接闭包捕获这个常量。
+    //
+    // `drawBackdrop` 的 onDrawSurface 只在重绘时被调用，而重组本身不会让绘制节点失效
+    // （库的 update() 只重挂 effect，不调 invalidateDraw）。闭包里塞一个常量的话，
+    // 切深色时胶囊会停在旧的白底上，直到离开再进来重建节点才变色 —— 用户实测的
+    // 「底部创建按钮没变色，要重新进入页面才行」就是这个。
+    // 换成 State 后：颜色变 → 绘制期读到的是新值，快照系统自动把这一层标脏重绘；
+    // 颜色没变则一次都不多画。
+    val surfaceColor = rememberUpdatedState(surface)
     val animationScope = rememberCoroutineScope()
     val highlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
@@ -108,7 +122,7 @@ fun GlassDock(
                         dragOffset = highlight.offset,
                     )
                 },
-                onDrawSurface = { drawRect(surface) },
+                onDrawSurface = { drawRect(surfaceColor.value) },
             )
             .clickable(
                 enabled = enabled,
@@ -133,7 +147,7 @@ fun GlassDock(
                 tint = tint,
                 modifier = Modifier.size(iconSize),
             )
-            Spacer(Modifier.height(DockIconTextGap))
+            Spacer(Modifier.height(DOCK_PILL_GAP))
             Text(
                 text = text,
                 fontSize = textSize,
@@ -158,14 +172,8 @@ private val DockHeight = 64.dp
  */
 val DockPillWidth = 140.dp
 
-/** 默认图标大小。 */
-private val DockIconSize = 20.dp
-
-/** 默认文字大小。 */
-private val DockTextSize = 14.sp
-
-/** 图标与文字的间距。 */
-private val DockIconTextGap = 4.dp
+// 图标 / 文字 / 间距的默认值统一在 DockMetrics 里（DOCK_PILL_*）：
+// dock tab 与这颗胶囊必须一样大，否则同一屏上下两颗按钮的图标会差出一档。
 
 /** 胶囊左右内边距：通栏时只是留白，收窄的「删除」靠它和居中一起把文字托在正中。 */
 private val DockPaddingH = 24.dp

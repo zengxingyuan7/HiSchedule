@@ -2,18 +2,11 @@ package com.hischedule.app.scraper
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -23,36 +16,37 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
-import com.hischedule.app.ui.theme.TextSecondary
 
 /**
- * 导课入口页：先选已适配的学校，再进对应教务系统的 WebView。
+ * 导课入口页：选学校，然后进对应的导课页。
+ *
+ * **一所学校只有一张卡**。校园网直连还是走校外微门户，不再让用户选——
+ * 进导课页后由 [JwNativeRouter] 自己探（`netcheck` 一次 302 就知道），
+ * 判错了在页面里手选即可。原来分开的「校园网」「校外入口」两张卡，
+ * 本质上就是把「我现在连的是不是校园网」这个问题推给用户。
+ *
+ * 已适配学校走**原生登录**（[NativeImportScreen]：学号密码 + 企业微信动态码，
+ * 页面里没有 WebView）；协议哪天被学校改掉，还有「⋯ → 用网页登录」这条后路
+ * （[ImportScreen]），但它是后路，不占入口。
  *
  * 卡片风格沿用设置页那套（[SettingsCard] + [SettingsRow]）：白卡分组、54dp 行、
- * 行尾箭头。当前只列出 [JwSchools] 里登记的学校，外加一个自定义网址入口——
- * 自定义进去后地址栏留空，由用户自己输教务地址。
+ * 行尾箭头。没有搜索入口：已适配学校就这一所，列表一眼看得完，单独一页搜索框
+ * 只是把选学校这件事拆成两步。
  *
- * 右上角搜索按钮跳到独立的 [SchoolSearchScreen]，搜索框和结果都留在那一页，
- * 不挤占这个入口页的空间。
- *
- * 「已适配」指这套课表解析器（正方 / 金智）已在对应的教务系统上验证过；
- * 具体用哪套解析器仍是进入页面后按 DOM 自动识别，不由学校卡决定。
+ * 这里**不再提供「自定义网址」入口**：能导的学校都该在 [JwSchools] 里登记
+ * （课表解析器要跟它配套），放一个任意地址的入口只会让不支持的学校导进来一半。
+ * 参考实现（`GDOU-haida-schedule`）也是同一种取舍。
  */
 @Composable
 fun SchoolPickerScreen(
     onBack: () -> Unit,
-    onSearch: () -> Unit,
     onPickSchool: (JwSchool) -> Unit,
-    onCustom: () -> Unit,
 ) {
     ScrollPage(
         topBar = {
             PageTopBar(
                 title = "选择学校",
                 onBack = onBack,
-                actionIcon = Icons.Outlined.Search,
-                actionIconDescription = "搜索学校",
-                onActionIcon = onSearch,
             )
         },
         contentPadding = PaddingValues(
@@ -61,27 +55,6 @@ fun SchoolPickerScreen(
         ),
         spacing = SettingsStyle.CardGap,
     ) {
-        // 操作提示紧跟顶栏、作为第一行：先告诉用户进去之后要做什么，
-        // 再让他挑入口。收成一句一行，不做换行的两行说明。
-        Text(
-            text = "翻到课表页后点右上角「识别」",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
-        )
-
-        // 自定义入口放最上面：能在这里找到入口的人，通常就是学校不在列表里的那种；
-        // 已适配学校是「点一下就行」的多数路径，排在它下面。
-        SettingsCard {
-            SettingsRow(
-                title = "自定义网址",
-                subtitle = "手动输入教务系统地址",
-                icon = Icons.Outlined.Language,
-                onClick = onCustom,
-            )
-        }
-
         SettingsCard(title = "已适配学校") {
             JwSchools.all.forEachIndexed { index, school ->
                 if (index > 0) SettingsDivider()

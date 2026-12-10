@@ -1,9 +1,6 @@
 package com.hischedule.app.ui.components.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,16 +16,10 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.AppSwitch
@@ -36,9 +27,9 @@ import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.ChevronDirection
 import com.hischedule.app.ui.components.FeatureBadge
+import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextSecondary
-import kotlinx.coroutines.launch
 
 /** 行尾箭头的颜色：比正文灰再浅一档，存在感刚好够指路。 */
 // 行尾箭头统一走 ChevronStyle.Tint，这里不再单独定一份色值。
@@ -72,8 +63,7 @@ fun SettingsRow(
     onClick: (() -> Unit)? = null,
 ) {
     // 按下状态驱动一层底色：用 draw 阶段的 Indication 而不是 collectIsPressedAsState，
-    // 按压不经过重组，长按多久都稳稳地灰、松手立刻还原。
-    val interactionSource = remember { MutableInteractionSource() }
+    // 按压不经过重组，长按多久都稳稳地灰、松手立刻还原。实现统一在 [pressHighlight]。
     val twoLine = subtitle != null
 
     Row(
@@ -82,8 +72,8 @@ fun SettingsRow(
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
-                        interactionSource = interactionSource,
-                        indication = SettingsRowIndication(RowPressed),
+                        interactionSource = null,
+                        indication = pressHighlight(RowPressed),
                         onClick = onClick,
                     )
                 } else {
@@ -177,8 +167,6 @@ fun SettingsRow(
 
 /**
  * 开关行：右侧一枚 [AppSwitch]，行本身不挂点击——点文字不该误触开关。
- *
- * @param haptic 透传给开关；只有「震动反馈」自己需要关掉，见 [AppSwitch]。
  */
 @Composable
 fun SettingsSwitchRow(
@@ -189,7 +177,6 @@ fun SettingsSwitchRow(
     icon: ImageVector? = null,
     subtitle: String? = null,
     badge: String? = null,
-    haptic: Boolean = true,
 ) {
     SettingsRow(
         title = title,
@@ -198,7 +185,7 @@ fun SettingsSwitchRow(
         subtitle = subtitle,
         badge = badge,
         showChevron = false,
-        trailing = { AppSwitch(checked = checked, onCheckedChange = onCheckedChange, haptic = haptic) },
+        trailing = { AppSwitch(checked = checked, onCheckedChange = onCheckedChange) },
     )
 }
 
@@ -222,47 +209,4 @@ fun SettingsNavRow(
         badge = badge,
         onClick = onClick,
     )
-}
-
-/**
- * 设置行的按压灰：draw 阶段的 Indication。
- *
- * 按下画一层浅灰、松开立刻还原；状态只被 draw() 读，变化只触发重绘不触发重组，
- * 长按期间不会因为动画重启而闪跳。灰底画在 drawContent() 之前，垫在文字底下。
- */
-private class SettingsRowIndication(
-    private val color: Color,
-) : androidx.compose.foundation.IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): Modifier.Node =
-        SettingsRowPressNode(interactionSource, color)
-
-    override fun equals(other: Any?): Boolean =
-        other is SettingsRowIndication && color == other.color
-
-    override fun hashCode(): Int = color.hashCode()
-}
-
-private class SettingsRowPressNode(
-    private val interactionSource: InteractionSource,
-    private val color: Color,
-) : Modifier.Node(), DrawModifierNode {
-
-    private var pressed by mutableStateOf(false)
-
-    override fun onAttach() {
-        coroutineScope.launch {
-            interactionSource.interactions.collect { interaction ->
-                when (interaction) {
-                    is PressInteraction.Press -> pressed = true
-                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
-                    else -> Unit
-                }
-            }
-        }
-    }
-
-    override fun ContentDrawScope.draw() {
-        if (pressed) drawRect(color)
-        drawContent()
-    }
 }

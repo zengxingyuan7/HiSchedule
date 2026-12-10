@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -38,37 +37,38 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.Semester
+import com.hischedule.app.ui.BrowsingState
+import com.hischedule.app.ui.DOCK_PILL_GAP
+import com.hischedule.app.ui.DOCK_PILL_ICON_SIZE
+import com.hischedule.app.ui.DOCK_PILL_LABEL_SIZE
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.CreateSemesterSheet
-import com.hischedule.app.ui.components.LIST_ROW_EXIT_MS
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.GlassDock
 import com.hischedule.app.ui.components.DockPillWidth
 import com.hischedule.app.ui.components.GlassDockSlot
-import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
-import com.hischedule.app.ui.components.WheelColumn
-import com.hischedule.app.ui.components.WheelFrame
+import com.hischedule.app.ui.components.confirm
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.design.CenteredHint
+import com.hischedule.app.ui.design.DialogNote
+import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.OnInteractionInk
@@ -76,9 +76,6 @@ import com.hischedule.app.ui.theme.Outline
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
-import java.time.YearMonth
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * 课表页（数据层仍是一「学期」一条）：按学年分组列出所有课表，点整行切换。
@@ -97,18 +94,25 @@ fun SemesterScreen(
     // 兜底当成空列表处理即可（列表本身是响应式的，读到后自然会刷新）。
     val semesters by vm.semesters.collectAsState()
     val semesterList = semesters.orEmpty()
-    val semester by vm.currentSemester.collectAsState(initial = null)
-    // 选择模式：顶栏「管理」进入。进入后行尾的「编辑」胶囊原地收成方形勾选框，
+    // 当前课表（提醒、「我的」页跟着它）与正在浏览的课表是两回事：
+    // 点一行只切换「看哪张」，回看旧学期不会把本学期的闹钟换掉。
+    val currentSemester by vm.currentSemester.collectAsState(initial = null)
+    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
+    // 选择模式：顶栏「管理」进入。进入后行尾出现方形勾选框，
     // 整行点击也从「切换课表」变成「勾 / 取消勾」——这时切课表反而是误触。
     var selecting by remember { mutableStateOf(false) }
     // 勾中的课表 id。存 id 而不是 Semester 对象：列表会因为改开学日、导入课程而刷新，
     // 勾选状态要跟着新数据走，不能停在旧快照上。
     var selected by remember { mutableStateOf(emptySet<String>()) }
-    // 行尾那颗「编辑」（课表设置）：开学日期与教学周数都在同一张玻璃面板里改（见下面的 Sheet）。
     // 新建课表的面板由 AppRoot 的玻璃宿主画，这里只持有它的引用。
+    // 开学日期、教学周数不在这里改：这一页只管「选用 / 新建 / 删除」，
+    // 那些参数统一在「我的」页里设置（见 MineScreen）。
     val glassSheet = LocalGlassSheetHost.current
     // 点「创建」时撞上已存在的学期：记下它的名字，弹卡片说明（空则表示不弹）。
     var existingSemesterName by remember { mutableStateOf<String?>(null) }
+    // 删除确认不再是「先记一份 pendingDelete 状态、组合里再画卡片」：
+    // 点「删除」那一刻直接把快照做成面板内容交给玻璃宿主（见 bottomBar 的 onClick）。
+    // 快照仍然在这一刻定死，之后列表刷新不会让面板里的数字悄悄变。
     // 课程数只在删除确认里用（卡片上不显示有几门课）。
     // 直接订阅响应式 Flow：删课、重建学期后数字立即刷新，不会停在旧值。
     val counts by vm.courseCounts.collectAsState(initial = emptyMap())
@@ -118,8 +122,6 @@ fun SemesterScreen(
     val picked = semesterList.filter { it.id in selected }
     val pickedCourseCount = picked.sumOf { counts[it.id] ?: 0 }
 
-    // 删除动画：先让这几行在原位收起，播完再真的从库里删。收起期间数据没动，行不会先弹回去。
-    var leavingIds by remember { mutableStateOf(emptySet<String>()) }
     // 上一次组合时见过的课表 id（null = 还没拿到过列表）：新增了谁靠它算。
     var knownIds by remember { mutableStateOf<Set<String>?>(null) }
     val currentIds = semesterList.map { it.id }.toSet()
@@ -127,23 +129,10 @@ fun SemesterScreen(
     // appearing = true，放到 LaunchedEffect 里再更新已经晚了一帧，行会以「已显示」
     // 的状态建好，展开动画根本不会播。
     val enteringNow = knownIds?.let { currentIds - it }.orEmpty()
-    // 登记新状态、清掉已经不存在的收起标记，都放到组合之后做（组合期不写状态）。
+    // 登记新状态放到组合之后做（组合期不写状态）。
     SideEffect {
         knownIds = currentIds
-        leavingIds = leavingIds intersect currentIds
     }
-    val scope = rememberCoroutineScope()
-
-    // 删除：先播收起动画，再落库。时长与 AnimatedListRow 的收起一致，接得上。
-    fun deleteWithAnimation(ids: List<String>) {
-        if (ids.isEmpty()) return
-        leavingIds = ids.toSet()
-        scope.launch {
-            delay(LIST_ROW_EXIT_MS.toLong())
-            vm.deleteSemesters(ids)
-        }
-    }
-
     // 把最后一张课表也删掉后，选择模式没有对象可管，顶栏还挂着「取消」很奇怪——
     // 这时自动收回来。除此之外都停在里面，方便连着再勾一张。
     LaunchedEffect(semesterList.isEmpty()) {
@@ -207,6 +196,8 @@ fun SemesterScreen(
             //
             // 不再铺一道「透明 → 页面底色」的渐变：玻璃本身就该让
             // 背后的课表行透出来，底下再垫一层实色渐变，等于把它糊回一张白卡。
+            // 平时一颗「新建」。选择模式里换成一颗「删除」：勾选期间再加课表是误触。
+            // 两个状态共用同一颗玻璃、只换图标与文字，切换时才不会出现两块玻璃叠在一起。
             GlassDockSlot {
                 val dockTint by animateColorAsState(
                     targetValue = if (selecting) MaterialTheme.colorScheme.error else InteractionInk,
@@ -241,22 +232,30 @@ fun SemesterScreen(
                             // 之后列表刷新不该让面板里的数字悄悄变。
                             val targets = picked
                             if (targets.isEmpty()) return@GlassDock
-                            glassSheet?.show { close ->
-                                DeleteSemestersSheet(
-                                    targets = targets,
-                                    isCurrentIncluded = targets.any { it.id == semester?.id },
-                                    nextName = semesterList.firstOrNull { it.id !in selected }?.name,
-                                    courseCount = pickedCourseCount,
-                                    onDismiss = close,
-                                    onConfirm = {
-                                        close()
-                                        // 删完退回普通模式：勾选的对象已经不在了，
-                                        // 留在选择模式里只会面对一串没勾的东西。
-                                        selecting = false
-                                        selected = emptySet()
-                                        deleteWithAnimation(targets.map { it.id })
-                                    },
-                                )
+                            val pending = PendingDelete(
+                                targets = targets,
+                                isCurrentIncluded = targets.any { it.id == currentSemester?.id },
+                                nextName = semesterList.firstOrNull { it.id !in selected }?.name,
+                                courseCount = pickedCourseCount,
+                            )
+                            // 下面就是拇指刚点过「删除」的位置，确认面板直接从这里升起来，
+                            // 不用再把手指挪到屏幕中段（见 ConfirmSheet 的注释）。
+                            glassSheet?.confirm(
+                                title = deleteSemestersTitle(pending),
+                                note = deleteSemestersSubtitle(pending),
+                                onConfirm = {
+                                    // 删完退回普通模式：勾选的对象已经不在了，
+                                    // 留在选择模式里只会面对一串没勾的东西。
+                                    selecting = false
+                                    selected = emptySet()
+                                    // 直接删，不再逐行播收起动画：
+                                    // 多选时几张卡同时收缩，卡片先塌成一条只剩学年标题的空卡，
+                                    // 200ms 后数据才删、空卡再突然消失；面板关闭动画、
+                                    // 勾选框退场也挤在同一段时间里，看起来又乱又掉帧。
+                                    vm.deleteSemesters(pending.targets.map { it.id })
+                                },
+                            ) {
+                                DeleteSemestersNote(pending)
                             }
                         }
                     },
@@ -273,6 +272,8 @@ fun SemesterScreen(
                         ) { isSelecting ->
                             // 图标在上、文字在下，随选择态切换；内边距已在
                             // GlassDock 里给过，这里只排竖排内容。
+                            // 尺寸读 DockMetrics 的 DOCK_PILL_*：自绘内容如果另写一套，
+                            // 这颗胶囊就是全 App 唯一一颗「图标比别人小、文字比别人大」的。
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
@@ -285,13 +286,13 @@ fun SemesterScreen(
                                     },
                                     contentDescription = null,
                                     tint = tint,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(DOCK_PILL_ICON_SIZE),
                                 )
-                                Spacer(Modifier.height(4.dp))
+                                Spacer(Modifier.height(DOCK_PILL_GAP))
                                 Text(
                                     text = if (isSelecting) "删除" else "新建",
-                                    fontSize = 14.sp,
-                                    lineHeight = 16.sp,
+                                    fontSize = DOCK_PILL_LABEL_SIZE,
+                                    lineHeight = (DOCK_PILL_LABEL_SIZE.value + 2).sp,
                                     fontWeight = FontWeight.Medium,
                                     color = tint,
                                     maxLines = 1,
@@ -304,29 +305,15 @@ fun SemesterScreen(
         },
     ) {
         if (semesterList.isEmpty()) {
-            // 空态收进一张白卡：原来是裸文字浮在浅灰底上，和下面的卡片语言断开了。
-            SettingsCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "还没有课表",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "点下方「新建」先建一张空课表，" +
-                            "课程可以手动添加，也可以在课表页从教务导入。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 19.sp,
-                    )
-                }
-            }
+            // 空态是一条短句，不是一张白卡。
+            //
+            // 白卡（SettingsCard）是「正文内容」的容器：它暗示卡里有一组可读的行，
+            // 而这里只有一个状态，卡壳比文字还重。原来卡里还写了两行说明
+            //（「点下方新建先建一张空课表，课程可以手动添加，也可以在课表页从教务导入」），
+            // 既解释了用户看得见的按钮，又把一句话拆成三件事，读起来很杂。
+            // 按设计系统，空状态统一走 HintSlot + CenteredHint：一句「还没有课表」，
+            // 动作交给底部那颗「新建」。
+            HintSlot { CenteredHint("还没有课表") }
         }
 
         val groups = semesterGroups(semesterList)
@@ -343,12 +330,12 @@ fun SemesterScreen(
                         // 删掉某一行会先看到一条没有内容的细线挂在那里。
                         AnimatedListRow(
                             appearing = item.id in enteringNow,
-                            disappearing = item.id in leavingIds,
                         ) {
                             if (index > 0) SettingsDivider()
                             SemesterRow(
                                 semester = item,
-                                isCurrent = item.id == semester?.id,
+                                isCurrent = item.id == currentSemester?.id,
+                                isBrowsing = item.id == browsing.semester?.id,
                                 selecting = selecting,
                                 isSelected = item.id in selected,
                                 onToggleSelect = {
@@ -358,18 +345,9 @@ fun SemesterScreen(
                                         selected + item.id
                                     }
                                 },
-                                onSwitch = { if (item.id != semester?.id) vm.switchSemester(item.id) },
-                                onEditSettings = {
-                                    glassSheet?.show { close ->
-                                        SemesterSettingsSheet(
-                                            semester = item,
-                                            onSave = { startDate, weeks ->
-                                                vm.updateSemesterSettings(item.id, startDate, weeks)
-                                                close()
-                                            },
-                                            onDismiss = close,
-                                        )
-                                    }
+                                // 点整行只是「看这张」：不动当前课表，也就不动提醒。
+                                onSwitch = {
+                                    if (item.id != browsing.semester?.id) vm.browseSemester(item.id)
                                 },
                             )
                         }
@@ -400,205 +378,96 @@ fun SemesterScreen(
             )
         }
     }
+
 }
 
 /**
- * 学期设置卡：一次改两件事——开学日期（年/月/日三列滚轮）和教学周数（1..[MAX_SEMESTER_WEEKS]）。
- *
- * 逐学期设而不是全局一个默认值：秋季学期常常排到 21-25 周，春季学期 20 周就够，
- * 学期之间不该互相迁就。课程数据不动——周次表达式按新周数重新求值即可。
- * 开学日期只影响「今天是第几周」的推算，同样不动课程。
+ * 删除面板的标题：单张用行上那四个字（「第1学期」），和用户刚点的那一行一字不差；
+ * 多张就把总数报出来，具体哪几张交给标题下的那行说明。
  */
-@Composable
-private fun SemesterSettingsSheet(
-    semester: Semester,
-    onSave: (startDate: LocalDate, weeks: Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val weeks = remember { (1..MAX_SEMESTER_WEEKS).toList() }
-    var pickWeeks by remember { mutableStateOf(semester.totalWeeks.coerceIn(1, MAX_SEMESTER_WEEKS)) }
-
-    // 年份范围与「创建学期」「开学日期」保持一致：当前年份前后各 10 年。
-    val baseYear = LocalDate.now().year
-    val years = remember(baseYear) { (baseYear - 10..baseYear + 10).toList() }
-    var pickYear by remember { mutableStateOf(semester.startDate.year.coerceIn(years.first(), years.last())) }
-    var pickMonth by remember { mutableStateOf(semester.startDate.monthValue) }
-    var pickDayRaw by remember { mutableStateOf(semester.startDate.dayOfMonth) }
-    // 换月后 31 号可能不存在：滚轮按当月天数截断，不回头改 state（否则会在重组里反复写值）。
-    val daysInMonth = YearMonth.of(pickYear, pickMonth).lengthOfMonth()
-    val pickDay = pickDayRaw.coerceIn(1, daysInMonth)
-    val pickDate = LocalDate.of(pickYear, pickMonth, pickDay)
-
-    GlassSheet(
-        title = "课表设置",
-        onDismiss = onDismiss,
-        confirmText = "保存",
-        onConfirm = { onSave(pickDate, pickWeeks) },
-    ) {
-        Text(
-            // 学年 + 第几学期一起给全：只写「第1学期」看不出是哪一年。
-            text = "${academicYear(semester)}学年 ${semesterLabel(semester.name)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-        )
-
-        Spacer(Modifier.height(12.dp))
-        FieldLabel("开学日期")
-        Spacer(Modifier.height(8.dp))
-        WheelFrame(itemHeight = 46.dp) {
-            WheelColumn(
-                values = years.map { "${it}年" },
-                initialIndex = years.indexOf(pickYear),
-                onSelect = { pickYear = years[it] },
-                modifier = Modifier.weight(1f),
-                itemHeight = 46.dp,
-            )
-            WheelColumn(
-                values = (1..12).map { "${it}月" },
-                initialIndex = pickMonth - 1,
-                onSelect = { pickMonth = it + 1 },
-                modifier = Modifier.weight(1f),
-                itemHeight = 46.dp,
-            )
-            // 换月后天数会变，只重建「日」这一列，不打断年、月两列。
-            key(daysInMonth) {
-                WheelColumn(
-                    values = (1..daysInMonth).map { "${it}日" },
-                    initialIndex = pickDay - 1,
-                    onSelect = { pickDayRaw = it + 1 },
-                    modifier = Modifier.weight(1f),
-                    itemHeight = 46.dp,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        FieldLabel("教学周数")
-        Spacer(Modifier.height(8.dp))
-        WheelFrame(itemHeight = 46.dp) {
-            WheelColumn(
-                values = weeks.map { "$it 周" },
-                initialIndex = pickWeeks - 1,
-                onSelect = { pickWeeks = weeks[it] },
-                modifier = Modifier.fillMaxWidth(),
-                itemHeight = 46.dp,
-            )
-        }
+private fun deleteSemestersTitle(pending: PendingDelete): String =
+    if (pending.targets.size == 1) {
+        "删除「${semesterLabel(pending.targets.first().name)}」？"
+    } else {
+        "删除 ${pending.targets.size} 张课表？"
     }
+
+/**
+ * 标题下的那行灰字：多选时只靠顶栏的数字记不住勾了哪几行，把名字列出来
+ * （超过三张折成「等 N 张」）。单张不需要——标题里已经点名了，返回 null。
+ */
+private fun deleteSemestersSubtitle(pending: PendingDelete): String? {
+    val targets = pending.targets
+    if (targets.size == 1) return null
+    return targets.take(3).joinToString("、") { it.name } +
+        if (targets.size > 3) " 等 ${targets.size} 张" else ""
 }
 
-/** 面板里的小节标题：开学日期 / 教学周数。左对齐，和下面那排滚轮同宽。 */
+/**
+ * 面板正文：连带删掉多少门课（这句是结论，用正文色）、删完当前课表会怎样。
+ *
+ * 说清「删的是哪几张」「连带删掉多少门课」「删完当前课表会怎样」三件事，
+ * 不能只写一句「确定删除吗」——多选时删错了没有回头路。
+ */
 @Composable
-private fun FieldLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        fontWeight = FontWeight.Medium,
+private fun DeleteSemestersNote(pending: PendingDelete) {
+    val single = pending.targets.size == 1
+    DialogNote(
+        text = when {
+            pending.courseCount == 0 ->
+                if (single) "这张课表下还没有课程。" else "这些课表下还没有课程。"
+            single -> "这张课表下的 ${pending.courseCount} 门课程会一并删除，且不可恢复。"
+            else -> "这些课表下的 ${pending.courseCount} 门课程会一并删除，且不可恢复。"
+        },
         color = TextPrimary,
-        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(6.dp))
+    DialogNote(
+        text = when {
+            !pending.isCurrentIncluded -> "当前课表不受影响。"
+            // 最后一张被删掉是最坏结果，用 error 提醒：这一步没有回头路。
+            pending.nextName == null -> "删完后就没有课表了，需要重新创建。"
+            single -> "这是当前课表，删除后会自动切换到「${pending.nextName}」。"
+            else -> "当前课表也在其中，删除后会自动切换到「${pending.nextName}」。"
+        },
+        color = if (pending.isCurrentIncluded && pending.nextName == null) {
+            MaterialTheme.colorScheme.error
+        } else {
+            TextSecondary
+        },
     )
 }
 
-/**
- * 删除确认面板：说清「删的是哪几张」「连带删掉多少门课」「删完当前课表会怎样」。
- *
- * 单张和多张共用一张面板：多选时只靠顶栏的数字记不住勾了哪几行，
- * 所以第一行把名字列出来（超过三张就折成「等 N 张」）。
- */
-@Composable
-private fun DeleteSemestersSheet(
-    targets: List<Semester>,
-    isCurrentIncluded: Boolean,
-    nextName: String?,
-    courseCount: Int,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val single = targets.size == 1
-    val names = targets.take(3).joinToString("、") { it.name } +
-        if (targets.size > 3) " 等 ${targets.size} 张" else ""
-
-    GlassSheet(
-        // 单张用行上那四个字（「第1学期」），和用户刚点的那一行一字不差，也不至于把标题挤成两行；
-        // 多张就把总数报出来，具体哪几张在下面一行列。
-        title = if (single) {
-            "删除「${semesterLabel(targets.first().name)}」？"
-        } else {
-            "删除 ${targets.size} 张课表？"
-        },
-        onDismiss = onDismiss,
-        confirmText = "删除",
-        cancelText = "取消",
-        confirmDestructive = true,
-        onConfirm = onConfirm,
-    ) {
-        if (!single) {
-            Text(
-                text = names,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-        }
-        Text(
-            text = when {
-                courseCount == 0 ->
-                    if (single) "这张课表下还没有课程。" else "这些课表下还没有课程。"
-                single -> "这张课表下的 $courseCount 门课程会一并删除，且不可恢复。"
-                else -> "这些课表下的 $courseCount 门课程会一并删除，且不可恢复。"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextPrimary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = when {
-                !isCurrentIncluded -> "当前课表不受影响。"
-                // 最后一张被删掉是最坏结果，用 error 提醒：这一步没有回头路。
-                nextName == null -> "删完后就没有课表了，需要重新创建。"
-                single -> "这是当前课表，删除后会自动切换到「$nextName」。"
-                else -> "当前课表也在其中，删除后会自动切换到「$nextName」。"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = if (isCurrentIncluded && nextName == null) {
-                MaterialTheme.colorScheme.error
-            } else {
-                TextSecondary
-            },
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
+/** 待确认删除的课表快照：勾选数、下一张课表名都在点「删除」那一刻定死。 */
+private data class PendingDelete(
+    val targets: List<Semester>,
+    val isCurrentIncluded: Boolean,
+    val nextName: String?,
+    val courseCount: Int,
+)
 
 /**
  * 课表行：一张按学年分组的卡里，一个学期（也就是一张课表）占一行。
  *
- * 左边两行字（学期名 + 「X月X日开学 · 共N周」），右边一颗小号玻璃胶囊「编辑」。
- * 点整行切换课表，点胶囊进课表设置。
+ * 左边两行字（学期名 + 「X月X日开学 · 共N周」），行尾平时不放东西：
+ * 点整行只切换「看哪张」（浏览），当前课表与提醒都不动。
+ * 开学日期、教学周数不在这一页改——统一到「我的」页里设置。
  *
- * 顶栏「管理」之后，那颗胶囊**原地**收成方形勾选框：尺寸、圆角、位置都跟着过渡，
- * 手不用为「改」和「勾」记两处。这时的整行点击不再切课表，而是勾 / 取消勾——
+ * 顶栏「管理」之后，行尾出现方形勾选框，整行点击也跟着从「切课表」变成「勾 / 取消勾」——
  * 选择模式下切课表是误触，且每点一行就跳走一张课表，根本没法多选。
  *
- * 当前课表的标记改成课名后面那枚小黑胶囊：比原来压在卡角的黑角块轻得多，
- * 也不会挡住描边拐角。
+ * 课名后面最多一枚胶囊：当前课表是黑底「当前」，正在查看但不是当前的是描边
+ * 「查看中」——两张课表互不干扰之后，用户需要一眼分清「看的是哪张、提醒跟的是哪张」。
  */
 @Composable
 private fun SemesterRow(
     semester: Semester,
     isCurrent: Boolean,
+    isBrowsing: Boolean,
     selecting: Boolean,
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
     onSwitch: () -> Unit,
-    onEditSettings: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -622,13 +491,18 @@ private fun SemesterRow(
                 if (isCurrent) {
                     Spacer(Modifier.width(6.dp))
                     CurrentSemesterBadge()
+                } else if (isBrowsing) {
+                    // 只在「看的是它、提醒不跟它」时出现：两张都指向同一张时只留「当前」。
+                    Spacer(Modifier.width(6.dp))
+                    BrowsingBadge()
                 }
             }
             Spacer(Modifier.height(3.dp))
             // 全宽之后日期和周数能并回一行；原来半宽卡放不下，只能拆成两行。
             Text(
-                text = "${semester.startDate.monthValue}月${semester.startDate.dayOfMonth}日开学" +
-                    " · 共${semester.totalWeeks}周",
+                text = semester.startDate?.let {
+                    "${it.monthValue}月${it.dayOfMonth}日开学 · 共${semester.totalWeeks}周"
+                } ?: "开学日未设置 · 共${semester.totalWeeks}周",
                 style = MaterialTheme.typography.bodySmall,
                 fontSize = 11.sp,
                 color = TextSecondary,
@@ -636,98 +510,46 @@ private fun SemesterRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(10.dp))
-        // 行尾这颗「编辑」是扁平的文字按钮：没有底色、没有描边，只有两个字。
-        // 一列行、每行都挂同一枚铅笔图标，扫下来只看见一排一样的物件；
-        // 写成字才读得出「点它进设置」，也不会在一屏里多出 N 个「按钮」抢视线。
-        RowAction(
-            selecting = selecting,
-            isSelected = isSelected,
-            onClick = if (selecting) onToggleSelect else onEditSettings,
-        )
+        // 行尾平时什么都不放：这一页只剩「选哪张看」，参数设置已经收到「我的」页。
+        // 选择模式下才出现一颗方形勾选框（与行同高、居中）。
+        if (selecting) {
+            Spacer(Modifier.width(10.dp))
+            RowAction(isSelected = isSelected)
+        }
     }
 }
 
 /**
- * 行尾那颗「编辑」：扁平的文字按钮 + 选择模式下的方形勾选框。
+ * 选择模式下的方形勾选框（[CheckBoxSize]）。
  *
- * 两种状态共用一块固定大小的位置（44×30），所以从「编辑」切到勾选框时，
- * 文字右边缘和方块中心落在同一处，行宽不会跳一下。
- * 勾选框是「记号」，不该看起来像能按的按钮，所以它只有描边和实心块，没有玻璃。
+ * 勾选框是「记号」，不该看起来像能按的按钮，所以它只有描边和实心块，没有玻璃；
+ * 点击交给整行——再挂一次 clickable 会在 22dp 的方框外面多出一块按压灰块，
+ * 比框本身大一圈，看着像点错了地方。
  */
 @Composable
 private fun RowAction(
-    selecting: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(7.dp)
     Box(
         modifier = Modifier
-            .size(width = RowActionWidth, height = RowActionHeight)
-            // 选择模式下这颗方块只是「记号」，点击交给整行：再挂一次 clickable 会在
-            // 26dp 的方框外面多出一块 44×30 的按压灰块，比框本身大一圈，看着像点错了地方。
-            // 去掉之后，按压反馈只剩整行那一层淡墨，也就和「点一行勾一行」对上了。
-            .then(
-                if (selecting) {
-                    Modifier
-                } else {
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button, onClick = onClick)
-                },
+            .size(CheckBoxSize)
+            .clip(shape)
+            .background(if (isSelected) CardInk else AppSurface)
+            .border(
+                width = 1.25.dp,
+                color = if (isSelected) CardInk else Outline,
+                shape = shape,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // 进/出选择模式时「编辑」两个字和方框在同一处交叉淡入：原来直接 if/else 换子项，
-        // 文字是瞬间消失、方框瞬间出现的，眼睛会看到一次闪。
-        //
-        // 两个状态都必须铺满这块 44×30 的占位再自己居中：`Crossfade` 内部是个默认
-        // `TopStart` 的 Box，尺寸取「两份内容里更宽的那个」。「编辑」比 22dp 的方框宽，
-        // 换形那 150ms 里方框会被摆在容器左上角（比正中偏左半截字宽），等文字淡完、
-        // 容器收窄到 22dp 才跳回正中——用户看到的就是「编辑变成正方形后又向右移动了一段」
-        // （2026-12-09 反馈）。铺满 + 居中之后容器尺寸恒定，方框一出现就在最终位置上。
-        Crossfade(
-            targetState = selecting,
-            animationSpec = tween(150),
-            label = "rowAction",
-        ) { isSelecting ->
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isSelecting) {
-                    val shape = RoundedCornerShape(7.dp)
-                    Box(
-                        modifier = Modifier
-                            .size(CheckBoxSize)
-                            .clip(shape)
-                            .background(if (isSelected) CardInk else AppSurface)
-                            .border(
-                                width = 1.25.dp,
-                                color = if (isSelected) CardInk else Outline,
-                                shape = shape,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = "已选择",
-                                tint = OnInteractionInk,
-                                modifier = Modifier.size(CheckIconSize),
-                            )
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "编辑",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = CardInk,
-                        maxLines = 1,
-                    )
-                }
-            }
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "已选择",
+                tint = OnInteractionInk,
+                modifier = Modifier.size(CheckIconSize),
+            )
         }
     }
 }
@@ -757,13 +579,35 @@ private fun CurrentSemesterBadge() {
 /** 行最小高度：16sp 标题 + 11sp 副信息 + 上下各 12dp，够两行字站稳。 */
 private val SemesterRowMinHeight = 62.dp
 
+/**
+ * 「查看中」小标：描边胶囊，比黑底「当前」轻一档。
+ *
+ * 它说明的是「课表页现在画的是这张」，和「当前」（提醒跟着它）是两件事；
+ * 底色不实心，免得一行里两枚黑胶囊抢视线。
+ */
+@Composable
+private fun BrowsingBadge() {
+    Box(
+        modifier = Modifier
+            .height(18.dp)
+            .clip(RoundedCornerShape(percent = 50))
+            .border(1.dp, Outline, RoundedCornerShape(percent = 50))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = "查看中",
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = TextSecondary,
+        )
+    }
+}
+
 /** 卡片里的重色：标题、「当前」标记、勾选框实心块共用，和全局 ink 同值。 */
 private val CardInk: Color
     @Composable get() = InteractionInk
 
-/** 行尾动作的固定占位：「编辑」两个字和勾选框都落在这块地方，切换时不跳。 */
-private val RowActionWidth = 44.dp
-private val RowActionHeight = 30.dp
 
 /**
  * 选择模式下的方形勾选框：比占位小一圈（30 → 22）。
@@ -795,7 +639,7 @@ private fun semesterGroups(semesters: List<Semester>): List<Pair<String, List<Se
         map.getOrPut(academicYear(item)) { mutableListOf() }.add(item)
     }
     return map.map { (year, list) ->
-        year to list.sortedWith(compareBy({ termIndex(it) }, { it.startDate }))
+        year to list.sortedWith(compareBy({ termIndex(it) }, { it.startDate ?: LocalDate.MAX }))
     }
 }
 
@@ -807,15 +651,17 @@ private fun termIndex(semester: Semester): Int {
             else -> 1
         }
     }
-    return if (semester.startDate.monthValue >= 8) 1 else 2
+    // 名字里认不出来时退回开学月份；开学日未知就按「第 1 学期」排（8 月后开学的惯例）。
+    return if ((semester.startDate?.monthValue ?: 9) >= 8) 1 else 2
 }
 
 private fun academicYear(semester: Semester): String {
     Regex("(\\d{4})\\s*[-–—]\\s*(\\d{4})").find(semester.name)?.let {
         return "${it.groupValues[1]}-${it.groupValues[2]}"
     }
-    val year = semester.startDate.year
-    val start = if (semester.startDate.monthValue >= 8) year else year - 1
+    // 名字里没有学年区间时按开学日推；开学日也未知就落到今年，纯属分组用的兜底。
+    val year = semester.startDate?.year ?: LocalDate.now().year
+    val start = if ((semester.startDate?.monthValue ?: 9) >= 8) year else year - 1
     return "$start-${start + 1}"
 }
 

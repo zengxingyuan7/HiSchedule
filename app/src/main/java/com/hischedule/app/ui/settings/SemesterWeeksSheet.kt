@@ -1,25 +1,12 @@
 package com.hischedule.app.ui.settings
 
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.Semester
-import com.hischedule.app.ui.components.GlassSheet
-import com.hischedule.app.ui.components.WheelColumn
-import com.hischedule.app.ui.components.WheelFrame
-import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.components.WheelPickerSheet
+import com.hischedule.app.ui.components.WheelSpec
 
 /**
  * 教学周数：单列滚轮选 1..[MAX_SEMESTER_WEEKS]，确定后写回当前课表。
@@ -36,42 +23,19 @@ fun SemesterWeeksSheet(
     onConfirm: (Int) -> Unit,
 ) {
     val weeks = remember { (1..MAX_SEMESTER_WEEKS).toList() }
-    var pick by remember {
-        mutableStateOf((semester?.totalWeeks ?: 20).coerceIn(1, MAX_SEMESTER_WEEKS))
-    }
+    val current = (semester?.totalWeeks ?: 20).coerceIn(1, MAX_SEMESTER_WEEKS)
 
-    GlassSheet(
+    WheelPickerSheet(
         title = "教学周数",
+        // 「数据保留」不能省——否则用户会以为改小周数会删课。
+        // 13sp 下这句一行放得下，不会把滚轮往下挤。
+        note = "调小后超出范围的课暂不显示，数据保留",
+        columns = listOf(
+            WheelSpec(values = weeks.map { "${it}周" }, initialIndex = weeks.indexOf(current)),
+        ),
+        // 单列收窄到 64dp，否则一列滚轮横铺整张卡，像一根空管子。
+        padH = 64.dp,
         onDismiss = onClose,
-        onConfirm = { onConfirm(pick) },
-    ) {
-        Text(
-            // 压成一行：面板里说明文字换行会把滚轮往下挤，滚轮才是这里的主体。
-            // 「数据保留」不能省——否则用户会以为改小周数会删课。
-            text = "调小后超出范围的课暂不显示，数据保留",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(6.dp))
-
-        WheelFrame(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 64.dp),
-            itemHeight = 52.dp,
-        ) {
-            WheelColumn(
-                values = weeks.map { "${it}周" },
-                initialIndex = weeks.indexOf(pick),
-                onSelect = { pick = weeks[it] },
-                modifier = Modifier.fillMaxWidth(),
-                itemHeight = 52.dp,
-                centerStyle = MaterialTheme.typography.titleLarge,
-                sideStyle = MaterialTheme.typography.bodyLarge,
-            )
-        }
-    }
+        onConfirm = { onConfirm(weeks[it[0]]) },
+    )
 }

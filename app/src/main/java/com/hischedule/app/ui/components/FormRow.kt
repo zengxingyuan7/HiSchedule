@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -94,16 +95,22 @@ fun InlineTextField(
     imeAction: ImeAction = ImeAction.Next,
     // 输入文字色：默认次级灰，和右侧那列「已填内容」同一档。
     valueColor: Color = TextSecondary,
+    // 密码这类要遮起来的内容：传 PasswordVisualTransformation()。
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    // 还没轮到填的时候（例：验证码没发出去之前）压成更浅的一档，且不可编辑。
+    enabled: Boolean = true,
 ) {
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
+        enabled = enabled,
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyMedium.copy(
-            color = valueColor,
+            color = if (enabled) valueColor else valueColor.copy(alpha = 0.4f),
             textAlign = TextAlign.End,
         ),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        visualTransformation = visualTransformation,
         // 光标统一用 App 区别色蓝（和搜索框、地址栏一致），不用主题黑。
         cursorBrush = SolidColor(Accent),
         modifier = modifier,

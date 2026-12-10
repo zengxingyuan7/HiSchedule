@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,13 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.ViewWeek
-import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -62,6 +64,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -75,18 +78,22 @@ import com.kyant.backdrop.catalog.components.LiquidBottomTabs
 import com.kyant.backdrop.catalog.components.LocalLiquidBottomTabDropLayer
 import com.hischedule.app.scraper.ImportScreen
 import com.hischedule.app.scraper.JwSchool
+import com.hischedule.app.scraper.NativeImportScreen
 import com.hischedule.app.scraper.SchoolPickerScreen
-import com.hischedule.app.scraper.SchoolSearchScreen
+import com.hischedule.app.ui.components.CreateSemesterSheet
 import com.hischedule.app.ui.components.GlassSheetHost
 import com.hischedule.app.ui.components.AppDialogOverlay
 import com.hischedule.app.ui.components.GlassSheetOverlay
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.LocalGlassRecordingSuppressed
-import com.hischedule.app.ui.components.AppConfirmDialog
+import com.hischedule.app.ui.components.GlassRecordingOverride
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.semester.SemesterScreen
 import com.hischedule.app.ui.settings.AboutScreen
 import com.hischedule.app.ui.settings.ChangelogScreen
+import com.hischedule.app.ui.settings.LicenseDoc
+import com.hischedule.app.ui.settings.LicenseScreen
+import com.hischedule.app.ui.settings.LicenseTextScreen
 import com.hischedule.app.ui.settings.NotificationSettingsScreen
 import com.hischedule.app.ui.settings.TimetableSettingsScreen
 import com.hischedule.app.ui.settings.MineScreen
@@ -94,7 +101,8 @@ import com.hischedule.app.ui.settings.SemesterWeeksSheet
 import com.hischedule.app.ui.settings.StartDateSheet
 import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.DockInk
-import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.theme.AppSurface
+import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.week.WeekScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -102,8 +110,9 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 /** 二级页导航栈的根：本身不画任何东西，tab 页面由常驻容器负责。 */
 private const val ROUTE_TABS = "tabs"
 private const val ROUTE_IMPORT = "import"
+/** 旧网页登录页：已适配学校走原生登录，这里只当「协议变天」时的兼容入口。 */
+private const val ROUTE_IMPORT_WEB = "importWeb"
 private const val ROUTE_SCHOOL_PICKER = "schoolPicker"
-private const val ROUTE_SCHOOL_SEARCH = "schoolSearch"
 private const val ROUTE_SEMESTERS = "semesters"
 private const val ROUTE_NOTIFICATIONS = "notifications"
 private const val ROUTE_TIMETABLE = "timetableSettings"
@@ -111,6 +120,10 @@ private const val ROUTE_ADD_COURSE = "addCourse"
 private const val ROUTE_COURSE_EDITOR = "courseEditor/{courseId}"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_CHANGELOG = "changelog"
+private const val ROUTE_LICENSES = "licenses"
+
+/** 许可证正文页：只带一个许可标识（gpl-3.0 / apache-2.0 / mit），正文从 assets 读。 */
+private const val ROUTE_LICENSE_TEXT = "license/{doc}"
 
 /** tab 序号。 */
 private const val TAB_WEEK = 0
@@ -135,6 +148,15 @@ private const val SUB_PAGE_DURATION = 320
  * 让得太多会变成两页并排，反而像翻页器。
  */
 private const val TAB_PARALLAX = 0.22f
+
+/**
+ * JSON 导入允许读进内存的最大字节数：4 MB。
+ *
+ * 课表备份是几十 KB 的文本。文件选择器的筛选条件是 `application/octet-stream`（有些
+ * 文件管理器会把 .json 标成它），用户完全可能选到一个视频或安装包；`readBytes()`
+ * 会把它整个吞进堆里，几十 MB 足够让低端机上直接 OOM。先看大小，超了就不读。
+ */
+private const val MAX_SCHEDULE_JSON_BYTES = 4L * 1024 * 1024
 
 
 /** 修改课程：只带 id 过去，编辑页自己从课程流里取当前值。 */
@@ -211,15 +233,12 @@ fun AppRoot(vm: ScheduleViewModel) {
     // 压在底下——tab 高亮正常，内容却看不见。
     var warmingTab by remember { mutableIntStateOf(tabIndex) }
 
-    // 空课表导入完要提醒一次开学日期：
-    // 教务页面只有「第几周」，没有具体日期，落库的开学日是解析时按「第一学期 9 月 1 日 /
-    // 第二学期 2 月 1 日」推出来的。只要和真实开学日差一天，课表里每一周的日期都会跟着偏。
-    // 只在「导入前课表是空的」这一种情况下问，老用户重新导一次课不再被打扰。
-    var importStartedEmpty by remember { mutableStateOf(false) }
-    var askStartDate by remember { mutableStateOf(false) }
     // 学校选择页选中的学校：选学校传该校（导入页不显示地址栏），自定义传 null（保留地址栏）。
     var importSchool by remember { mutableStateOf<JwSchool?>(null) }
-    val semester by vm.currentSemester.collectAsState(initial = null)
+    // 「我的」页那几项（开学日、周数）和加课入口都跟着正在浏览的那张课表：
+    // 回看旧学期时，开学日/周数显示与修改、手动添课都落进眼前这张旧课表。
+    // （提醒仍只认全自动判定的当前课表，不经过这里。）
+    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
     // 切 tab 只写两个状态：选中的 Int + 需要组合的 tab 集合。两者在一次事件里改完，
     // 同一帧就生效，点下去不会出现「先空白一帧再出现内容」。
     // 启动时预热的那一页不要收回 parked：alpha=0 的层在静止时不重绘，没有持续成本，
@@ -236,11 +255,30 @@ fun AppRoot(vm: ScheduleViewModel) {
     }
 
     val snackbarState = remember { SnackbarHostState() }
-    // 按事件逐条收集，不再用 collectAsState：后者按值比较，同样文案连发两次时
-    // 第二次不会重组，提示就被吞了。每条消息各自 launch，后一条自然替换前一条。
+    // 按事件逐条收集，不用 collectAsState：后者按值比较，同样文案连发两次时
+    // 第二次不会重组，提示就被吞了。
+    //
+    // **新提示顶掉旧的，不排队。** `SnackbarHostState.showSnackbar` 内部是一把 mutex：
+    // 上一条不结束，下一条只能等着。原来每条消息各 launch 一个协程，看着像「后一条
+    // 替换前一条」，实际是排成一队——连着触发三次，最后一条要等前两条各走满 4 秒才出现，
+    // 那时人早就离开这个页面了，提示等于白弹。
+    // 所以这里每次新消息进来先掐掉上一条（cancel + dismiss 两个都要：cancel 让协程退出，
+    // dismiss 让宿主立刻放下当前胶囊，不用等它走完时长），再显示新的，屏幕上永远只有一条。
+    //
+    // 唯一的例外是同一条文案还在显示：连点同一个按钮时重放没有新信息，
+    // 只会让胶囊闪一下，直接忽略。`currentSnackbarData != null` 这个判断不能省——
+    // 上一条自然走完后 showing 里仍留着旧文案，那时再发同一句必须照常显示。
     LaunchedEffect(Unit) {
+        var showing: Pair<String, Job>? = null
         vm.messages.collect { text ->
-            launch { snackbarState.showSnackbar(text) }
+            if (showing?.first == text && snackbarState.currentSnackbarData != null) {
+                return@collect
+            }
+            showing?.second?.cancel()
+            snackbarState.currentSnackbarData?.dismiss()
+            // 存 Job 而不是裸 launch：下一次进来要取消的是「这一条的计时」，
+            // 不是整个收集循环（这个循环要跟着 App 活到底）。
+            showing = text to launch { snackbarState.showSnackbar(text) }
         }
     }
 
@@ -258,6 +296,15 @@ fun AppRoot(vm: ScheduleViewModel) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         uiScope.launch {
+            // 先看大小再读：选到视频 / 安装包时没必要把它整个吞进内存（见 MAX_SCHEDULE_JSON_BYTES）。
+            // 拿不到长度（部分 provider 返回 UNKNOWN_LENGTH 或直接抛）就跳过这一步，照常读。
+            val size = runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+            }.getOrNull()
+            if (size != null && size > MAX_SCHEDULE_JSON_BYTES) {
+                vm.postMessage("导入失败：文件太大，不像课表备份")
+                return@launch
+            }
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     stream.readBytes().toString(Charsets.UTF_8)
@@ -269,10 +316,9 @@ fun AppRoot(vm: ScheduleViewModel) {
             }
         }
     }
-    // 「教务导课」：和空课表提示卡同一个入口，先记下这次导入之前有没有课，
-    // 导入完成后据此决定要不要问开学日期。
+    // 「教务导课」入口。导入完直接落回周课表——开学日不用再问：
+    // 课表是从校历取的（第 1 周周一就是真实开学日），已经有真数据了。
     val openSchoolImport: () -> Unit = {
-        importStartedEmpty = vm.courses.value.isEmpty()
         navController.navigate(ROUTE_SCHOOL_PICKER)
     }
 
@@ -340,12 +386,16 @@ fun AppRoot(vm: ScheduleViewModel) {
     }
     val glassBackdropColor = AppBackground
     // 某一页要求「别录我」时（导课页里是 WebView，见 LocalGlassRecordingSuppressed），
-    // 录制层只留那层底色：dock 这时是收起的、面板也不会从这页打开，看不出差别，
-    // 但 WebView 不再被重录进 GraphicsLayer —— 部分机型上那正是「进网页就不停闪屏」的来源。
+    // 录制层只留那层底色：dock 这时是收起的、那一页的玻璃控件都走空采样（emptyBackdrop），
+    // 看不出差别，但 WebView 不再被重录进 GraphicsLayer —— 部分机型上那正是「进网页就不停闪屏」的来源。
     val glassRecordingSuppressed = remember { mutableStateOf(false) }
     val glassBackdrop = rememberLayerBackdrop {
         drawRect(glassBackdropColor)
-        if (!glassSkipContent.value && !glassRecordingSuppressed.value) drawContent()
+        // 网页导课页平时不录 WebView（会撕裂闪屏）；只有它的学期面板打开时才临时恢复，
+        // 让两页的面板共用同一套真采样玻璃（见 HostedTermSyncSheet）。
+        if (!glassSkipContent.value &&
+            (!glassRecordingSuppressed.value || GlassRecordingOverride.active)
+        ) drawContent()
     }
 
     // 整个 App 自己在最底下铺一层 AppBackground。
@@ -389,20 +439,31 @@ fun AppRoot(vm: ScheduleViewModel) {
                                 else Modifier.padding(bottom = 104.dp),
                             ),
                         ) { data ->
-                            // 纯文字轻提示：不画卡片、不加底色和阴影，只留一行居中的灰字。
-                            // 保留 SnackbarHost 只是复用它的显示时长和队列，视觉上尽量不打扰页面。
+                            // 轻提示：底部居中的白色胶囊 + 深色字。
+                            // 以前是一行无底灰字，压在白色课表上又轻又飘；胶囊沿用页面卡片
+                            // 同一套圆角与柔和阴影，深浅色主题各自有底色，任何页面都读得清。
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 32.dp, vertical = 8.dp),
+                                    .padding(horizontal = 24.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = data.visuals.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary,
-                                    textAlign = TextAlign.Center,
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = AppSurface,
+                                    shadowElevation = 10.dp,
+                                ) {
+                                    Text(
+                                        text = data.visuals.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                        textAlign = TextAlign.Center,
+                                        // 一句话的事，最多两行；再长就省略，别让胶囊长成一块板。
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                                    )
+                                }
                             }
                         }
                     },
@@ -428,14 +489,30 @@ fun AppRoot(vm: ScheduleViewModel) {
                             week = {
                                 WeekScreen(
                                     vm = vm,
-                                    onOpenSemester = { navController.navigate(ROUTE_SEMESTERS) },
                                     onEditCourse = { course ->
                                         navController.navigate(courseEditorRoute(course.id))
                                     },
                                     // 顶栏右侧「+」的三个入口：导航和导入起点状态留在 AppRoot，
                                     // 课表页只负责把菜单摆出来、把点击转回来。
                                     onOpenSchoolImport = openSchoolImport,
-                                    onOpenAddCourse = { navController.navigate(ROUTE_ADD_COURSE) },
+                                    // 还没有课表时先建一张：手动添课必须有学期可落（外键），
+                                    // 但不能替他猜一个学期——让用户自己选学年、学期和开学日。
+                                    onOpenAddCourse = {
+                                        if (browsing.semester == null) {
+                                            glassSheet.show { close ->
+                                                CreateSemesterSheet(
+                                                    onCreate = { name, startDate ->
+                                                        close()
+                                                        vm.addSemester(name, startDate)
+                                                        navController.navigate(ROUTE_ADD_COURSE)
+                                                    },
+                                                    onDismiss = close,
+                                                )
+                                            }
+                                        } else {
+                                            navController.navigate(ROUTE_ADD_COURSE)
+                                        }
+                                    },
                                     onImportJson = {
                                         importJsonLauncher.launch(
                                             arrayOf("application/json", "text/plain", "application/octet-stream"),
@@ -452,7 +529,8 @@ fun AppRoot(vm: ScheduleViewModel) {
                                     onOpenStartDate = {
                                         glassSheet.show { close ->
                                             StartDateSheet(
-                                                semester = semester,
+                                                // 和「我的」页那三行同一个口径：给正在看的那张课表改开学日。
+                                                semester = browsing.semester,
                                                 onClose = close,
                                                 onConfirm = {
                                                     vm.setStartDate(it)
@@ -464,7 +542,8 @@ fun AppRoot(vm: ScheduleViewModel) {
                                     onOpenWeeks = {
                                         glassSheet.show { close ->
                                             SemesterWeeksSheet(
-                                                semester = semester,
+                                                // 同上：周数也改正在查看的那张。
+                                                semester = browsing.semester,
                                                 onClose = close,
                                                 onConfirm = {
                                                     vm.setTotalWeeks(it)
@@ -530,23 +609,6 @@ fun AppRoot(vm: ScheduleViewModel) {
                         subPage(ROUTE_SCHOOL_PICKER) {
                             SchoolPickerScreen(
                                 onBack = { navController.popBackStack() },
-                                // 搜索独立成子页：返回时回到学校列表，搜索框不挤占入口页。
-                                onSearch = { navController.navigate(ROUTE_SCHOOL_SEARCH) },
-                                // 选学校：导入页收起地址栏，直接进入该校教务页。
-                                onPickSchool = { picked ->
-                                    importSchool = picked
-                                    navController.navigate(ROUTE_IMPORT)
-                                },
-                                // 自定义入口传 null：导入页保留地址栏、WebView 停在空白页，由用户自己输。
-                                onCustom = {
-                                    importSchool = null
-                                    navController.navigate(ROUTE_IMPORT)
-                                },
-                            )
-                        }
-                        subPage(ROUTE_SCHOOL_SEARCH) {
-                            SchoolSearchScreen(
-                                onBack = { navController.popBackStack() },
                                 onPickSchool = { picked ->
                                     importSchool = picked
                                     navController.navigate(ROUTE_IMPORT)
@@ -554,18 +616,52 @@ fun AppRoot(vm: ScheduleViewModel) {
                             )
                         }
                         subPage(ROUTE_IMPORT) {
+                            // 导入完成直接落到周课表：清空二级页栈。tab 内容本来就常驻，
+                            // 不用再导航一次，也就不会出现导入页「复活」的问题。
+                            // 不再追问开学日期：校历已经给出第 1 周周一，落库的就是真值。
+                            val afterImport = {
+                                navController.popBackStack(ROUTE_TABS, inclusive = false)
+                                selectTab(TAB_WEEK)
+                            }
+                            val picked = importSchool
+                            if (picked != null && picked.native != null) {
+                                // 已适配学校：原生登录（账密 + 企业微信动态码），页面上没有 WebView。
+                                NativeImportScreen(
+                                    vm = vm,
+                                    school = picked,
+                                    onBack = { navController.popBackStack() },
+                                    onImported = { afterImport() },
+                                    // 兼容入口：协议被学校改掉时退回网页登录。
+                                    // 传进来的是「按当前通道换过地址」的那份学校配置——
+                                    // 校外连不上校内的 jw 地址，网页通路得开微门户那份。
+                                    onOpenWeb = { web ->
+                                        importSchool = web
+                                        navController.navigate(ROUTE_IMPORT_WEB)
+                                    },
+                                )
+                            } else {
+                                // 没登记原生通道的学校（现在没有这种学校，留着兜底）：
+                                // 只能走网页登录。
+                                ImportScreen(
+                                    vm = vm,
+                                    school = picked,
+                                    onBack = { navController.popBackStack() },
+                                    onImported = { afterImport() },
+                                )
+                            }
+                        }
+                        subPage(ROUTE_IMPORT_WEB) {
+                            // 这条路由只有一个来源：「⋯ → 用网页登录」。
+                            // 用户点了「网页」，就该看见真网页并在上面自己登录，
+                            // 所以 revealWeb = true —— 不藏在遮罩后面，也不弹原生登录卡。
                             ImportScreen(
                                 vm = vm,
                                 school = importSchool,
+                                revealWeb = true,
                                 onBack = { navController.popBackStack() },
-                                // 导入完成直接落到周课表：清空二级页栈。tab 内容本来就常驻，
-                                // 不用再导航一次，也就不会出现导入页「复活」的问题。
                                 onImported = {
                                     navController.popBackStack(ROUTE_TABS, inclusive = false)
                                     selectTab(TAB_WEEK)
-                                    // 空课表刚接上课：周历日期还是一次推算值，落地就问一句。
-                                    if (importStartedEmpty) askStartDate = true
-                                    importStartedEmpty = false
                                 },
                             )
                         }
@@ -595,10 +691,29 @@ fun AppRoot(vm: ScheduleViewModel) {
                                 vm = vm,
                                 onBack = { navController.popBackStack() },
                                 onOpenChangelog = { navController.navigate(ROUTE_CHANGELOG) },
+                                onOpenLicenses = { navController.navigate(ROUTE_LICENSES) },
                             )
                         }
                         subPage(ROUTE_CHANGELOG) {
                             ChangelogScreen(onBack = { navController.popBackStack() })
+                        }
+                        subPage(ROUTE_LICENSES) {
+                            LicenseScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenText = { doc ->
+                                    navController.navigate("license/${doc.key}")
+                                },
+                            )
+                        }
+                        // 正文页带参数，走裸 composable 再自己套 SubPage：
+                        // subPage() 只接受无参路由。
+                        composable(ROUTE_LICENSE_TEXT) { entry ->
+                            SubPage {
+                                LicenseTextScreen(
+                                    doc = LicenseDoc.fromKey(entry.arguments?.getString("doc")),
+                                    onBack = { navController.popBackStack() },
+                                )
+                            }
                         }
                     }
                 }
@@ -675,48 +790,9 @@ fun AppRoot(vm: ScheduleViewModel) {
         // 它不再是独立 Dialog 窗口——那样拿不到真实 backdrop，玻璃会比面板透得多。
         AppDialogOverlay(backdrop = glassBackdrop)
 
-        // 空课表导入后的开学日期提醒。放在 dock 外面的一层，盖住整个页面；
-        // 两个按钮都只是关掉它，不写任何数据——日期对不对由用户自己决定。
-        // 全 App 的提示都用同一张卡（AppConfirmDialog），不再单独维护一种对话框样式。
-        val promptedStartDate = semester?.startDate
-        if (askStartDate && promptedStartDate != null) {
-            AppConfirmDialog(
-                title = "开学日期对一下",
-                icon = Icons.Outlined.DateRange,
-                onDismiss = { askStartDate = false },
-                primaryLabel = "去修改",
-                onPrimary = {
-                    askStartDate = false
-                    glassSheet.show { close ->
-                        StartDateSheet(
-                            semester = semester,
-                            onClose = close,
-                            onConfirm = {
-                                vm.setStartDate(it)
-                                close()
-                            },
-                        )
-                    }
-                },
-                secondaryLabel = "不用了",
-                onSecondary = { askStartDate = false },
-            ) {
-                Text(
-                    text = "教务页面只有周次、没有具体日期，导入时按第 1 周的周一 = " +
-                        "${promptedStartDate.monthValue}月${promptedStartDate.dayOfMonth}日 推算。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "如果和实际开学日差几天，课表里每一周的日期都会跟着偏，趁现在改最省事。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
+        // 这里原来还有一张「开学日期对一下」的提醒卡（教务导完、课表本来是空的就问一句）。
+        // 已删除：现在导课的开学日取自校历第 1 周，落库的就是真值，再问一遍只是打扰。
+        // 需要改日期的人在「课表管理」里自己改。
     }
 }
 
@@ -805,6 +881,17 @@ private fun Modifier.parked(): Modifier = layout { measurable, constraints ->
     layout(0, 0) { }
 }
 
+/**
+ * dock tab 里「图标 + 文字」两行的尺码。**只属于这颗 tab**，别和 DockMetrics 的
+ * `DOCK_PILL_*`（贴底胶囊的 24dp / 10sp）合并：tab 在 48dp 内高里既定的一档就是这套，
+ * 用户 2026-12-10 明确要求「tab 不要改，还原」。
+ */
+private val TAB_ITEM_ICON_SIZE = 21.dp
+private val TAB_ITEM_LABEL_SIZE = 9.sp
+
+/** 图标与文字的间距。 */
+private val TAB_ITEM_GAP = 2.dp
+
 @Composable
 private fun NavIcon(
     outlinedIcon: ImageVector,
@@ -814,21 +901,23 @@ private fun NavIcon(
     // 两份 content 会被画两遍：外层是常态描边黑，内层是只在水滴里可见的采样层。
     // 采样层整层被 tint 成纯黑，所以填充图标只需换形态，颜色交给组件处理。
     val icon = if (LocalLiquidBottomTabDropLayer.current) filledIcon else outlinedIcon
+    // dock tab 的尺码与贴底胶囊的 DOCK_PILL_* **有意分开**：2026-12-10 用户要求
+    // 「tab 不要改、还原」，改回 21dp + 9sp 之后不要再把这组并进 DockMetrics。
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(TAB_ITEM_GAP),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(TAB_ITEM_ICON_SIZE),
             tint = DockInk,
         )
         Text(
             text = label,
             style = TextStyle(
-                fontSize = 9.sp,
-                lineHeight = 10.sp,
+                fontSize = TAB_ITEM_LABEL_SIZE,
+                lineHeight = (TAB_ITEM_LABEL_SIZE.value + 1).sp,
                 fontWeight = FontWeight.Medium,
             ),
             color = DockInk,
