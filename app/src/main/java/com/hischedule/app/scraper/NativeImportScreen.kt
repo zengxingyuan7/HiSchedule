@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.domain.CourseMergePreview
 import com.hischedule.app.ui.components.AppConfirmDialog
+import com.hischedule.app.ui.components.ConfirmDialog
 import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.PopupMenuItem
@@ -260,8 +263,8 @@ fun NativeImportScreen(
     // 这一轮输入里用户是否真的敲过字：没敲过就列全部账号，敲过才按输入筛。
     // 少了这一层，一聚焦就只剩「当前账号」那一行（框里本来就填着它），像列表坏了。
     var typedSinceFocus by remember { mutableStateOf(false) }
-    // 已经点过一次 × 的那一条账号：行尾换成红字，再点才真删。
-    var pendingRemove by remember { mutableStateOf<String?>(null) }
+    // 已经点过一次 × 的那一条账号：交给居中确认弹窗回答「删不删」。
+    var removeTarget by remember { mutableStateOf<JwAccount?>(null) }
     var showMore by remember { mutableStateOf(false) }
 
     fun defaultSelection(list: List<JwTermSync.Found>): Set<String> {
@@ -648,7 +651,6 @@ fun NativeImportScreen(
         JwTicketStore.clear(context, channel.casLoginUrl, accountUser)
         val left = JwAccountStore.list(context)
         accounts = left
-        pendingRemove = null
         if (accountUser == user) {
             val next = left.firstOrNull()
             user = next?.user.orEmpty()
@@ -738,6 +740,14 @@ fun NativeImportScreen(
     }
 
     ScrollPage(
+        // 输入状态下**点页面任何空白处就退出输入**：候选是「从学号那一行长出来的」，
+        // 点到别处说明这一轮挑人结束了，列表不该一直挂在那儿。
+        // 用 detectTapGestures 而不是给整页加一层 clickable：后者会在页面语义树里挂一个
+        // 巨大的可点节点（无障碍读出「按钮」），点空白还什么都不该发生。
+        // 子元素（行、按钮）自己消费掉的触摸不会传到这里，所以点行、点 × 不受影响。
+        modifier = Modifier.pointerInput(idFocused) {
+            if (idFocused) detectTapGestures(onTap = { dismissKeyboard() })
+        },
         topBar = {
             // 顶栏只留一个「⋯」：原来右上角常驻「网页」两个字，协议正常时它是一条死路，
             // 却长在主操作位上，看起来像导课必须先选一种登录方式。
@@ -934,18 +944,13 @@ fun NativeImportScreen(
                         // 从这一下开始才算「筛」：聚焦时框里本来就填着当前账号，
                         // 一聚焦就按它筛，候选会只剩那一行。
                         typedSinceFocus = true
-                        // 换了字就把「确认删除」撤掉：那个红字是针对某一条的。
-                        pendingRemove = null
                     },
                     modifier = Modifier
                         .weight(1f)
                         // 候选只在输入状态下出现：按进来就列，点别处就收。
                         .onFocusChanged { state ->
                             idFocused = state.isFocused
-                            if (!state.isFocused) {
-                                typedSinceFocus = false
-                                pendingRemove = null
-                            }
+                            if (!state.isFocused) typedSinceFocus = false
                         },
                     keyboardType = KeyboardType.Number,
                 )
@@ -971,15 +976,16 @@ fun NativeImportScreen(
                                 // 有备注名时主行写备注、副行写学号；没有的话只写学号。
                                 title = account.displayName,
                                 subtitle = account.user.takeIf { account.label.isNotBlank() },
-                                current = account.user == user,
                             )
                         },
                         onPick = { switchAccount(it) },
-                        // 第一步只上红字，第二步才真删：密码删了要重新找人要验证码。
+                        // × 只负责「点的是谁」，删不删由下面的居中弹窗回答：
+                        // 删账号会把这个人的票据一起清掉，值得多看一眼再点头。
                         onRemove = { id ->
-                            if (pendingRemove == id) removeAccount(id) else pendingRemove = id
+                            // 先收键盘：居中弹窗按窗口坐标摆，输入法留着会把它顶偏。
+                            keyboard?.hide()
+                            removeTarget = accounts.firstOrNull { it.user == id }
                         },
-                        pendingRemoveId = pendingRemove,
                     )
                 }
             }
@@ -1137,6 +1143,25 @@ fun NativeImportScreen(
         onClosed = { sheetOpen = false },
         onConfirm = { startImport() },
     )
+
+    // ------------------------------------------------------------ 删账号确认
+    // 行尾那枚红 × 只表示「我要删这一条」，真正删不删在这里回答：
+    // 居中弹窗（AppConfirmDialog）而不是贴底面板——× 在屏幕上半部分的学号行里，
+    // 确认键跟着回到中段，手指不用跨越整个屏幕。这也是删时段那套分工的同一条。
+    //
+    // 弹窗出现前只收键盘、不清焦点：清焦点会把候选列表一起收掉，删完想接着删第二个
+    // 还得回学号框重新点一下。
+    removeTarget?.let { target ->
+        ConfirmDialog(
+            title = "删除账号",
+            note = "删除后要重新登录才能导这个账号的课",
+            onConfirm = {
+                removeAccount(target.user)
+                removeTarget = null
+            },
+            onDismiss = { removeTarget = null },
+        )
+    }
 
     // ------------------------------------------------------------ 导入确认
     // 原来点「导入」就直接覆盖写库，用户看不到会动多少、也拦不住。
