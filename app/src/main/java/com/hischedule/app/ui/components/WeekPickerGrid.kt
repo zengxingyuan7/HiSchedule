@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,8 +56,8 @@ import kotlin.math.roundToInt
  *
  * 格子是正圆：一周一颗，符合日历的直觉，也和上方那一行文字动作读成一套。
  *
- * **7 列**是量出来的：面板内容宽约 340dp，5 列时一颗圆直径 60dp，摊在眼前像一排扣子；
- * 7 列约 42dp，20 周从 4 行收成 3 行，面板也不用滚。
+ * **5 列、直径 54dp、间隙 8dp**：圆不再撑满列宽，否则「圆多大」被面板宽度决定——5 列 60dp
+ * 像一排扣子，7 列 42dp 又太小。定尺后整块网格居中，左右各留约 19dp。
  *
  * 两种画法（[WeekPickStyle]），按「一次能选几周」分工，不是审美偏好：
  * - [WeekPickStyle.Solid]：单选（选择周次）。全场只有一颗实心圆，面积小、信号最强，
@@ -81,7 +80,7 @@ import kotlin.math.roundToInt
  *
  * @param style 选中态画法，默认单选用的 [WeekPickStyle.Solid]；多选面板显式传
  *   [WeekPickStyle.Ring]，别的调用点不要跟着改。
- * @param columns 每行格数，默认 7；最后一行不满时用等宽空位补齐，上面几行的列才不会错位。
+ * @param columns 每行格数，默认 5；最后一行不满时用等宽空位补齐，上面几行的列才不会错位。
  * @param currentWeek 本周周次，null 表示还没读出学期，此时不画任何标识。
  */
 @Composable
@@ -90,24 +89,35 @@ fun WeekPickerGrid(
     isSelected: (Int) -> Boolean,
     onPick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    columns: Int = 7,
+    columns: Int = 5,
     currentWeek: Int? = null,
     style: WeekPickStyle = WeekPickStyle.Solid,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(CELL_GAP)) {
-        (1..totalWeeks).chunked(columns).forEach { rowWeeks ->
-            Row(horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
-                rowWeeks.forEach { week ->
-                    WeekPickerCell(
-                        week = week,
-                        selected = isSelected(week),
-                        isCurrent = week == currentWeek,
-                        style = style,
-                        onClick = { onPick(week) },
-                        modifier = Modifier.weight(1f),
-                    )
+    // 格子是定尺的，不再用 weight 把列宽吃满：撑满列宽时「圆多大」由面板宽度决定，
+    // 5 列会到 60dp（像一排扣子），7 列又缩到 42dp（太小）。定尺后直径只跟 [CellSize]
+    // 有关，圆与圆的间隙恒为一个 [CELL_GAP]，整块网格居中——圆变大变小都不会把间隙带歪。
+    BoxWithConstraints(modifier) {
+        val fit = (maxWidth - CELL_GAP * (columns - 1).toFloat()) / columns.toFloat()
+        val cell = minOf(fit, CellSize)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(CELL_GAP),
+        ) {
+            (1..totalWeeks).chunked(columns).forEach { rowWeeks ->
+                Row(horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
+                    rowWeeks.forEach { week ->
+                        WeekPickerCell(
+                            week = week,
+                            selected = isSelected(week),
+                            isCurrent = week == currentWeek,
+                            style = style,
+                            onClick = { onPick(week) },
+                            modifier = Modifier.size(cell),
+                        )
+                    }
+                    repeat(columns - rowWeeks.size) { Spacer(Modifier.size(cell)) }
                 }
-                repeat(columns - rowWeeks.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -127,9 +137,8 @@ enum class WeekPickStyle {
 }
 
 /**
- * 一颗周次圆：直径跟着列宽走（`aspectRatio(1f)`），7 列时约 42dp。
- *
- * 不能写死高度——列宽一变（换列数、换屏宽）固定高度就会把圆拉成椭圆。
+ * 一颗周次圆：边长由调用方给的 [CellSize] 决定，本身就是正方形，不再靠 `aspectRatio` 推算——
+ * 跟着列宽走的写法会让「圆多大」随面板宽度浮动，窄屏上变小、宽屏上撑满。
  */
 @Composable
 private fun RowScope.WeekPickerCell(
@@ -188,7 +197,6 @@ private fun RowScope.WeekPickerCell(
 
     Box(
         modifier = modifier
-            .aspectRatio(1f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -300,8 +308,17 @@ private val PresetBarWidth = 22.dp
 private val PresetBarHeight = 2.dp
 
 /**
+ * 一颗圆的直径。
+ *
+ * 54dp 是量出来的中间值：撑满 5 列列宽时约 60dp，一颗颗像扣子（2026-12-10 反馈偏大）；
+ * 收到 42dp（7 列）又嫌小。54dp 配上 8dp 间隙，一行 5 颗总宽 302dp，在 340dp 的内容宽里
+ * 左右各留 19dp，看起来是一块居中的、排齐的格子，而不是铺满的一条。
+ */
+private val CellSize = 54.dp
+
+/**
  * 圆与圆之间的空隙。
  *
- * 7 列之后列宽本身就窄了，间距收到 8dp 才不至于把格子挤成一条条竖缝。
+ * 定尺之后这个值就是唯一决定「挤不挤」的量，别再让它随列数或圆径变化。
  */
 private val CELL_GAP = 8.dp
