@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.glass.rememberGlassHaptics
 
 /**
  * 横向回弹的曲线：比纵向那条紧一档。只弹几十 dp，用纵向的 0.45 / MediumLow 要晃 400ms
@@ -40,7 +39,7 @@ private val PagerRubberBandSpec = spring<Float>(
  * 内容一动不动，松手也没有任何动画，看起来就是「手势和画面不同步」。
  * Pager 自己不提供 overscroll 效果（`overscrollEffect` 默认 null），
  * 所以这里借 nested scroll 拿到它「没消化掉的横向位移」，只改一层的 `translationX`，
- * 阻尼与「越拉越紧」的张力震感沿用纵向 [RubberBandScrollBox]，回弹曲线另给一条更紧的。
+ * 阻尼与「越拉越紧」的手感沿用纵向 [RubberBandScrollBox]，回弹曲线另给一条更紧的。
  *
  * 回弹必须发生在**手指抬起的那一刻**，不能等 nested scroll 的 `onPostFling`：
  * 那个回调是 Pager 自己的 fling / settle 动画**跑完之后**才派发的（这里还要等 180ms
@@ -59,13 +58,11 @@ fun RubberBandPagerBox(
 ) {
     val maxOffset = with(LocalDensity.current) { maxOverScroll.toPx() }
     val scope = rememberCoroutineScope()
-    val glassHaptics = rememberGlassHaptics()
-    val band = remember(maxOffset, glassHaptics) {
+    val band = remember(maxOffset) {
         RubberBand(
             maxOffset = maxOffset,
             scope = scope,
             horizontal = true,
-            onTension = { glassHaptics.tension(it) },
             spec = PagerRubberBandSpec,
         )
     }

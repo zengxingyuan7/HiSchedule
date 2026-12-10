@@ -1,0 +1,87 @@
+package com.hischedule.app.ui.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.theme.AppSurface
+import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.TextSecondary
+
+/** 动作胶囊的统一高度：主按钮与旁边的文字按钮同高，并排才不一个高一个矮。 */
+val SoftPillHeight = 40.dp
+
+/** 主胶囊的左右内边距。14dp ≈ 一个字的呼吸量；20dp 会让四字按钮显胖。 */
+val SoftPillPaddingH = 14.dp
+
+/**
+ * 页面里的「白底胶囊 + 灰字按钮」：不动用玻璃的一档动作。
+ *
+ * 和 [com.hischedule.app.ui.components.LiquidActionButton] 的分工：
+ * - 玻璃胶囊只给**功能层**——顶栏、dock、浮在滚动内容之上的东西，因为只有那里底下有
+ *   真实内容可以折射，玻璃才成立。
+ * - 页面正文里（落在页面灰底上、卡片旁边）用这颗白底胶囊：和卡片同色，浮起来一层，
+ *   一眼能看出「这是动作」而不是「这是信息」，也不会出现「灰底上又浮一块玻璃」。
+ *
+ * @param primary true = 白底胶囊 + 深字；false = 只有灰字、无底，作次要入口。
+ * @param enabled 下载中 / 检查中这类不可重复触发的状态传 false：仍然保留原宽度，
+ *   只压掉点击与按下反馈，避免按钮宽度跳动导致旁边的按钮横移。
+ */
+@Composable
+fun SoftPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = true,
+    enabled: Boolean = true,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    Box(
+        modifier = modifier
+            .height(SoftPillHeight)
+            .then(
+                if (primary) {
+                    Modifier
+                        .clip(AppRadius.Capsule)
+                        .background(AppSurface)
+                } else {
+                    Modifier
+                }
+            )
+            // 按下只压透明度：这是页面级动作，不做缩放，不铺涟漪。
+            .graphicsLayer { alpha = if (pressed && enabled) 0.6f else 1f }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = if (primary) SoftPillPaddingH else 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = AppType.Body,
+            fontWeight = FontWeight.Medium,
+            color = if (primary) InteractionInk else TextSecondary,
+            maxLines = 1,
+        )
+    }
+}

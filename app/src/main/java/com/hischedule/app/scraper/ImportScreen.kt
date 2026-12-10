@@ -2,17 +2,17 @@ package com.hischedule.app.scraper
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,31 +50,43 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.domain.Course
+import com.hischedule.app.domain.CourseMergePreview
+import com.hischedule.app.domain.Semester
+import com.hischedule.app.ui.components.AppConfirmDialog
+import com.hischedule.app.ui.components.AppDialog
 import com.hischedule.app.ui.components.LiquidActionButton
 import com.hischedule.app.ui.components.RoundBackButton
 import com.hischedule.app.ui.components.SuppressGlassRecording
+import com.hischedule.app.ui.components.TextActionButton
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.hischedule.app.ui.theme.MenuOverlayFill
 import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONTokener
+import com.hischedule.app.ui.MessageCenter
 
 
 /** 读取登录页当前输入框的内容。 */
@@ -114,6 +127,107 @@ private fun fillCredentialsJs(user: String, password: String): String = """
   if (set(user, u)) n++;
   if (set(pass, p)) n++;
   return n;
+})()
+"""
+
+/**
+ * CAS 登录页（统一身份认证 `authserver/login`）的「准备」：显示账密标签页（默认落在扫码）、
+ * 填账号 / 密码 / 可选验证码，再触发页面自己的 `checkNeedCaptcha()`——要不要验证码由
+ * 页面 JS 询问服务端决定，结果写进 `window.needCaptcha`。
+ *
+ * 页面有 4 张同 id 表单（fido / 手机动态码 / 账密 / 扫码），`#username`、`#captcha`、
+ * `#captchaImg` 全部重名，**选择器必须限定在 `#pwdFromId` 里**，否则填错表单提交空值。
+ * 密码加密（AES + 随机 salt）、`lt` / `execution` 等参数全部由页面自己的 login.js 负责，
+ * 这里不做任何加密复刻——页面改版换加密方式也不影响。
+ */
+private fun casPrepareLoginJs(user: String, password: String, captcha: String): String = """
+(function(){
+  var u = ${JSONObject.quote(user)};
+  var p = ${JSONObject.quote(password)};
+  var c = ${JSONObject.quote(captcha)};
+  var form = document.querySelector('#pwdFromId');
+  if (!form) return 'nofill';
+  var pwdDiv = document.querySelector('#pwdLoginDiv');
+  if (pwdDiv) pwdDiv.style.display = '';
+  var qr = document.querySelector('#qrLoginDiv');
+  if (qr) qr.style.display = 'none';
+  var cllt = form.querySelector('[name=cllt]');
+  if (cllt) cllt.value = 'userNameLogin';
+  function set(el, v){
+    if (!el) return;
+    el.removeAttribute('readonly');
+    el.value = v;
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    el.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  set(form.querySelector('#username'), u);
+  set(form.querySelector('#password') || form.querySelector('[name=passwordText]'), p);
+  if (c) set(form.querySelector('#captcha'), c);
+  if (typeof checkNeedCaptcha === 'function') checkNeedCaptcha();
+  return 'prepared';
+})()
+"""
+
+/**
+ * 读取登录页当前状态：要不要验证码、验证码图（同源 `<img>` 画进 canvas 转 dataURL，
+ * Cookie 随请求带上，和页面自己看到的是同一张）。`checkNeedCaptcha` 是异步 ajax，
+ * 调用方要等一小会儿再跑这条。
+ */
+private const val CAS_LOGIN_STATE_JS = """
+(function(){
+  var form = document.querySelector('#pwdFromId');
+  if (!form) return JSON.stringify({state: 'nofill'});
+  var capDiv = form.querySelector('#captchaDiv');
+  var shown = !!(capDiv && capDiv.offsetParent !== null && !capDiv.classList.contains('hide'));
+  var need = window.needCaptcha === true || shown;
+  var img = null;
+  if (need) {
+    var el = form.querySelector('#captchaImg');
+    if (el && el.complete && el.naturalWidth > 0) {
+      try {
+        var cv = document.createElement('canvas');
+        cv.width = el.naturalWidth;
+        cv.height = el.naturalHeight;
+        cv.getContext('2d').drawImage(el, 0, 0);
+        img = cv.toDataURL('image/png');
+      } catch (e) { img = null; }
+    }
+  }
+  return JSON.stringify({state: 'ok', need: need, img: img});
+})()
+"""
+
+/** 提交登录：触发页面自己的 `#login_submit`，加密、校验、表单提交都归页面 JS 管。 */
+private const val CAS_LOGIN_SUBMIT_JS = """
+(function(){
+  var btn = document.querySelector('#login_submit');
+  if (!btn) return 'nobtn';
+  // 稍等一下再提交：页面加载完毫秒级提交是典型机器人特征，会被风控盯上。
+  setTimeout(function(){ btn.click(); }, 600);
+  return 'clicked';
+})()
+"""
+
+/** 换一张验证码：重设 `src`（带时间戳防缓存），图加载完再跑 [CAS_LOGIN_STATE_JS] 重新抓。 */
+private const val CAS_CAPTCHA_REFRESH_JS = """
+(function(){
+  var form = document.querySelector('#pwdFromId');
+  var el = form && form.querySelector('#captchaImg');
+  if (!el) return 'noimg';
+  el.src = '/authserver/getCaptcha.htl?' + new Date().getTime();
+  return 'ok';
+})()
+"""
+
+/** 读 CAS 提交失败后页面显示的错误文案（「密码错误」「验证码错误」等）。 */
+private const val CAS_LOGIN_ERROR_JS = """
+(function(){
+  var tips = document.querySelectorAll('#showErrorTip');
+  for (var i = 0; i < tips.length; i++) {
+    var t = (tips[i].textContent || '').trim();
+    if (t) return t;
+  }
+  return '';
 })()
 """
 
@@ -405,7 +519,7 @@ private fun openExternal(context: android.content.Context, url: String): Boolean
             Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }.onFailure {
-        Toast.makeText(context, "没有能打开该链接的应用", Toast.LENGTH_SHORT).show()
+        MessageCenter.post("没有能打开该链接的应用")
     }
     return true // 已消费，避免 WebView 报 ERR_UNKNOWN_URL_SCHEME
 }
@@ -442,33 +556,43 @@ private fun readCredentials(raw: String): Pair<String, String>? = runCatching {
 }.getOrNull()
 
 /**
- * 把「当前是不是深色」显式告诉网页。
+ * 常驻的页面修补，与深浅色无关。
  *
- * 原来靠 WebView 自己判断（`FORCE_DARK_AUTO`：跟随应用 resources 里的 uiMode）。但本 Activity
- * 为了让系统控件文案保持中文，在 attachBaseContext 里用 createConfigurationContext 造了
- * 一份**独立的** resources —— 它不参与系统配置的全局更新。切暗色改成不重建 Activity
- *（重建会毁掉这里的 WebView：当前网址、登录态、正在填的表单全丢）之后，那份 resources 里的
- * uiMode 永远停在启动那一刻，WebView 便一直以为自己是浅色，网页纹丝不动。
+ * CAS 登录页把滑块验证码的挂载点写死在 HTML 里：
+ * `<div id="sliderCaptchaDiv" style="width:100%;height:100%"></div>`，
+ * 平时是空的（只有 `login.js` 的 `createSliderCaptcha()` 在需要时才往里塞内容），
+ * 却因为那条 `height:100%` 占满一屏；页面又给 body 设了 `overflow-y:hidden`，
+ * 于是整页被顶高 409px 还滚不动（用户反馈「网页无法自由上下滑动」）。
  *
- * 所以改成由 Compose 把深浅值直接下发给它：
- * - Android 13（API 33）起用 setAlgorithmicDarkeningAllowed，这是官方的新入口，
- *   同时管住算法深色和页面的 prefers-color-scheme；
- * - 更早的版本退回 setForceDark（API 29 起可用，API 33 起已废弃但仍是老 provider 的通道）。
- * 算法深色只在网页自身没做深色适配时才生效，教务系统这类浅色老页面正好适用。
+ * `:empty` 让空挂载点不占位，验证码真的塞进来时选择器不再匹配、照常显示，
+ * 不动页面结构、也不改页面脚本。
  */
-@Suppress("DEPRECATION")
-private fun WebView.applyNightMode(dark: Boolean) {
-    val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        runCatching { settings.isAlgorithmicDarkeningAllowed = dark }.isSuccess
-    // provider 太老时会抛 UnsupportedOperationException，退回旧的 forceDark 通道。
-    if (!modern) {
-        runCatching {
-            settings.forceDark =
-                if (dark) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
-        }
+private const val PAGE_FIX_CSS =
+    "#sliderCaptchaDiv:empty{display:none !important}"
+
+/**
+ * 把 [PAGE_FIX_CSS] 挂到当前文档，同源 iframe 也补一遍。
+ *
+ * 用 style 标签而不是注入 CSSOM：页面重载后 style 自然消失，配 [WebViewClient.onPageFinished]
+ * 再挂一次就够，不用维护清理逻辑；跨域 iframe 读 contentDocument 会抛异常，跳过即可。
+ */
+private fun WebView.applyPageCss() {
+    val js = buildString {
+        append("(function(css){")
+        append("function put(doc){if(!doc)return;var id='hs-page-fix';")
+        append("var e=doc.getElementById(id);")
+        append("if(!e){e=doc.createElement('style');e.id=id;")
+        append("(doc.head||doc.documentElement).appendChild(e);}")
+        append("e.textContent=css;}")
+        append("put(document);")
+        // 教务系统常把正文塞进同源 iframe：主文档的样式进不去，逐个补一遍。
+        append("var fs=document.querySelectorAll('iframe');")
+        append("for(var i=0;i<fs.length;i++){try{put(fs[i].contentDocument)}catch(e){}}")
+        append("})(")
+        append(JSONObject.quote(PAGE_FIX_CSS))
+        append(")")
     }
-    // 配色是渲染时读的：主动排一次重绘，免得切换后停在上一帧的旧配色。
-    postInvalidateOnAnimation()
+    evaluateJavascript(js, null)
 }
 
 @Composable
@@ -478,6 +602,15 @@ fun ImportScreen(
     onImported: () -> Unit,
     /** 选中的已适配学校：直接进入该校教务页，顶栏不显示地址栏；null 表示自定义网址入口。 */
     school: JwSchool? = null,
+    /**
+     * 一进来就露出真实网页，并且**不弹原生登录卡**。
+     *
+     * 只有「用网页登录」那条后路会传 true：用户点这个名字就是想自己在教务页面上登录，
+     * 再给他一张「学号 / 密码 / 验证码」的玻璃卡等于骗人——卡里的字段是拿隐藏 WebView
+     * 代的填，他看不见页面、也就不知道自己在登哪个系统。
+     * 默认 false：主路径（学校卡片进来自动静默同步）要保持「全程不露网页」。
+     */
+    revealWeb: Boolean = false,
 ) {
     // 本页有一个 WebView（自带 RenderNode、内容由 RenderThread 异步合成）。
     // AppRoot 为了 dock 的玻璃折射会把整屏内容每帧重录进 GraphicsLayer，WebView 被套在
@@ -500,12 +633,78 @@ fun ImportScreen(
     val startUrl = school?.loginUrl ?: rememberedUrl.orEmpty()
     val focusManager = LocalFocusManager.current
     var webView by remember { mutableStateOf<WebView?>(null) }
-    // 深浅要显式下发给网页：WebView 读不到本 Activity 的 uiMode（原因见 applyNightMode）。
-    val dark = LocalDarkTheme.current
-    LaunchedEffect(dark, webView) {
-        webView?.applyNightMode(dark)
+    // 网页一律按浅色渲染，不跟应用深浅走：WebView 的算法深色只改文字和原生控件、
+    // 不改页面自己写死的背景，暗色下反而变成「白底白字」（用户实测后要求取消）。
+    // 页面是什么样就什么样，这里只补那条布局修补。
+    LaunchedEffect(webView) {
+        webView?.applyPageCss()
     }
     var parsing by remember { mutableStateOf(false) }
+
+    // ---------------------------------------------------------------- 一键同步（多学期）
+    // 「识别」和「同步」的差别就在这一组状态里：识别只认当前页面那一个学期，
+    // 同步是按 (xnm, xqm) 主动去要，能一次把往期学期一起拉下来（见 JwTermSync）。
+    var syncScanning by remember { mutableStateOf(false) }
+    var syncProgress by remember { mutableStateOf<String?>(null) }
+    var syncFound by remember { mutableStateOf<List<JwTermSync.Found>>(emptyList()) }
+    var syncSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var syncSheetOpen by remember { mutableStateOf(false) }
+    // 已经查过几个学年：默认 2 年（4 个学期）。探测是逐学期发请求，扫太宽会让点击后的
+    // 等待变长，所以先给两年；只要最老那一学年还有课，[startSync] 会自动再往前扩一轮
+    // （页面里有缓存，扩一轮只多两次请求），一直扩到这之上出现空学年或碰到 MAX_SCAN_YEARS。
+    var scanYears by remember { mutableStateOf(2) }
+
+    // ---------------------------------------------------------------- 免登录（隐藏网页）
+    // 学校入口默认把网页藏起来：登录态靠 Cookie 持久化留在本机，进来先静默加载教务，
+    // 能同步就直接弹学期面板（用户 2026-12-09 要求「不需要看见跳转进入的教务系统」）。
+    // 只有确实需要人工介入时才把网页露出来：没存过账号密码、登录页有验证码、
+    // 要求二次认证、或者自动那一轮什么都没拿到。
+    // 自定义入口（school == null）没有固定地址，要用户自己输网址、自己点，一进来就露。
+    // 「用网页登录」进来的（[revealWeb]）同理：这一页的全部意义就是那面网页。
+    var webReveal by remember { mutableStateOf(revealWeb || school == null) }
+    // 网页是用户自己要看的（点了「手动登录 / 切换账号 / 取消面板」）：
+    // 这种情况下登录完成后**不要**把网页重新藏起来，他会觉得页面自己消失了。
+    var manualReveal by remember { mutableStateOf(revealWeb) }
+    // 遮罩上的状态文案；null 时按阶段用默认值。
+    var hiddenNote by remember { mutableStateOf<String?>(null) }
+    // 静默那一轮结束了却没拿到任何学期：遮罩换成失败态，给「重试 / 手动登录」两个出口。
+    var autoFailed by remember { mutableStateOf(false) }
+    // 自动同步失败过几次：允许再试一次，但别在网络不通时无限重试。
+    var autoRetries by remember { mutableStateOf(0) }
+    // 面板已经用上次缓存的结果弹出来了：这一轮同步只做静默刷新，不动遮罩和按钮。
+    var cacheShown by remember { mutableStateOf(false) }
+    // 用户点了「导入」但网页还没就绪（还停在登录页 / 正在加载）：记下来，等页面好了自动继续。
+    var pendingImport by remember { mutableStateOf(false) }
+    // 导课确认卡：课表已经拿到、还没写库。单学期走 [pendingJw]，多学期走 [pendingBatch]，
+    // 两者共用同一张预览（[confirmPreview]），确认之后才真正落库。
+    var pendingJw by remember { mutableStateOf<Pair<Semester, List<Course>>?>(null) }
+    var pendingBatch by remember { mutableStateOf<List<JwTermSync.Bundle>?>(null) }
+    var confirmPreview by remember { mutableStateOf<CourseMergePreview?>(null) }
+    val confirmScope = rememberCoroutineScope()
+
+    /** 面板的默认勾选：最接近现在的那个学期；对不上就取列表里第一个。 */
+    fun defaultSelection(found: List<JwTermSync.Found>): Set<String> {
+        if (found.isEmpty()) return emptySet()
+        val guess = JwTerm.guess().key
+        return setOf(found.firstOrNull { it.term.key == guess }?.term?.key ?: found.first().term.key)
+    }
+
+    // 上次同步到的学期列表：进来先把面板弹出来，用户不用对着遮罩等十几秒的扫描。
+    // 页面在下面照常加载，加载完走静默刷新（见 onPageFinished 里 cacheShown 的分支）。
+    // 自定义入口（school == null）不适用：没有固定地址，也就没有对应学校的缓存可言。
+    LaunchedEffect(Unit) {
+        if (school == null) return@LaunchedEffect
+        // 「用网页登录」进来的：别拿上次缓存的学期面板盖在网页上，用户是来登录的。
+        if (revealWeb) return@LaunchedEffect
+        val cached = JwTermCache.load(context) ?: return@LaunchedEffect
+        if (!cached.fresh) return@LaunchedEffect
+        syncFound = cached.found
+        scanYears = cached.years
+        syncSelected = defaultSelection(cached.found)
+        cacheShown = true
+        syncSheetOpen = true
+    }
+
     // 登录页里读到的最后一次输入；登录成功后才落盘，避免存到半截密码。
     var pendingUser by remember { mutableStateOf("") }
     var pendingPass by remember { mutableStateOf("") }
@@ -513,19 +712,42 @@ fun ImportScreen(
     var mfaHinted by remember { mutableStateOf(false) }
     // 自动登录只试一次：密码错了不能让它在登录页上反复重试，把账号锁了。
     var autoLoginTried by remember { mutableStateOf(false) }
+    // ---------------------------------------------------------------- 原生登录卡
+    // CAS 登录在 App 内完成，全程不露网页：账号 / 密码 / 验证码都填在玻璃卡里，
+    // 提交时注入隐藏 WebView，由页面自己的 login.js 加密并表单提交。
+    var loginDialogOpen by remember { mutableStateOf(false) }
+    var loginDialogUser by remember { mutableStateOf(JwCredentialStore.user(context)) }
+    var loginDialogPass by remember { mutableStateOf("") }
+    var loginDialogCaptcha by remember { mutableStateOf("") }
+    // 验证码图（data:image/png;base64,...）：null = 不需要验证码 / 还没抓到。
+    var loginDialogCaptchaImg by remember { mutableStateOf<String?>(null) }
+    var loginDialogMsg by remember { mutableStateOf<String?>(null) }
+    var loginDialogBusy by remember { mutableStateOf(false) }
+    // 点了登录、正在等结果：页面落回登录页 = 失败（读错误文案、换一张验证码），
+    // 落到别的页 = 成功（存密码、关卡、接着自动同步）。
+    var loginWatchResult by remember { mutableStateOf(false) }
+    // ---------------------------------------------------------------- 登录成功后自动同步
+    // 只有「本次进来真的见过登录页」才自动同步：冷启动时如果已经登录着，进来就发请求
+    // 会显得自作主张（也可能直接探到旧数据把人吓一跳），那种情况留给用户点「导入」。
+    var sawLoginPage by remember { mutableStateOf(false) }
+    // 一次会话只自动同步一次；失败/页面又跳走时不会连环触发。
+    var autoSynced by remember { mutableStateOf(false) }
+    // 每次 onPageFinished 自增，用来判断「我等的那 1.5 秒里页面有没有又跳走」。
+    var pageSeq by remember { mutableStateOf(0) }
     // 顶部地址栏：默认显示登录入口，随网页跳转同步；用户正在编辑（有焦点）时不去覆盖他的输入。
     var addressText by remember { mutableStateOf(startUrl) }
     var addressFocused by remember { mutableStateOf(false) }
 
     fun toast(text: String) {
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        MessageCenter.post(text)
     }
 
     /**
      * 清除登录数据：Cookie、登录态、记住的账号密码，连同 WebView 的缓存 / localStorage / 表单 / 历史。
      *
-     * 退出导课页时自动执行（见下方 DisposableEffect），进入时再兜一次底：
-     * 上次进程被杀、没走到 onDispose 的情况下，也不会带着旧登录态进来。
+     * 两个调用点：用户主动点「切换账号」，以及**「用网页登录」这一页离开时**（`revealWeb`，
+     * 见下方 `DisposableEffect`）——那是一条临时后路，退出就该清干净。
+     * 已适配学校的主路径不经过这一页，所以不会再出现「每次进来都要重新登录」。
      */
     fun clearLoginData(then: (() -> Unit)? = null) {
         runCatching {
@@ -560,12 +782,12 @@ fun ImportScreen(
         if (parsing) return
         val page = webView
         if (page == null) {
-            toast("网页还没加载好，稍等一下再试")
+            toast("网页还没加载好")
             return
         }
         // 不区分「没登录」还是「停在别的页」：识别只有一个失败口径，免得把登录状态误判成结论甩给用户。
+        // 停在登录页时不再单独提示：下面露出的网页本身就是反馈。
         if (looksLikeLoginPage(page.url.orEmpty())) {
-            toast("没识别到课表")
             return
         }
         parsing = true
@@ -580,9 +802,11 @@ fun ImportScreen(
                 page = page,
                 pageHtml = html,
                 onResult = { semester, courses ->
-                    vm.importFromJw(semester, courses) { ok ->
+                    // 不直接写库：先把「新增 / 更新 / 移除」算给用户看。
+                    confirmScope.launch {
                         parsing = false
-                        if (ok) onImported()
+                        confirmPreview = vm.previewJwImport(listOf(semester to courses))
+                        pendingJw = semester to courses
                     }
                 },
                 onFail = { reason ->
@@ -594,51 +818,316 @@ fun ImportScreen(
     }
 
     /**
-     * 掉线回到登录页时，用记住的账号密码自动填表提交。
-     * 页面上有验证码/滑块时不自动提交：自动提交只会白送一次失败记录，失败次数越多风控越紧，
-     * 让用户填好的人画验证码自己点登录。
+     * 一键同步：先按 `(xnm, xqm)` 逐个学年学期探一遍，把有课的列成面板让用户勾。
+     *
+     * 拿到候选就开面板；一个都没拿到（页面不在正方、没登录到教务、接口地址不在候选里）
+     * **原地退回 [recognize]**——旧通路至少还认当前页，不让用户卡在死路上。
+     * 登录成功后自动触发的那次例外（`fallbackToRecognize = false`）：那时候用户什么都
+     * 没点，失败了不该再探一遍当前页、更不该弹一堆提示。
+     *
+     * @param years 往前查几个学年。只要最老那一学年还有课，会自己再往前扩一轮。
+     * @param fallbackToRecognize 探不到学期时是否退回「识别当前页」。
+     * @param refresh 静默刷新：只在后台把学期列表换新，不碰遮罩、按钮和勾选状态。
+     *   面板已经用缓存弹出来了（[cacheShown]）时走这条路。
      */
-    fun autoLoginIfPossible(wv: WebView) {
-        if (autoLoginTried) return
-        val user = JwCredentialStore.user(context)
-        val pass = JwCredentialStore.password(context)
-        if (user.isBlank() || pass.isBlank()) return
-        autoLoginTried = true
-        // 先填值并派发 input/change（fillCredentialsJs 已内置），让登录页自己的校验状态也跟上，
-        // 再点提交。登录成功后由用户自己进课表页再点识别，这里不自动跳转。
-        val js = """
-        (function(){
-          ${fillCredentialsJs(user, pass)}
-          var cap = document.querySelector(
-            '#captchaResponse, input[name=captchaResponse], input[name^=captcha], ' +
-            '[id*="captcha"], [class*="captcha"], iframe[src*="captcha"], .geetest, #slider'
-          );
-          if (cap && cap.offsetParent !== null) return 'captcha';
-          var btn = document.querySelector('#idcheckloginbtn') ||
-                    document.querySelector('#login_submit') ||
-                    document.querySelector('button[type=submit]') ||
-                    document.querySelector('input[type=submit]') ||
-                    document.querySelector('.login-btn') ||
-                    document.querySelector('#submit');
-          if (btn) {
-            // 稍等一下再提交：页面加载完毫秒级提交是典型机器人特征，会被风控盯上。
-            setTimeout(function(){ btn.click(); }, 800);
-            return 'clicked';
-          }
-          var form = document.forms && document.forms[0];
-          if (form) { form.submit(); return 'submitted'; }
-          return 'none';
-        })()
-        """
-        wv.evaluateJavascript(js) { raw ->
-            val r = runCatching { JSONTokener(raw).nextValue() as? String }
-                .getOrNull().orEmpty()
-            if (r == "captcha") {
-                toast("登录页有安全验证，账号密码已帮你填好，请完成验证后自己点登录")
+    fun startSync(years: Int, fallbackToRecognize: Boolean = true, refresh: Boolean = false) {
+        val page = webView
+        if (page == null) {
+            // 静默刷新没有按钮态可言，出错也不用提示。
+            return
+        }
+        if (looksLikeLoginPage(page.url.orEmpty())) {
+            // 静默模式下用户根本看不到网页，叫「在下面登录」是句废话：直接把网页露出来。
+            // 刷新那一轮什么都不做：登录完成后 onPageFinished 会再触发一次。
+            if (refresh) return
+            webReveal = true
+            hiddenNote = null
+            toast("请先登录教务")
+            return
+        }
+        if (!refresh) {
+            parsing = true
+            syncScanning = true
+            syncProgress = null
+        }
+        scanYears = years
+        val terms = JwTerm.recent(years = years)
+        JwTermSync.scan(
+            page = page,
+            terms = terms,
+            onProgress = { done, total ->
+                if (!refresh) syncProgress = "正在查找学期 $done/$total"
+            },
+            onDone = { found ->
+                // 最老那一学年都还有课，说明再往前还有东西：自动往前扩一轮。
+                // 页面里 `__hsCache` 跨轮次保留，这一轮只会真的请求新多出来的两个学期，
+                // 扩到「更早的学年一门课都没有」就停 —— 等价于按入学年份扫，但不用先知道入学年份。
+                val oldest = terms.minOfOrNull { it.startYear }
+                val hasOlder = oldest != null && found.any { it.term.startYear == oldest }
+                if (hasOlder && years < MAX_SCAN_YEARS) {
+                    startSync(years + 1, fallbackToRecognize, refresh)
+                    return@scan
+                }
+                if (refresh) {
+                    // 静默刷新：面板可能已经被用户操作着了，只把列表换成最新的，
+                    // 勾选里对得上的保留、对不上的丢掉；空手而归就保留缓存，别把面板清空。
+                    if (found.isNotEmpty()) {
+                        syncFound = found
+                        syncSelected = syncSelected
+                            .filter { key -> found.any { it.term.key == key } }
+                            .toSet()
+                            .ifEmpty { defaultSelection(found) }
+                        JwTermCache.save(context, found, years)
+                    }
+                    return@scan
+                }
+                parsing = false
+                syncScanning = false
+                syncProgress = null
+                when {
+                    found.isEmpty() ->
+                        // 一个都没拿到：手动点的那次退回「识别当前页」，不让用户卡在死路上；
+                        // 静默自动那次不退回（用户什么都没点，别自作主张弹提示），
+                        // 先原地再试一次，还不行才换成遮罩上的失败态。
+                        if (fallbackToRecognize) {
+                            recognize()
+                        } else if (autoRetries < 1) {
+                            autoRetries += 1
+                            hiddenNote = "没连上，再试一次…"
+                            page.postDelayed(
+                                { startSync(years, fallbackToRecognize = false) },
+                                1200,
+                            )
+                        } else {
+                            autoFailed = true
+                        }
+
+                    else -> {
+                        autoFailed = false
+                        autoRetries = 0
+                        // 重扫时保留已经勾上的（可能只是往前扩了一轮），首次给一个默认值：
+                        // 最接近现在的那个学期。
+                        val kept = syncSelected
+                            .filter { key -> found.any { it.term.key == key } }
+                            .toSet()
+                        syncSelected = kept.ifEmpty { defaultSelection(found) }
+                        syncFound = found
+                        // 存一份给下次进来用：面板立刻能弹出来，不用再等一轮扫描。
+                        JwTermCache.save(context, found, years)
+                        cacheShown = true
+                        syncSheetOpen = true
+                    }
+                }
+            },
+        )
+    }
+
+    /** 勾完学期后逐个取课表（优先走扫描时的缓存），凑齐再一次性入库。 */
+    fun importSelected() {
+        val page = webView ?: return
+        val picked = syncFound.filter { it.term.key in syncSelected }
+        if (picked.isEmpty()) return
+        // 面板可能是用缓存直接弹出来的，而网页还在登录 / 还没加载完：
+        // 这时候发请求必然打空。记一笔，等页面真的就绪（onPageFinished）自动接着导入，
+        // 不用用户再点一次 —— 否则就是「点了导入没反应」。
+        if (page.url.isNullOrBlank() || looksLikeLoginPage(page.url.orEmpty())) {
+            // 记一笔，网页就绪后自动接着导入；不再提示「正在登录」——
+            // 露出的网页本身就在说这件事。
+            pendingImport = true
+            return
+        }
+        syncSheetOpen = false
+        parsing = true
+        val bundles = mutableListOf<JwTermSync.Bundle>()
+
+        fun deliver() {
+            parsing = false
+            if (bundles.isEmpty()) {
+                toast("没取到课表")
+                return
+            }
+            confirmScope.launch {
+                confirmPreview = vm.previewJwImport(bundles.map { it.semester to it.courses })
+                pendingBatch = bundles.toList()
+            }
+        }
+
+        // 串行取：一次只发一个请求，教务不容易掐会话，失败率明显低。
+        // 单个学期失败就跳过它，不让一个空学期把整批拖垮。
+        fun next(index: Int) {
+            if (index >= picked.size) {
+                deliver()
+                return
+            }
+            JwTermSync.take(
+                page = page,
+                term = picked[index].term,
+                onResult = { bundle ->
+                    bundles += bundle
+                    next(index + 1)
+                },
+                onFail = { reason ->
+                    android.util.Log.w("JwTermSync", "take ${picked[index].term.key} failed: $reason")
+                    next(index + 1)
+                },
+            )
+        }
+        next(0)
+    }
+
+    /**
+     * 顶栏那颗胶囊：先试一键同步，不行再退回当前页识别。
+     *
+     * 这是过渡形态——等一键同步在真机上稳定了，[recognize] 那条手动通路就可以只
+     * 留作「同步失败」的兜底入口。
+     */
+    fun importOrRecognize() {
+        // 正在取的时候再点直接忽略：按钮本身已经在转，不再另弹一句「正在获取」。
+        if (parsing || syncScanning) return
+        startSync(scanYears)
+    }
+
+    /**
+     * 填表并判定要不要验证码。`checkNeedCaptcha` 是页面里的异步 ajax：
+     * 填完值等 700ms 再读状态（[CAS_LOGIN_STATE_JS]），结果回主线程回调。
+     * [found] = 页面还是 CAS 登录页且表单在；false 多半是期间跳走了
+     * （可能本来就登录有效），调用方什么都别做，交给页面加载回调重新判断。
+     */
+    fun loginPrepare(
+        page: WebView,
+        user: String,
+        pass: String,
+        captcha: String,
+        onState: (found: Boolean, need: Boolean, img: String?) -> Unit,
+    ) {
+        page.evaluateJavascript(casPrepareLoginJs(user, pass, captcha)) { raw ->
+            val ok = runCatching { JSONTokener(raw).nextValue() as? String == "prepared" }
+                .getOrDefault(false)
+            if (!ok) {
+                onState(false, false, null)
+                return@evaluateJavascript
+            }
+            page.postDelayed({
+                page.evaluateJavascript(CAS_LOGIN_STATE_JS) { raw2 ->
+                    val obj = runCatching { JSONObject(raw2) }.getOrNull()
+                    if (obj?.optString("state") != "ok") {
+                        onState(false, false, null)
+                        return@evaluateJavascript
+                    }
+                    val need = obj.optBoolean("need")
+                    val img = obj.optString("img")
+                        .takeIf { it.isNotBlank() && it != "null" }
+                    onState(true, need, img)
+                }
+            }, 700)
+        }
+    }
+
+    /** 换一张验证码图（CAS 的验证码是一次性的，用错一次就得换），顺带把提示挂到卡里。 */
+    fun refreshLoginCaptcha(page: WebView, message: String?) {
+        loginDialogMsg = message
+        loginDialogCaptcha = ""
+        page.evaluateJavascript(CAS_CAPTCHA_REFRESH_JS) { _ ->
+            page.postDelayed({
+                page.evaluateJavascript(CAS_LOGIN_STATE_JS) { raw2 ->
+                    val obj = runCatching { JSONObject(raw2) }.getOrNull()
+                    loginDialogCaptchaImg = obj?.optString("img")
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                }
+            }, 500)
+        }
+    }
+
+    /**
+     * 登录一次：填值 → 判验证码 → 触发页面提交 → 等结果。
+     * 结果判定不在函数里：提交后 [loginWatchResult] 置 true，
+     * 页面落到非登录页（成功）或登录页（失败）时由 WebViewClient 的回调收尾。
+     * [fromDialog] = 用户在原生登录卡里点的「登录」（要验证码时提示语落在卡里），
+     * false = 后台静默自动登录（此时已由调用方确认不要验证码）。
+     */
+    fun casLogin(page: WebView, user: String, pass: String, captcha: String, fromDialog: Boolean) {
+        if (fromDialog) loginDialogBusy = true
+        loginPrepare(page, user, pass, captcha) { found, need, img ->
+            when {
+                // 页面在等待期间跳走了（有效会话直接进了系统）：这次登录自动落空。
+                !found -> {
+                    loginDialogBusy = false
+                }
+                // 要验证码但还没填：把图放进卡里，让用户输完再点一次登录。
+                need && captcha.isBlank() -> {
+                    loginDialogBusy = false
+                    loginDialogCaptchaImg = img
+                    loginDialogMsg = null
+                    loginDialogOpen = true
+                    if (img != null) {
+                        toast("请输入图片验证码")
+                    } else {
+                        // 验证码图抓不出来（页面改版、跨域限制）：退回露网页的老路。
+                        webReveal = true
+                        hiddenNote = null
+                        toast("请在页面内完成验证码登录")
+                    }
+                }
+                else -> {
+                    loginWatchResult = true
+                    page.evaluateJavascript(CAS_LOGIN_SUBMIT_JS) { _ -> }
+                    // 8 秒还在原地：多半是密码错等页面校验（或 WAF 拦了），
+                    // 换一张验证码等用户重来，别让「登录中…」一直挂着。
+                    page.postDelayed({
+                        if (loginWatchResult) {
+                            loginWatchResult = false
+                            loginDialogBusy = false
+                            loginDialogOpen = true
+                            refreshLoginCaptcha(page, "没有登录成功，请检查账号密码后重试")
+                        }
+                    }, 8000)
+                }
             }
         }
     }
 
+    /**
+     * 掉线回到登录页时的静默登录入口：有记住的账号密码就后台填表提交（网页全程藏着）；
+     * 页面要求验证码就把验证码图抓出来放进原生登录卡，用户在卡里输几位码，依然不露网页；
+     * 没存过账号密码才弹原生登录卡让用户填一次（这次输完会记住，之后就全自动）。
+     *
+     * 加密与提交全部交给页面自己的 login.js（见 [casPrepareLoginJs]）。
+     */
+    fun autoLoginIfPossible(wv: WebView) {
+        // 「用网页登录」进来的：用户在页面上自己填，别再代填、也别弹登录卡。
+        if (revealWeb) return
+        if (autoLoginTried) return
+        autoLoginTried = true
+        val user = JwCredentialStore.user(context)
+        val pass = JwCredentialStore.password(context)
+        if (user.isBlank() || pass.isBlank()) {
+            // 没存过账号密码：弹原生登录卡。学号可能有半截记录（上次只存到一半），先填回去。
+            loginDialogOpen = true
+            loginDialogMsg = null
+            loginPrepare(wv, user, "", captcha = "") { found, need, img ->
+                if (found && need) loginDialogCaptchaImg = img
+            }
+            return
+        }
+        loginPrepare(wv, user, pass, captcha = "") { found, need, img ->
+            when {
+                // 期间页面跳走了（可能本来就有有效会话）：交给加载回调重新判断。
+                !found -> Unit
+                need -> {
+                    // 要验证码：图抓到了就放原生卡里让人输；抓不到（页面改版）才退回露网页的老路。
+                    if (img != null) {
+                        loginDialogCaptchaImg = img
+                        loginDialogMsg = null
+                        loginDialogOpen = true
+                    } else {
+                        webReveal = true
+                        hiddenNote = null
+                    }
+                }
+                else -> casLogin(wv, user, pass, captcha = "", fromDialog = false)
+            }
+        }
+    }
 
     /** 地址栏里输入的网址：没写协议就按 https 补全，再交给当前 WebView 打开。 */
     fun loadFromAddress() {
@@ -656,18 +1145,27 @@ fun ImportScreen(
         JwLastUrlStore.save(context, url)
         rememberedUrl = url
         val page = webView
-        if (page == null) {
-            toast("网页还没准备好，稍等一下")
-            return
-        }
+        // 网页还没建好时点了也没处打开，直接忽略（输入框和记录都已经更新，重进即可）。
+        if (page == null) return
         page.loadUrl(url)
     }
 
     // 系统返回手势走浏览器直觉：先在网页历史里后退一级，退到底了才退出导课页。
     // 顶栏返回圆钮是「直接退出本页」，两级出口各管一件事，不会误退。
+    // 网页藏着的时候没有「后退网页」这回事，直接退出本页。
     BackHandler(enabled = true) {
         val wv = webView
-        if (wv != null && wv.canGoBack()) wv.goBack() else onBack()
+        if (webReveal && wv != null && wv.canGoBack()) wv.goBack() else onBack()
+    }
+
+    // 面板开着时，返回手势 = 「这次不导入」：关掉面板并退出导课页（和遮罩、取消同一路）。
+    // 不能只把面板关掉：面板一关网页就是藏着的，而这一轮扫描已经结束，遮罩会停在
+    // 「正在连接教务…」上再也不动 —— 用户会以为卡死。这一页的唯一目的就是导入，
+    // 不想导入就该干净地回课表，而不是被扔进那个要加载一分钟的教务门户。
+    // 必须注册在上面那条之后：同一时刻只有一个 BackHandler 生效，后注册的优先。
+    BackHandler(enabled = syncSheetOpen) {
+        syncSheetOpen = false
+        onBack()
     }
 
     // 登录页停留时持续读取输入框，登录成功那一刻再落盘。
@@ -685,10 +1183,20 @@ fun ImportScreen(
         }
     }
 
-    // 离开页面即清：Cookie、账号密码、缓存、localStorage 全部抹掉，下次进来是干净的登录页。
-    // 这是产品选择——导课是低频操作，隐私优先，不为「免登录」保留任何登录数据。
-    DisposableEffect(Unit) {
-        onDispose { clearLoginData() }
+    // 离开这一页时：
+    //  - 「用网页登录」（[revealWeb]）是协议被学校改掉时的临时后路，用完不留痕——Cookie、
+    //    localStorage、表单、历史、记住的账号密码一起清掉（[clearLoginData]），
+    //    免得下一次进来还顶着上一个人的网页登录态，也免得这份数据跟原生那套互相干扰。
+    //  - 其它情况（理论上现在没有）保持原来的免登录行为，只把 Cookie 强制落盘一次，
+    //    进程随后被系统杀掉时最新的会话票也不会丢。
+    DisposableEffect(revealWeb) {
+        onDispose {
+            if (revealWeb) {
+                clearLoginData()
+            } else {
+                runCatching { CookieManager.getInstance().flush() }
+            }
+        }
     }
 
     Scaffold(
@@ -720,7 +1228,6 @@ fun ImportScreen(
                                 if (rememberedUrl != null) {
                                     JwLastUrlStore.clear(context)
                                     rememberedUrl = null
-                                    toast("已清空，下次进入为空白页")
                                 }
                             },
                             // 地址栏被网页 URL 同步填满时靠文字显示；文字空了但记录还在时也要能清。
@@ -729,7 +1236,7 @@ fun ImportScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(10.dp))
-                        RecognizeButton(parsing = parsing, onClick = { recognize() })
+                        ImportButton(parsing = parsing, onClick = { importOrRecognize() })
                     }
                 } else {
                     // 学校入口：校名要真居中，用 Box 绝对居中（同 PageTopBar），
@@ -757,9 +1264,9 @@ fun ImportScreen(
                                 .align(Alignment.Center)
                                 .padding(horizontal = 88.dp),
                         )
-                        RecognizeButton(
+                        ImportButton(
                             parsing = parsing,
-                            onClick = { recognize() },
+                            onClick = { importOrRecognize() },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .padding(end = 14.dp),
@@ -779,8 +1286,8 @@ fun ImportScreen(
         ) {
             AndroidView(
                         modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
+                        factory = { _ ->
+                            WebView(context).apply {
                                 // 关键：必须显式 MATCH_PARENT。Compose 的 AndroidView 用自己的
                                 // measure 给 WebView 尺寸，但 WebView 内部（Blink 主框架）的初始
                                 // 视口计算依赖 View 体系的 LayoutParams——缺省时高度方向按 0 处理，
@@ -798,6 +1305,9 @@ fun ImportScreen(
                                         url: String?,
                                         favicon: android.graphics.Bitmap?
                                     ) {
+                                        // 新的主文档开始加载：上一次的失败提示不该留到这一次，
+                                        // 否则「重试」按下后那行红字会一直挂到下一轮结果出来。
+                                        autoFailed = false
                                     }
 
                                     override fun doUpdateVisitedHistory(
@@ -814,9 +1324,25 @@ fun ImportScreen(
                                         if (pendingPass.isNotBlank() &&
                                             !looksLikeLoginPage(target)
                                         ) {
-                                            JwCredentialStore.save(ctx, pendingUser, pendingPass)
+                                            JwCredentialStore.save(context, pendingUser, pendingPass)
                                             pendingUser = ""
                                             pendingPass = ""
+                                        }
+                                        // 原生登录卡提交成功（落到非登录页）：存密码、关卡，
+                                        // 接着的自动同步由 onPageFinished 的非登录分支接管。
+                                        if (loginWatchResult && !looksLikeLoginPage(target)) {
+                                            loginWatchResult = false
+                                            loginDialogBusy = false
+                                            loginDialogOpen = false
+                                            loginDialogMsg = null
+                                            loginDialogCaptchaImg = null
+                                            loginDialogCaptcha = ""
+                                            val u = loginDialogUser
+                                            val p = loginDialogPass
+                                            loginDialogPass = ""
+                                            if (u.isNotBlank() && p.isNotBlank()) {
+                                                JwCredentialStore.save(context, u, p)
+                                            }
                                         }
                                     }
 
@@ -862,6 +1388,13 @@ fun ImportScreen(
                                         }
                                     }
 
+                                    // 内容第一次可见之前就挂上页面修补，别让空挂载点先把页面
+                                    // 顶高再缩回来。onPageFinished 里还会再挂一次兜底。
+                                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                        super.onPageCommitVisible(view, url)
+                                        view?.applyPageCss()
+                                    }
+
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         // 地址栏补一次同步：有些重定向只回调 onPageFinished 不更新历史。
                                         if (!addressFocused && url.orEmpty().startsWith("http")) {
@@ -877,22 +1410,109 @@ fun ImportScreen(
                                         // 某张 CSS 没取回来时页面不会报错，只是悄悄少一份样式
                                         // （教务首页轮播就是这样塌成一块空白的）。这里补一份。
                                         view?.evaluateJavascript(CSS_SELF_HEAL_JS, null)
+                                        // 页面重载后 style 会跟着文档一起消失，每次加载完再挂一次。
+                                        view?.applyPageCss()
                                         val target = url.orEmpty()
+                                        pageSeq += 1
+                                        val seq = pageSeq
                                         // 二次认证页正文基本是空的（要企业微信动态码），
                                         // 不给提示的话用户只会看到一片空白，以为卡死。
+                                        // 而且动态码只能人来看手机，网页必须露出来。
                                         if (!mfaHinted && target.contains("reAuth", true)) {
                                             mfaHinted = true
-                                            toast("教务要求二次认证：请按页面提示用企业微信动态码完成")
+                                            webReveal = true
+                                            toast("教务要求二次认证，请按页面提示完成")
                                         }
-                                        // 掉回登录页：有记住的账号密码就自动登录，没有才让用户手输。
-                                        // 登录成功后落在门户/其它页不再自动跳课表——由用户自己导航。
-                                        if (looksLikeLoginPage(target)) {
+                                        // 掉回登录页：有记住的账号密码就静默填表提交（网页藏着），
+                                        // 没有才把网页露出来让用户手输。
+                                        val isLogin = looksLikeLoginPage(target)
+                                        if (isLogin) {
+                                            sawLoginPage = true
+                                            hiddenNote = "正在登录教务…"
+                                            if (loginWatchResult) {
+                                                // 原生登录卡提交后又落回登录页 = 失败：
+                                                // 读页面错误文案、换一张验证码，留在卡里让用户改。
+                                                loginWatchResult = false
+                                                loginDialogBusy = false
+                                                loginDialogOpen = true
+                                                view?.evaluateJavascript(CAS_LOGIN_ERROR_JS) { raw ->
+                                                    val err = runCatching {
+                                                        JSONTokener(raw).nextValue() as? String
+                                                    }.getOrNull().orEmpty()
+                                                    val page = webView
+                                                    if (page != null) {
+                                                        refreshLoginCaptcha(
+                                                            page,
+                                                            err.ifBlank { "登录失败，请检查账号密码" },
+                                                        )
+                                                    }
+                                                }
+                                                return
+                                            }
                                             autoLoginIfPossible(view ?: return)
+                                        } else {
+                                            // 登录成功：网页是自动打开的（用户没主动要看）就重新藏回去，
+                                            // 别把人扔进教务系统里看它几十秒的 AJAX 慢慢填内容。
+                                            if (sawLoginPage && !manualReveal) webReveal = false
+                                            // 用户点过「导入」但那时网页还没就绪：现在可以真取了。
+                                            if (pendingImport) {
+                                                pendingImport = false
+                                                autoSynced = true
+                                                importSelected()
+                                                return
+                                            }
+                                            if (!autoSynced && !target.contains("reAuth", true) &&
+                                                (sawLoginPage || school != null || cacheShown)
+                                            ) {
+                                                // 拿到非登录页 = 会话有效。几条路都直接拉学期列表：
+                                                // 刚登录完（sawLoginPage）、靠旧 Cookie 冷启动
+                                                // （school != null）、面板已经用缓存弹出来（cacheShown）。
+                                                // 等一会儿再动手：CAS 票据落地后常还有一次 302，立刻发请求
+                                                // 会被新导航打断（fetch 随文档一起没了）；期间又跳走就放弃这一轮，
+                                                // 让下一个 onPageFinished 重新决定。刚登录完的那条链更长，多等一拍。
+                                                val wait = if (sawLoginPage) 1500L else 600L
+                                                view?.postDelayed({
+                                                    if (pageSeq != seq) return@postDelayed
+                                                    val now = view.url.orEmpty()
+                                                    if (looksLikeLoginPage(now)) return@postDelayed
+                                                    autoSynced = true
+                                                    if (cacheShown) {
+                                                        // 面板已经弹着了：后台刷新，不打扰用户。
+                                                        startSync(scanYears, refresh = true)
+                                                    } else {
+                                                        hiddenNote = "正在获取学期列表…"
+                                                        startSync(scanYears, fallbackToRecognize = false)
+                                                    }
+                                                }, wait)
+                                            }
                                         }
                                     }
 
-                                    override fun shouldOverrideUrlLoading(
+                                    // 主文档根本没打开（断网、网关挡了、域名解析失败）时不会走
+                                    // onPageFinished，遮罩会一直停在「正在连接教务…」。这里把
+                                    // 状态翻成失败态，用户至少能看到「重试 / 手动登录」。
+                                    override fun onReceivedError(
                                         view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: android.webkit.WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame != true) return
+                                        // 只有「真的连不上」才算失败。跳转链里被取消的那一次
+                                        // （ERR_ABORTED 之类）也会回调到这里，当成失败会让遮罩
+                                        // 在登录途中闪一下红色文案。
+                                        val real = setOf(
+                                            WebViewClient.ERROR_UNKNOWN,
+                                            WebViewClient.ERROR_HOST_LOOKUP,
+                                            WebViewClient.ERROR_CONNECT,
+                                            WebViewClient.ERROR_IO,
+                                            WebViewClient.ERROR_TIMEOUT,
+                                        )
+                                        if (error?.errorCode !in real) return
+                                        hiddenNote = null
+                                        autoFailed = true
+                                    }
+
+                                    override fun shouldOverrideUrlLoading(                                        view: WebView?,
                                         request: WebResourceRequest?
                                     ): Boolean {
                                         val target = request?.url?.toString().orEmpty()
@@ -910,7 +1530,7 @@ fun ImportScreen(
                                                 return true
                                             }
                                         }
-                                        return openExternal(ctx, target)
+                                        return openExternal(context, target)
                                     }
                                 }
                                 settings.javaScriptEnabled = true
@@ -922,27 +1542,372 @@ fun ImportScreen(
                                 // 登录时容易被弹验证码；抹掉 wv 标记，和普通浏览器同一副面孔。
                                 settings.userAgentString =
                                     WebSettings.getDefaultUserAgent(context).replace("; wv)", ")")
-                                // 首屏就按当前深浅渲染：若等 LaunchedEffect 下发，登录页会先闪一帧浅色。
-                                // 之后深浅变化由那个 effect 跟上（见 applyNightMode）。
-                                applyNightMode(dark)
+                                // 网页固定按浅色渲染（不再跟随应用深浅）。只把 WebView 自己的
+                                // 底色钉成白色：首帧、过滚回弹、缩放露出的边都不会闪出别的颜色。
+                                setBackgroundColor(0xFFFFFFFF.toInt())
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 // debug 包开 WebView 远程调试：空白页/风控页这类问题要靠 DevTools 协议看真实 URL 和 DOM。
                                 val dbg = (context.applicationInfo.flags and
                                     android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                                 if (dbg) WebView.setWebContentsDebuggingEnabled(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                // 进入时先把登录数据清干净再加载：上次进程被杀、onDispose 没走到，
-                                // 也不会带着旧 Cookie / 旧账号进来，一律从干净的登录页开始。
-                                clearLoginData {
-                                    // 自定义入口：有上次手动输入的地址就直接回填加载，没有则空页。
-                                    if (startUrl.isNotBlank()) loadUrl(startUrl)
-                                }
+                                // 不再「进来先清干净」：带着上次留下的 Cookie 直接加载，
+                                // 多数时候已经是登录态，页面根本不会落到登录页。
+                                if (startUrl.isNotBlank()) loadUrl(startUrl)
                                 webView = this
                             }
                         },
                     )
+
+            // 静默阶段盖在网页上的一层：WebView 照常满屏加载（视口、布局、脚本全部正常），
+            // 只是被这层挡住看不见——用户只看得到一句进度，看不到教务系统。
+            // 为什么不是把 WebView 缩成 1dp：视口按真实尺寸算，缩到极小会让靠 100vh 撑高的
+            // 页面塌成一条，按容器宽度初始化布局的登录页脚本也会直接报错。
+            if (!webReveal) {
+                ImportSilentCover(
+                    note = syncProgress
+                        ?: hiddenNote
+                        ?: if (autoFailed) "没能自动获取课表" else "正在连接教务…",
+                    failed = autoFailed && !syncScanning,
+                    onRetry = {
+                        autoFailed = false
+                        hiddenNote = "正在连接教务…"
+                        autoSynced = false
+                        // 自动登录那轮失败过的话允许再来一次。
+                        autoLoginTried = false
+                        webView?.reload()
+                    },
+                    // 手动登录：打开原生登录卡（账号/密码/验证码都在 App 里填），
+                    // 不再把教务网页露出来——网页只在「切换账号」或验证码图抓不到时才露。
+                    onManual = {
+                        loginDialogOpen = true
+                        loginDialogMsg = null
+                    },
+                    // 换号：把 Cookie / 记住的密码一起清掉，回登录页重新登。
+                    // 只在失败态露出，平时不拿这颗按钮打扰人。
+                    onSwitchAccount = {
+                        manualReveal = true
+                        webReveal = true
+                        autoFailed = false
+                        hiddenNote = null
+                        autoLoginTried = false
+                        autoSynced = false
+                        JwTermCache.clear(context)
+                        clearLoginData { webView?.loadUrl(startUrl) }
+                    },
+                )
+            }
+
+            // 一键同步的「选择学期」面板：与原生「教务系统」页共用同一个外层宿主面板，
+            // 两块板的圆角、留白、按钮和玻璃质感完全一致（见 HostedTermSyncSheet）。
+            HostedTermSyncSheet(
+                open = syncSheetOpen,
+                scanning = syncScanning,
+                progress = syncProgress,
+                found = syncFound,
+                selected = syncSelected,
+                // 与原生导课页同一条判断（共用 MAX_SCAN_YEARS），两页的面板行为一致。
+                canScanMore = !syncScanning && scanYears < MAX_SCAN_YEARS,
+                onToggle = { key ->
+                    syncSelected =
+                        if (key in syncSelected) syncSelected - key else syncSelected + key
+                },
+                onScanMore = { startSync(scanYears + 1) },
+                // 取消 = 这次不导入：关掉面板直接退出导课页，不写库、也不把网页露出来
+                // （露出来就是那个要加载几十秒的教务门户）。
+                onDismiss = {
+                    syncSheetOpen = false
+                    onBack()
+                },
+                onClosed = { syncSheetOpen = false },
+                onConfirm = { importSelected() },
+                // 这一页平时不录 WebView；面板开着的那一阵临时恢复，才有真采样玻璃。
+                forceRecording = true,
+            )
+
+            // ------------------------------------------------------ 导入确认
+            // 原来点「导入」直接覆盖写库。现在先把改动量摆出来，确认之后才落。
+            confirmPreview?.let { preview ->
+                AppConfirmDialog(
+                    title = "确认导入",
+                    subtitle = if (preview.unchanged) {
+                        "课表和教务完全一致，导入不会改动任何课程"
+                    } else {
+                        "手动添加的课程不会被删除"
+                    },
+                    primaryLabel = "导入",
+                    onPrimary = {
+                        val single = pendingJw
+                        val batch = pendingBatch
+                        pendingJw = null
+                        pendingBatch = null
+                        confirmPreview = null
+                        when {
+                            single != null -> vm.importFromJw(single.first, single.second) { ok ->
+                                if (ok) onImported()
+                            }
+
+                            batch != null -> vm.importFromJwBatch(batch) { ok ->
+                                if (ok) onImported()
+                            }
+                        }
+                    },
+                    secondaryLabel = "取消",
+                    onDismiss = {
+                        pendingJw = null
+                        pendingBatch = null
+                        confirmPreview = null
+                    },
+                    onSecondary = {
+                        pendingJw = null
+                        pendingBatch = null
+                        confirmPreview = null
+                    },
+                ) {
+                    preview.terms.forEach { term ->
+                        Text(
+                            text = term.semesterName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                        Text(
+                            text = buildString {
+                                append("新增 ${term.plan.added} 门")
+                                append(" · 更新 ${term.plan.updated} 门")
+                                if (term.plan.removed > 0) append(" · 移除 ${term.plan.removed} 门")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+
+            // CAS 原生登录卡：账号 / 密码 / 验证码都在 App 里填，提交时注入隐藏 WebView、
+            // 由页面自己的 login.js 加密并表单提交——用户全程看不到教务网页。
+            if (loginDialogOpen) {
+                AppDialog(
+                    title = "登录教务",
+                    subtitle = "密码经系统安全芯片加密保存在本机，仅用于登录教务",
+                    onDismiss = {
+                        loginDialogOpen = false
+                        loginDialogBusy = false
+                        loginWatchResult = false
+                        // 取消 = 这次不登了：遮罩转成失败态，留「重试 / 手动登录 / 切换账号」，
+                        // 不让人对着「正在登录教务…」的假进度发呆。
+                        autoFailed = true
+                        hiddenNote = null
+                    },
+                    buttons = {
+                        TextActionButton(
+                            text = "取消",
+                            onClick = {
+                                loginDialogOpen = false
+                                loginDialogBusy = false
+                            },
+                            contentColor = TextSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextActionButton(
+                            text = if (loginDialogBusy) "登录中…" else "登录",
+                            enabled = !loginDialogBusy &&
+                                loginDialogUser.isNotBlank() &&
+                                loginDialogPass.isNotBlank(),
+                            onClick = {
+                                val page = webView ?: return@TextActionButton
+                                casLogin(
+                                    page = page,
+                                    user = loginDialogUser.trim(),
+                                    pass = loginDialogPass,
+                                    captcha = loginDialogCaptcha.trim(),
+                                    fromDialog = true,
+                                )
+                            },
+                            emphasized = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LoginField(
+                            value = loginDialogUser,
+                            onValueChange = { loginDialogUser = it },
+                            placeholder = "学号",
+                        )
+                        LoginField(
+                            value = loginDialogPass,
+                            onValueChange = { loginDialogPass = it },
+                            placeholder = "密码",
+                            password = true,
+                        )
+                        if (loginDialogCaptchaImg != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                LoginField(
+                                    value = loginDialogCaptcha,
+                                    onValueChange = { loginDialogCaptcha = it },
+                                    placeholder = "验证码",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                val captchaBitmap = remember(loginDialogCaptchaImg) {
+                                    loginDialogCaptchaImg?.let(::decodeCaptchaBitmap)
+                                }
+                                if (captchaBitmap != null) {
+                                    Image(
+                                        bitmap = captchaBitmap,
+                                        contentDescription = "验证码，点击更换",
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .clickable {
+                                                webView?.let { refreshLoginCaptcha(it, null) }
+                                            },
+                                    )
+                                }
+                            }
+                        }
+                        if (loginDialogMsg != null) {
+                            Text(
+                                text = loginDialogMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+/**
+ * 静默阶段盖在 WebView 上的一层：一句进度 + 一个「手动登录」出口。
+ *
+ * 网页在下面照常满屏加载（视口、布局、脚本都按真实尺寸跑），这层只负责挡住它。
+ * 失败态（自动那一轮什么都没拿到）多给一颗「重试」；任何状态下都留「手动登录」，
+ * 免得自动路径卡住时用户没有别的路可走。
+ *
+ * 用 [AppBackground] 实底而不是半透明：这一层的职责就是「别让人看见网页」。
+ */
+/**
+ * 原生登录卡里的输入框：和地址栏同一套中性灰底样式（无描边、12dp 圆角），
+ * 高度矮一档（44dp）适配玻璃卡的内边距。
+ */
+@Composable
+private fun LoginField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    password: Boolean = false,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+        visualTransformation =
+            if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (password) KeyboardType.Password else KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
+        cursorBrush = SolidColor(Accent),
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(InteractionPale)
+            .padding(horizontal = 12.dp),
+        decorationBox = { inner ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+                inner()
+            }
+        },
+    )
+}
+
+/** CAS 验证码 dataURL（`data:image/png;base64,...`）→ Compose ImageBitmap；解不出来返回 null。 */
+private fun decodeCaptchaBitmap(dataUrl: String): ImageBitmap? {
+    val b64 = dataUrl.substringAfter("base64,", "")
+    if (b64.isEmpty()) return null
+    return runCatching {
+        val bytes = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP)
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+    }.getOrNull()
+}
+
+@Composable
+private fun ImportSilentCover(
+    note: String,
+    failed: Boolean,
+    onRetry: () -> Unit,
+    onManual: () -> Unit,
+    onSwitchAccount: () -> Unit,
+) {
+    val background = AppBackground
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (failed) TextPrimary else TextSecondary,
+            )
+            if (failed) {
+                Spacer(Modifier.height(20.dp))
+                // 与「导入」同一颗玻璃胶囊：这一层已经全是玻璃语言，不再出现黑底实心按钮。
+                LiquidActionButton(
+                    text = "重试",
+                    onClick = onRetry,
+                    surfaceColor = MenuOverlayFill,
+                    contentColor = InteractionInk,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SilentCoverAction(text = "手动登录", onClick = onManual)
+                if (failed) {
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    SilentCoverAction(text = "切换账号", onClick = onSwitchAccount)
+                }
+            }
+        }
+    }
+}
+
+/** 遮罩上的次要动作：小灰字，不用胶囊——这一层不该有「主按钮」的气势。 */
+@Composable
+private fun SilentCoverAction(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = TextSecondary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(percent = 50))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
 }
 
 /**
@@ -1057,23 +2022,24 @@ private fun ImportAddressBar(
 }
 
 /**
- * 右上角的「识别」胶囊：与各页顶栏同一套液态玻璃（[LiquidActionButton]）——
+ * 右上角的「导入」胶囊：与各页顶栏同一套液态玻璃（[LiquidActionButton]）——
  * vibrancy + blur(2dp) + lens(12dp, 24dp) + 库默认高光/阴影 + 4dp 按压缩放 + 跟手光斑。
  *
  * 唯一与纯玻璃不同的是给了一层偏白的表面：这颗按钮浮在网页上面，
  * 网页底色不可控，完全透明的玻璃配黑字在深色页面上会看不见。
  * 白表面留一点透（0.86），底下的网页仍能隐约透上来，玻璃感还在。
  *
- * 识别中按钮压暗并换成「识别中」，避免重复点；不用转圈——胶囊太小，转圈会把文字挤没。
+ * 点一下 = 一键同步（[importOrRecognize]）：先按学期主动去要，拿不到再退回「识别当前页」。
+ * 处理中按钮压暗并换成「导入中」，避免重复点；不用转圈——胶囊太小，转圈会把文字挤没。
  */
 @Composable
-private fun RecognizeButton(
+private fun ImportButton(
     parsing: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LiquidActionButton(
-        text = if (parsing) "识别中" else "识别",
+        text = if (parsing) "导入中" else "导入",
         onClick = onClick,
         enabled = !parsing,
         surfaceColor = MenuOverlayFill,

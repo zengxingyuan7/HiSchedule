@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,6 +64,7 @@ import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.findCourseConflicts
+import com.hischedule.app.ui.BrowsingState
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.GlassDock
@@ -74,6 +73,7 @@ import com.hischedule.app.ui.components.GlassDockSlot
 import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.ChevronDirection
+import com.hischedule.app.ui.components.ConfirmDialog
 import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.FormRow
 import com.hischedule.app.ui.components.InlineTextField
@@ -81,12 +81,14 @@ import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.GlassSheet
+import com.hischedule.app.ui.design.DialogNote
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.WeekPickerGrid
 import com.hischedule.app.ui.components.WeekPresetChip
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
+import com.hischedule.app.ui.components.confirm
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
@@ -169,7 +171,10 @@ fun AddCourseScreen(
     editingId: Long? = null,
     onBack: () -> Unit,
 ) {
-    val semester by vm.currentSemester.collectAsState(initial = null)
+    // 加课 / 改课都落在**正在浏览**的那张课表上：用户看着哪张就在这里改哪张，
+    // 回看旧学期时补一条旧课，不会悄悄写进另一张看不见的当前课表。
+    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
+    val semester = browsing.semester
     val settings by vm.settings.collectAsState()
     // 打开任何底部面板前先收键盘、清焦点：
     // - 键盘还开着时面板和输入法窗口同时做动画，页面每帧都在重排，非常卡；
@@ -184,7 +189,7 @@ fun AddCourseScreen(
     // 节次上限跟着当前作息表走：换了一套 12 节的作息，滚轮也能选到第 12 节。
     val periodCount = settings.periodTimes.size.coerceAtLeast(1)
 
-    val courses by vm.courses.collectAsState()
+    val courses by vm.browsingCourses.collectAsState()
     val editingCourse = remember(courses, editingId) {
         editingId?.let { id -> courses.firstOrNull { it.id == id } }
     }
@@ -261,10 +266,13 @@ fun AddCourseScreen(
             repeat(count) { add(slotKeySource.next()) }
         }
     }
-    // 删除整门课要走确认：所有时段一次清空，别让手滑直接删没。
-    var confirmDeleteCourse by remember { mutableStateOf(false) }
-    // 删除单个时段同样先确认：记下要删的时段下标，确认后才从列表里移除。
+    // 删除确认分两种载体，按**触发点在哪**选（同 ConfirmSheet.kt 的说明）：
+    // - 底部胶囊（「删除课程」）→ 贴底面板，`glassSheet.confirm()` 一句话开；
+    // - 时段行尾那一行（屏幕中部）→ 居中卡片，`ConfirmDialog`。
+    //   面板贴底时确认键反而离手指更远，要多倒一手，所以按不下去。
+    // 两个状态：要删的时段下标 / 是否要删整门课（只剩一段时行尾那颗删除就是删整门课）。
     var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
+    var pendingDeleteWhole by remember { mutableStateOf(false) }
     // 正在收起动画里的时段下标（-1 = 没有）：先让它从画面上矮下去，播完才真的从表单里划掉。
     // 修改页删完时段直接落库退出，看不到动画，所以那边不经过这一步。
     var leavingSlot by remember { mutableStateOf(-1) }
@@ -304,6 +312,29 @@ fun AddCourseScreen(
     // 哪个时段正在弹周数 / 节数选择面板（null = 没有面板）。
     // 周次 / 节次面板都由 AppRoot 的玻璃宿主来画（必须在页面录制层外面，见 GlassSheet.kt）。
     val glassSheet = LocalGlassSheetHost.current
+
+    /**
+     * 删整门课的标题：两处入口必须报同一个名字——
+     * 底部胶囊的「删除课程」、以及只剩一段时行尾那颗「删除」。
+     */
+    fun deleteCourseTitle(): String =
+        "删除「${name.trim().ifBlank { editingCourse?.name.orEmpty() }}」？"
+
+    /**
+     * 删整门课（**贴底面板**版）：只在底部胶囊那一处用。
+     *
+     * 行尾那颗「删除」虽然也是删整门课，但触发点在屏幕中部，走的是居中卡片
+     * （[ConfirmDialog]，见页面末尾）——载体跟着手指的位置走，动作不变。
+     */
+    fun confirmDeleteWholeCourseInSheet() {
+        val course = editingCourse ?: return
+        glassSheet?.confirm(
+            title = deleteCourseTitle(),
+            onConfirm = { vm.deleteCourseEntirely(course) { onBack() } },
+        ) {
+            DialogNote("所有上课时间会一并移除，且不可恢复。")
+        }
+    }
 
     // 与已有课程时间冲突：同一天 + 节次相交 + 周次有交集。表单里不再常驻提示，
     // 只在点保存时弹一次确认——录课过程中反复弹出反而吵。
@@ -455,7 +486,8 @@ fun AddCourseScreen(
                             enteringSlot = slots.lastIndex
                         } else {
                             // 删除整门课仍然要走确认：所有时段一次清空，别让手滑直接删没。
-                            confirmDeleteCourse = true
+                            // 面板就从这颗胶囊的位置升起来，确认键仍在拇指区，删完直接退出这一页。
+                            confirmDeleteWholeCourseInSheet()
                         }
                     },
                 )
@@ -510,8 +542,10 @@ fun AddCourseScreen(
                     disappearing = index == leavingSlot,
                     onDisappeared = { removeSlotAt(index) },
                 ) {
-                    // 多段（或编辑时只展示一段、其余被折叠）才需要时段头。
-                    if (slots.size > 1 || hiddenRows.isNotEmpty()) {
+                    // 多段（或编辑时只展示一段、其余被折叠）才需要时段头；
+                    // **编辑一门只有一段的课也要露出来**：那颗「删除」是删整门课的入口，
+                    // 藏起来的话用户在这一页只能找到底部胶囊，会以为时段不能删。
+                    if (slots.size > 1 || hiddenRows.isNotEmpty() || editingCourse != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -543,18 +577,28 @@ fun AddCourseScreen(
                                 )
                             }
                             Spacer(Modifier.weight(1f))
-                            // 只留一段时不给删（那该用「删除课程」）；详情卡模式下隐藏的时段也算在内，
-                            // 所以当前这段即使表单里只有它一个也能删。右端占位保证行宽行高一致。
+                            // 详情卡模式下隐藏的时段也算在内，所以当前这段即使表单里只有它一个也画出来。
+                            // **只剩一段时这颗「删除」删的是整门课**（它下面那套「只删这一段时间」的
+                            // 文案会说谎），确认卡片见页面末尾。
+                            // 新建页只有一段时不画：那里删了等于空表单，没有意义。
+                            // 右端占位保证行宽行高一致。
                             Box(
                                 modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
                                 contentAlignment = Alignment.CenterEnd,
                             ) {
-                                if (slots.size + hiddenRows.size > 1) {
+                                if (slots.size + hiddenRows.size > 1 || editingCourse != null) {
                                     SlotDeletePill(
                                         onClick = {
                                             closeIme()
                                             // 先确认再删：删除不可顺手就来。
-                                            pendingDeleteSlot = index
+                                            // 触发点在这一行（屏幕中部），用居中卡片；面板贴底反而
+                                            // 让确认键离手指更远。只剩这一段时点它是删整门课——
+                                            // 卡片会写明，别让「只删这一段时间」骗人。
+                                            if (slots.size + hiddenRows.size <= 1) {
+                                                pendingDeleteWhole = true
+                                            } else {
+                                                pendingDeleteSlot = index
+                                            }
                                         },
                                     )
                                 }
@@ -714,52 +758,25 @@ fun AddCourseScreen(
         // 和课表管理的「删除」是同一颗，不再跟着表单滚。
     }
 
-    if (confirmDeleteCourse && editingCourse != null) {
-        // 删除整门课的确认：与「删除时段」「撞课」共用 [AppConfirmDialog]，
-        // 圆角、留白、按钮顺序不会再各自漂移。
-        AppConfirmDialog(
-            title = "删除「${name.trim().ifBlank { editingCourse.name }}」？",
-            icon = Icons.Outlined.DeleteOutline,
-            destructive = true,
-            onDismiss = { confirmDeleteCourse = false },
-            primaryLabel = "删除",
-            onPrimary = {
-                confirmDeleteCourse = false
-                vm.deleteCourseEntirely(editingCourse) { onBack() }
-            },
-            secondaryLabel = "取消",
-            onSecondary = { confirmDeleteCourse = false },
-        ) {
-            Text(
-                text = "所有上课时间会一并移除，且不可恢复。",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-
+    // 删单个时段：触发点是时段行尾那两个字，在屏幕中部，所以确认用居中卡片
+    // （贴底面板的确认键反而要往下够）。标题优先报时间（「周一 第3-4节」）——比「时段2」
+    // 这种编号好认，也不会长到折行；正文按两种情境分开写：修改页是立即落库、
+    // 添加页只是从表单里划掉，两种情况的生效时机正好相反。
     pendingDeleteSlot?.let { index ->
-        // 删除单个时段的确认：标题优先报时间（「周一 第3-4节」）——比「时段2」这种编号
-        // 好认，也不会长到折行；正文按两种情境分开写：修改页是立即落库，添加页只是从
-        // 表单里划掉，不能共用一句「保存后移除」（两种情况的生效时机正好相反）。
-        val deletingSlotLabel = slots.getOrNull(index)?.takeIf { !it.isUnset }?.label()
-        val deletingSlotNo = slotNumbers.getOrElse(index) { index + 1 }
-        val deletingCurrentSlot = editingCourse != null && slotIds.getOrNull(index) == editingId
-        AppConfirmDialog(
+        val slotLabel = slots.getOrNull(index)?.takeIf { !it.isUnset }?.label()
+        val slotNo = slotNumbers.getOrElse(index) { index + 1 }
+        val editing = editingCourse != null
+        val deletingCurrent = editing && slotIds.getOrNull(index) == editingId
+        ConfirmDialog(
             title = when {
-                deletingSlotLabel != null -> "删除$deletingSlotLabel？"
-                deletingCurrentSlot -> "删除当前时段？"
-                else -> "删除时段$deletingSlotNo？"
+                slotLabel != null -> "删除$slotLabel？"
+                deletingCurrent -> "删除当前时段？"
+                else -> "删除时段$slotNo？"
             },
-            icon = Icons.Outlined.DeleteOutline,
-            destructive = true,
             onDismiss = { pendingDeleteSlot = null },
-            primaryLabel = "删除",
-            onPrimary = {
+            onConfirm = {
                 pendingDeleteSlot = null
-                if (editingCourse != null) {
+                if (editing) {
                     // 修改页删完即落库退出，这一页马上就不在了，直接删、不播动画。
                     removeSlotAt(index)
                     saveNow()
@@ -769,22 +786,31 @@ fun AddCourseScreen(
                     leavingSlot = index
                 }
             },
-            secondaryLabel = "取消",
-            onSecondary = { pendingDeleteSlot = null },
         ) {
-            Text(
+            DialogNote(
                 // 手动断行：让折行落在句号后，别把「保存后」这种词拆到两行。
-                text = if (editingCourse != null) {
+                if (editing) {
                     "只删这一段时间，其他时段保留。\n删除后立即生效，无法撤销。"
                 } else {
                     "只从这次表单里划掉，其余时段照旧。\n保存后才会写进课表。"
                 },
-                style = MaterialTheme.typography.bodySmall,
-                lineHeight = 19.sp,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+
+    // 只剩一段时，行尾那颗「删除」删的是整门课：入口同样在屏幕中部，用居中卡片。
+    // 底部胶囊的「删除课程」走的是贴底面板——两处动作相同、载体不同，
+    // 因为用户的手指停在不同的位置（见 ConfirmSheet.kt 的分工说明）。
+    if (pendingDeleteWhole) {
+        ConfirmDialog(
+            title = deleteCourseTitle(),
+            onDismiss = { pendingDeleteWhole = false },
+            onConfirm = {
+                pendingDeleteWhole = false
+                editingCourse?.let { vm.deleteCourseEntirely(it) { onBack() } }
+            },
+        ) {
+            DialogNote("所有上课时间会一并移除，且不可恢复。")
         }
     }
 
@@ -818,22 +844,10 @@ fun AddCourseScreen(
                 )
             }
             if (conflicts.size > 3) {
-                Text(
-                    text = "还有 ${conflicts.size - 3} 门课也在这个时间",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                DialogNote("还有 ${conflicts.size - 3} 门课也在这个时间")
             }
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = "保存后课表同一格里只显示一门课，右下角标出这格共有几门，点开可以分别查看。",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            DialogNote("保存后课表同一格里只显示一门课，右下角标出这格共有几门，点开可以分别查看。")
         }
     }
 }

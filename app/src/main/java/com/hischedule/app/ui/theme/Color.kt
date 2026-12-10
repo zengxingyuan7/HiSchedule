@@ -252,6 +252,22 @@ val SurfaceContainer: Color
     @Composable get() = LocalAppColors.current.surfaceContainer
 val GlassDockFill: Color
     @Composable get() = LocalAppColors.current.glassDock
+
+/**
+ * 玻璃「功能按钮」的表面底色：顶栏圆钮（返回 / 更多 / 导入）、顶栏动作胶囊
+ * （保存 / 管理 / 完成）、贴底胶囊（新建 / 删除 / 获取课表）共用这一层。
+ *
+ * 值就是 0.72 的 [GlassDockFill]（浅色纯白、深色 0xFF2A2A2D），与 [GlassDock] 逐字相同。
+ * 以前顶栏的玻璃不填色、只靠 vibrancy 和库自带高光，落在页面底色上几乎透明，
+ * 与底部那颗白胶囊同屏时是两种颜色（用户 2026-12-09 就指出过）。
+ *
+ * **不要在调用处自己写 `GlassDockFill.copy(alpha = …)`**：顶栏 40dp 圆钮和
+ * 底部 48dp 胶囊一旦差一点，两颗并排就能看出深浅。
+ *
+ * 与 [GlassSheetFadeFill] 同理，这个 token 存在的意义就是「只有一处定义 alpha」。
+ */
+val GlassButtonFill: Color
+    @Composable get() = LocalAppColors.current.glassDock.copy(alpha = 0.72f)
 val SurfaceHigh: Color
     @Composable get() = LocalAppColors.current.surfaceHigh
 val SurfaceHighest: Color
@@ -292,6 +308,16 @@ val GlassContainer: Color
     @Composable get() = LocalAppColors.current.glassContainer
 val GlassSheetFill: Color
     @Composable get() = LocalAppColors.current.glassSheet
+
+/**
+ * 玻璃面板在「空采样」档（拿不到 backdrop，例如独立窗口或首次组合）下的表面色。
+ *
+ * 值就是 0.96 的 [GlassSheetFill]，但不许各处自己写 `copy(alpha = 0.96f)`：
+ * 面板在这个档位下会额外盖一条顶部渐隐（学期列表），两处只要差一点，
+ * 渐隐条就会比面板本身亮/暗一条，看起来像贴了张纸。
+ */
+val GlassSheetFadeFill: Color
+    @Composable get() = LocalAppColors.current.glassSheet.copy(alpha = 0.96f)
 
 val TextPrimary: Color
     @Composable get() = LocalAppColors.current.textPrimary

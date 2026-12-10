@@ -37,14 +37,14 @@ class JwParserMobileTest {
     fun mobileSemesterBuildsFromXnmXqm() {
         val term1 = JwParser.mobileSemester("2026", "3")!!
         assertEquals("2026-2027 第1学期", term1.name)
-        assertEquals(2026, term1.startDate.year)
-        assertEquals(9, term1.startDate.monthValue)
+        // 开学日不再猜：课表接口不给日期，校历没取到就是 null（界面不显示「第 X 周」），
+        // 不再按 9 月 1 日 / 2 月 1 日塞占位值。
+        assertNull(term1.startDate)
         assertEquals(DEFAULT_SEMESTER_WEEKS, term1.totalWeeks)
 
         val term2 = JwParser.mobileSemester("2026", "12")!!
         assertEquals("2026-2027 第2学期", term2.name)
-        assertEquals(2027, term2.startDate.year)
-        assertEquals(2, term2.startDate.monthValue)
+        assertNull(term2.startDate)
 
         assertNull(JwParser.mobileSemester("abc", "3"))
         assertNull(JwParser.mobileSemester("2026", "99"))

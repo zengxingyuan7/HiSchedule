@@ -1,11 +1,9 @@
 package com.hischedule.app.ui.settings
 
-import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +26,6 @@ import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,16 +42,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.R
 import com.hischedule.app.domain.UpdateChannel
-import com.hischedule.app.glass.rememberGlassHaptics
 import com.hischedule.app.update.Updater
 import com.hischedule.app.update.UpdateAvailableDialog
 import com.hischedule.app.update.UpdateDownloadManager
@@ -67,6 +60,9 @@ import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.settings.SettingsSwitchRow
+import com.hischedule.app.ui.design.PageFooterNote
+import com.hischedule.app.ui.design.SoftPillButton
+import com.hischedule.app.ui.design.SoftPillPaddingH
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionInk
@@ -74,6 +70,7 @@ import com.hischedule.app.ui.theme.Outline
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
+import com.hischedule.app.ui.MessageCenter
 
 /** 顶部文案区与第一张卡片之间的留白。 */
 private val GROUP_GAP = 16.dp
@@ -83,10 +80,16 @@ private val GROUP_GAP = 16.dp
  *
  * 顶部居中放图标和名字；下面第一张卡是「更新」四行——当前版本（版本号 + 检查更新 +
  * 状态，点整行真实请求 GitHub Releases，有新版弹卡片）、更新日志、自动检测更新、更新渠道。
- * 再往下是项目 / 问题反馈两条外链。
+ * 再往下是项目 / 问题反馈两条外链，以及「开源许可」——后者不再跳网页，
+ * 而是进 App 内的许可页（三份许可证全文随包分发，见 [LicenseScreen]）。
  */
 @Composable
-fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit, onOpenChangelog: () -> Unit) {
+fun AboutScreen(
+    vm: ScheduleViewModel,
+    onBack: () -> Unit,
+    onOpenChangelog: () -> Unit,
+    onOpenLicenses: () -> Unit,
+) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     val scope = rememberCoroutineScope()
@@ -136,19 +139,11 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit, onOpenChangelog: () -
                     }
                 // 选了正式版但仓库还没发过正式版：这是通道为空，不是网络挂了。
                 Updater.FetchResult.NoRelease -> {
+                    // 没有可下载的版本：行尾写「已是最新版本」就够，不再弹提示。
                     upToDate = true
-                    Toast.makeText(
-                        context,
-                        if (settings.releaseChannel == UpdateChannel.STABLE) {
-                            "正式版还没有发布过，已是最新"
-                        } else {
-                            "当前已是最新版本 v$versionLabel"
-                        },
-                        Toast.LENGTH_SHORT,
-                    ).show()
                 }
                 Updater.FetchResult.Failed ->
-                    Toast.makeText(context, "检查失败，请检查网络后重试", Toast.LENGTH_SHORT).show()
+                    MessageCenter.post("检查失败，请检查网络")
             }
         }
     }
@@ -193,7 +188,8 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit, onOpenChangelog: () -
             )
         }
 
-        // 项目主页与问题反馈：都是「点出去看一眼」的外链，合成一块两行。
+        // 项目主页、问题反馈与开源许可合成一块三行：前两条是「点出去看一眼」的外链，
+        // 第三条进 App 内的许可页（见 [LicenseScreen]）。
         SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
             // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
             // 行尾只写仓库名（课表的英文名），不挂 owner：那一串账号名是给开发者看的，
@@ -210,18 +206,24 @@ fun AboutScreen(vm: ScheduleViewModel, onBack: () -> Unit, onOpenChangelog: () -
                 value = "GitHub Issues",
                 onClick = { openUrl(context, "${Updater.REPO_URL}/issues") },
             )
+            SettingsDivider()
+            // 开源许可：点进 App 内的许可页，那里有 GPL-3.0 / Apache-2.0 / MIT 三份正文、
+            // 本版本的源码入口和第三方组件清单。不再跳 GitHub —— GPL 要求许可证正文
+            // 随程序交付，一个外链做不到（断网、仓库改名都会让用户读不到自己的权利）。
+            SettingsRow(
+                title = "开源许可",
+                value = "GPL-3.0",
+                onClick = onOpenLicenses,
+            )
         }
 
-        // 页脚：两张外链卡之后给一行收尾，页面不至于以一块白卡硬生生结束。
-        Text(
-            text = "© 2026 Hi 课表",
-            fontSize = 11.sp,
-            color = TextSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-        )
+        // 页脚：最后一张卡下面一行收尾，页面不至于以一块白卡硬生生结束。
+        //
+        // 只写版权，不再重复「GPL-3.0」：上一张卡末行就是「开源许可 / GPL-3.0」，
+        // 相隔 60dp 再说一遍同一件事，等于让页脚自己变成冗余。许可要能查到，
+        // 那一行进许可页就够了；页脚只回答「这是谁的东西、哪一年」。
+        // 长相统一走 [PageFooterNote]（12sp 居中 + 12dp 上间距），别的页脚也用它。
+        PageFooterNote(text = "© 2026 Hi 课表")
     }
 
     newRelease?.let { release ->
@@ -293,12 +295,6 @@ private fun HeroBlock(version: String) {
     }
 }
 
-/** 动作行的高度：白底胶囊和灰字按钮同高，并排放着才不一个高一个矮。 */
-private val UpdateActionHeight = 40.dp
-
-/** 白底胶囊的左右内边距。 */
-private val UpdatePillPaddingH = 20.dp
-
 /**
  * 版本动作行：「检查更新」一颗白底胶囊 + 右边一颗灰字「更新日志」。
  *
@@ -327,7 +323,7 @@ private fun UpdateActions(
         val widest = UpdateStatusVariants.maxOf { text ->
             measurer.measure(text = text, style = textStyle, maxLines = 1).size.width
         }
-        with(density) { widest.toDp() } + UpdatePillPaddingH * 2
+        with(density) { widest.toDp() } + SoftPillPaddingH * 2
     }
 
     Column(
@@ -340,84 +336,37 @@ private fun UpdateActions(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            UpdateActionButton(
+            SoftPillButton(
                 text = status,
                 onClick = onCheck,
-                primary = true,
                 modifier = Modifier.width(pillWidth),
             )
-            UpdateActionButton(
+            SoftPillButton(
                 text = "更新日志",
                 onClick = onOpenChangelog,
                 primary = false,
-                modifier = Modifier,
             )
         }
         // 下载中在胶囊下面补一条细进度条：宽度跟胶囊走，读起来是这颗按钮自己的进度，
         // 而不是横穿整页的一条线。
+        //
+        // 进度必须补间：M3 的 determinate 进度条是直接按传入值画的，没有任何动画，
+        // 而下载只在整数百分比变化时上报一次——不补间就是每 1% 硬跳一格。
         if (progress != null) {
+            val animated by animateFloatAsState(
+                targetValue = progress / 100f,
+                animationSpec = tween(durationMillis = 260),
+                label = "updateProgress",
+            )
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { progress / 100f },
+                progress = { animated },
                 modifier = Modifier
                     .width(pillWidth)
                     .height(2.dp),
                 trackColor = Divider,
             )
         }
-    }
-}
-
-/**
- * 动作行里的一颗按钮。
- *
- * 主按钮是白底胶囊（和卡片同色，落在页面灰底上自然浮起来一层），次按钮只有灰字、
- * 没有底——一眼就能分出「这是动作」和「这是次要入口」，不必再给它们配图标。
- * 反馈沿用全局规矩：按下 0.6 透明度 + 一记轻触感，没有涟漪。
- */
-@Composable
-private fun UpdateActionButton(
-    text: String,
-    onClick: () -> Unit,
-    primary: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val haptics = rememberGlassHaptics()
-    LaunchedEffect(pressed) {
-        if (pressed) haptics.press()
-    }
-
-    Box(
-        modifier = modifier
-            .height(UpdateActionHeight)
-            .then(
-                if (primary) {
-                    Modifier
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(AppSurface)
-                } else {
-                    Modifier
-                },
-            )
-            .graphicsLayer { alpha = if (pressed) 0.6f else 1f }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = if (primary) UpdatePillPaddingH else 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (primary) InteractionInk else TextSecondary,
-            maxLines = 1,
-        )
     }
 }
 
@@ -467,51 +416,32 @@ private fun ChannelRow(
         )
 
         if (expanded) {
-            ChannelMenuPopup(
-                channel = channel,
+            // 复用课表页的通用弹出菜单：同一套从点扩散动画 + 拖动跟随灰胶囊 +
+            // 动画收起后才关闭。
+            AnimatedPopupMenu(
+                items = listOf(
+                    PopupMenuItem(
+                        label = "正式版",
+                        checked = channel == UpdateChannel.STABLE,
+                        showCheck = true,
+                    ) { if (UpdateChannel.STABLE != channel) onSelect(UpdateChannel.STABLE) },
+                    PopupMenuItem(
+                        label = "预览版",
+                        checked = channel == UpdateChannel.PRE_RELEASE,
+                        showCheck = true,
+                    ) { if (UpdateChannel.PRE_RELEASE != channel) onSelect(UpdateChannel.PRE_RELEASE) },
+                ),
                 onDismiss = { expanded = false },
-                onSelect = { selected ->
-                    // 震动交给公共菜单统一处理（按下 press + 换行 tick），
-                    // 这里不再 confirm，避免切换渠道时震两次。
-                    if (selected != channel) onSelect(selected)
-                },
+                // 两个三字选项挤在一起会显得很袖珍；给到 160dp、行高 44dp，
+                // 和整页 54dp 的设置行排在一起才不显小。
+                width = 160.dp,
+                rowHeight = 44.dp,
+                // 锚点现在是整行（行高 54dp）：往下让开一整行，菜单才不会压在行上。
+                // 右边缘本来就和卡片内容右缘对齐，不用再补 offsetX。
+                offsetY = SettingsStyle.RowHeight,
             )
         }
     }
-}
-
-/**
- * 渠道菜单：复用课表页的通用弹出菜单——同一套从点扩散动画 + 拖动跟随灰胶囊 +
- * 动画收起后才关闭。只有两个三字选项 + 一个勾，卡片收窄到 120dp。
- */
-@Composable
-private fun ChannelMenuPopup(
-    channel: UpdateChannel,
-    onDismiss: () -> Unit,
-    onSelect: (UpdateChannel) -> Unit,
-) {
-    AnimatedPopupMenu(
-        items = listOf(
-            PopupMenuItem(
-                label = "正式版",
-                checked = channel == UpdateChannel.STABLE,
-                showCheck = true,
-            ) { onSelect(UpdateChannel.STABLE) },
-            PopupMenuItem(
-                label = "预览版",
-                checked = channel == UpdateChannel.PRE_RELEASE,
-                showCheck = true,
-            ) { onSelect(UpdateChannel.PRE_RELEASE) },
-        ),
-        onDismiss = onDismiss,
-        // 之前收窄到 120dp，两个三字选项挤在一起显得很袖珍；给到 160dp、行高 44dp，
-        // 和整页 54dp 的设置行排在一起才不显小。
-        width = 160.dp,
-        rowHeight = 44.dp,
-        // 锚点现在是整行（行高 54dp）：往下让开一整行，菜单才不会压在行上。
-        // 右边缘本来就和卡片内容右缘对齐，不用再补 offsetX。
-        offsetY = SettingsStyle.RowHeight,
-    )
 }
 
 private fun channelLabel(channel: UpdateChannel): String =

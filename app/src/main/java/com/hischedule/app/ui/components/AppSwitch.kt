@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import com.hischedule.app.glass.rememberGlassHaptics
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionFill
 import com.hischedule.app.ui.theme.OnAccent
@@ -22,12 +21,6 @@ import com.hischedule.app.ui.theme.OnAccent
  * 黑白灰里它只能靠圆点左右位置区分，扫一眼要停顿；给一点颜色能立刻读出来。
  * 这是全局唯一的界面用色，按钮、导航、选中胶囊依旧是黑，别把 Accent 扩散过去。
  * 关态保持中性灰，不给它上色 —— 否则「开 / 关」的强弱差会被抹平。
- *
- * 切换时给一次干脆的确认震感：开关是有明确状态的动作，用「咔哒」而不是轻拨。
- * 这个震感跟随应用内震动总开关（关着就静音）。
- * [haptic] = false 供震动开关自己用：它不能走通用路径——打开时总开关还是关的，
- * 通用路径会被静音；关闭时总开关还是开的，通用路径又会多响一下。
- * 所以那个开关的震感由调用方在状态切换处自己处理（见 SettingsScreen.toggleHaptics）。
  */
 /** 视觉缩放：52×32dp 的轨道缩到这个比例是 44×27dp，跟 54dp 设置行、20dp 图标放在一起不显笨。 */
 private const val SwitchScale = 0.85f
@@ -36,9 +29,7 @@ private const val SwitchScale = 0.85f
 fun AppSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
-    haptic: Boolean = true,
 ) {
-    val glassHaptics = rememberGlassHaptics()
     Switch(
         modifier = Modifier.graphicsLayer {
             // M3 的轨道尺寸写死在 token 里（52×32dp），用 Modifier.size 去改会直接把轨道裁掉一角，
@@ -49,12 +40,7 @@ fun AppSwitch(
         },
         checked = checked,
         // 只在用户真实操作（点击或拖动到头）时触发，外部状态变化不会走这里。
-        onCheckedChange = onCheckedChange?.let { callback ->
-            { value ->
-                if (haptic) glassHaptics.confirm()
-                callback(value)
-            }
-        },
+        onCheckedChange = onCheckedChange,
         colors = SwitchDefaults.colors(
             checkedThumbColor = OnAccent,
             checkedTrackColor = Accent,

@@ -18,6 +18,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.hischedule.app.R
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.UserSettings
@@ -178,7 +179,10 @@ object CourseReminder {
 
     /** 与课表同一套周次口径：以「第 1 周周一」为锚点，开学日不是周一也不会差一天。 */
     private fun weekOf(semester: Semester, date: LocalDate): Int? {
-        val week = ChronoUnit.DAYS.between(semesterWeekOneMonday(semester.startDate), date).toInt() / 7 + 1
+        // 开学日未知（导课没取到校历）：算不出第几周，这学期就不排提醒；
+        // 用户在「课表设置」里补上开学日之后，重排机制会把它接回来。
+        val start = semester.startDate ?: return null
+        val week = ChronoUnit.DAYS.between(semesterWeekOneMonday(start), date).toInt() / 7 + 1
         return week.takeIf { it in 1..semester.totalWeeks }
     }
 
@@ -253,7 +257,7 @@ object CourseReminder {
         val repo = com.hischedule.app.data.ScheduleRepository.get(context)
         val settings = repo.userSettings.first()
         val semesters = repo.semesters.first()
-        val semester = semesters.find { it.id == settings.currentSemesterId } ?: semesters.firstOrNull()
+        val semester = settings.currentSemesterId?.let { id -> semesters.find { it.id == id } }
         val courses = semester?.let { repo.courses(it.id).first() }.orEmpty()
         schedule(context, semester, settings, courses)
     }
@@ -268,7 +272,8 @@ object CourseReminder {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            // 自有日历小图标：系统默认的 ic_dialog_info 是「i」气泡，和课表没关系。
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)

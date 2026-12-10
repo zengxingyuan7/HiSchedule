@@ -1,0 +1,291 @@
+# UI 设计系统：组件、token 与硬规矩
+
+> 这份文件是**唯一**的界面规范。写任何界面之前先读它；找不到需要的组件时，
+> 加一个公共组件，而不是在页面里就地写。
+>
+> 校验：`./gradlew uiGuard`（等价 `python tools/ui_guard.py`，加 `--strict` 看历史遗留）。
+
+---
+
+## 1. 一句话原则
+
+**页面里不出现数值、不出现色值、不出现新的控件长法。**
+所有视觉只有两个来源：`ui/theme`（颜色）与 `ui/design` + `ui/components`（尺寸、组件）。
+
+如果某个页面需要一种「还没有的设计」，那说明设计系统少了一件东西 ——
+把它加进公共层，写清楚什么时候用，然后再用。**不要让页面自己长出第二种胶囊。**
+
+---
+
+## 2. 新界面怎么开第一步
+
+1. 在下面第 4 节找有没有现成的骨架 / 组件。
+2. 有 → 直接用，一个 `dp`、一个 `sp`、一个色值都不要在页面里写。
+3. 没有 → 判断它属于哪一类：
+   - 只是数值（间距、字号、圆角、时长）→ 补进 `ui/design/AppTokens.kt`（`AppSpacing` / `AppRadius` / `AppType` / `AppMotion`）。
+   - 是一个控件（按钮、标签、提示、行）→ 加进 `ui/components/` 或 `ui/design/`，**public**，KDoc 写「什么时候用 / 什么时候别用」。
+   - 是某页专用的业务面板（例如选学期、选周次）→ 仍放 `ui/components/`，命名带业务含义。
+4. 更新本文件第 4 节的表。
+5. 跑 `./gradlew uiGuard`，必须 0 错误。
+
+---
+
+## 3. Token（`ui/design/AppTokens.kt`）
+
+### 间距 `AppSpacing`
+
+| token | 值 | 用在哪 |
+|---|---|---|
+| `Hairline` | 1dp | 分割线、描边（实际是 1 物理像素，见 `SettingsDivider`） |
+| `Xs` | 4dp | 图标与文字之间那档最小呼吸 |
+| `Sm` | 8dp | 组内元素之间 |
+| `Md` | 12dp | 卡片之间、段落之间 |
+| `Lg` | 16dp | 页面左右留白、卡片内左右缩进 |
+| `Xl` | 20dp | 一组内容与下一组之间 |
+| `Xxl` | 28dp | 页面底部留白 |
+
+### 圆角 `AppRadius`
+
+`Card` 20dp（卡片）· `Panel` 22dp（弹窗 / 大玻璃面板）· `Media` 14dp（图片块）·
+`Tag` 6dp（`AppTag`）· `Chip` 10dp（提示条小按钮）· `Capsule`（正圆头，**不写具体半径**）
+
+### 字号 `AppType`
+
+`Hero` 22sp · `Title` 17sp · `RowTitle` 15sp · `Body` 14sp · `BodySmall` 13sp ·
+`Footnote` 12sp · `Micro` 10sp
+
+**只有这七档。** 需要「差半号」的字号时，不要新开一档，改看是不是该用相邻那一档。
+
+### 动效 `AppMotion`
+
+`Press` 110 · `Fade` 180 · `Expand` 220 · `SheetIn` 160 · `SheetOut` 150 · `SubPage` 320（毫秒）
+
+### 颜色（`ui/theme/Color.kt`）
+
+语义色，全部是 `@Composable get()`，会随深浅色自动翻转：
+
+`AppBackground` · `AppSurface` · `SurfaceLow` · `SurfaceContainer` · `SurfaceHigh` ·
+`GlassDockFill` · `GlassButtonFill`（0.72，所有玻璃按钮的**唯一**底色）·
+`GlassSheetFill` · `GlassSheetFadeFill`（空采样档 0.96）·
+`DockInk` / `DockIdleIcon` · `Accent` / `AccentPressed` / `AccentPale` / `OnAccent` ·
+`InteractionInk` / `OnInteractionInk` / `InteractionPale` / `InteractionFill` / `InteractionMuted` ·
+`MenuOverlayFill` · `NavigationOverlayFill` / `NavigationOverlayStroke` ·
+`TextPrimary` / `TextSecondary` / `Divider` / `Outline` / `RowPressed` ·
+`IdleCell` · `WarningBg` / `WarningInk` · `DangerInk` · `TopScrim` · `CourseTones` / `DimmedCourseTone`
+
+`Accent`（浅 `#4A7CF0` / 深 `#8FB2FF`）**只有一个用途**：课表里「选中的周次」。
+别扩散到开关、按钮、选中态。
+
+---
+
+## 4. 公共组件目录
+
+### 页面骨架
+
+| 组件 | 文件 | 什么时候用 |
+|---|---|---|
+| `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊、橡皮筋、边缘渐隐 |
+| `PageTopBar` | `components/PageTopBar.kt` | 二级页顶栏（返回 + 居中标题 + 可选右动作）。换字用 `TopBarContentFade` |
+| `RoundBackButton` | `components/RoundBackButton.kt` | 顶栏左侧圆玻璃返回键（`PageTopBar` 内部已用） |
+
+二级页一律这样注册（`AppRoot.kt`）：
+
+```kotlin
+subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
+```
+
+### 卡片与行（设置类页面）
+
+| 组件 | 文件 | 什么时候用 |
+|---|---|---|
+| `SettingsCard` | `components/settings/SettingsCard.kt` | 唯一的分组卡片（白底 20dp 圆角 + 可选组标题） |
+| `SettingsStyle` | 同上 | 卡片 / 行 / 图标的全部尺寸常量 |
+| `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头） |
+| `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
+| `SettingsDivider` | 同上 | 组内发丝线，缩进由卡片下发 |
+| `FormRow` | `components/FormRow.kt` | 表单里的「标签 + 输入 / 选择」行 |
+| `AppSwitch` | `components/AppSwitch.kt` | 唯一的开关 |
+| `SuggestList` | `design/SuggestList.kt` | **输入框获得焦点后在下方列候选**（账号簿）：点一行即选中，行尾 × 删除（两步确认） |
+
+### 按钮
+
+| 组件 | 文件 | 什么时候用 |
+|---|---|---|
+| `SoftPillButton` | `design/SoftPillButton.kt` | **页面正文里**的动作：白底胶囊（primary）或纯灰字（secondary） |
+| `LiquidActionButton` | `components/LiquidActionButton.kt` | **功能层**（顶栏 / dock / 浮在滚动内容之上）的玻璃胶囊，默认填 `GlassButtonFill` |
+| `TextActionButton` | `components/TextActionButton.kt` | 玻璃容器**内部**的「取消 / 确定」（glass on glass 禁止，退成纯文字） |
+| `RoundIconButton` | `components/RoundIconButton.kt` | 圆形玻璃图标按钮（返回 / 更多 / 导入），默认填 `GlassButtonFill` |
+| `PillStyle` | `components/PillStyle.kt` | 胶囊尺寸（40dp 高 / 18dp 圆角），供上面两个复用 |
+| `SoftPillHeight` / `SoftPillPaddingH` | `design/SoftPillButton.kt` | 需要给胶囊**定宽**时用来算宽度（换字不横移） |
+
+判定：**底下有没有真实内容可以折射？** 有 → 玻璃；页面灰底上 → 白底胶囊。
+
+### 弹窗 / 面板
+
+| 组件 | 文件 | 什么时候用 |
+|---|---|---|
+| `AppDialog` / `AppConfirmDialog` | `components/AppDialog.kt` | 唯一的**居中弹窗**入口（提示类：撞课、课表已存在、更新提示）。由 `AppRoot` 的 `AppDialogOverlay` 画在录制层外，**不是**独立 Dialog 窗口 |
+| `ConfirmSheet` / `GlassSheetHost.confirm()` | `components/ConfirmSheet.kt` | 删除确认的**底部**载体：贴底玻璃面板 + 「取消 / 删除」。调用点用 `glassSheet?.confirm(...)`，不要自己写 `show { close -> … }` |
+| `ConfirmDialog()` | 同上 | 删除确认的**居中**载体（参数与上面一一对应）。触发点在屏幕中部时用它 |
+| `MenuOptionRow` | 同上 | 弹窗里的单选行（通道选择等） |
+| `GlassSheet` / `GlassSheetCard` | `components/GlassSheet.kt` | 底部大面板（真 backdrop + vibrancy + blur 16dp）。标题下的说明传 `note`，不要自己写 `Text` |
+| `WheelPickerSheet` / `WheelSpec` | `components/WheelSheets.kt` | **滚轮选择面板的唯一入口**：列数 / 列宽 / 行高 / 可见行数都是参数。`DurationSheet` 是它的单列特例 |
+| `AnimatedPopupMenu` / `PopupMenuItem` | `components/AnimatedPopupMenu.kt` | 自绘下拉菜单（「更多」菜单）。**直接调用，不要再包一层 `XxxMenuPopup`** |
+| `ExpandReveal` | `components/ExpandReveal.kt` | 从行下缘长出内容（手风琴） |
+
+**确认动作按「触发点在哪」定载体**（2026-12-10 定）：手指刚点过的位置离确认键越近越好，
+倒一次手就是一次犹豫。
+
+- **按钮在底部胶囊 → 贴底面板** `glassSheet.confirm()`：删课表、删课程。触发点就在屏幕下半部分，
+  确认键留在拇指区，点完立刻能再点。
+- **按钮在屏幕中部 → 居中卡片** `ConfirmDialog()`：时段行尾那颗「删除」（只剩一段时它删的是整门课，
+  载体不变）。这种别硬做成底部面板——确认键落到屏底，手指反而要多够一次。
+- **提示类 → 居中 `AppConfirmDialog`**：撞课、课表已存在、更新提示、开学日期提醒。这些是
+  「读一句话、点知道了」，不需要连着操作。
+- **挑一个值或勾一组 → `GlassSheet` / `WheelPickerSheet`**（周次、周数、开学日期、时长、课程周期）。
+
+反过来的禁忌同样成立：**提示类别做成底部面板**（「知道了」不需要伸手）；**中部触发的删除也别做成底部面板**。
+
+### 文本 / 标签 / 状态
+
+| 组件 | 文件 | 什么时候用 |
+|---|---|---|
+| `AppTag` | `design/AppTag.kt` | 小标签（「预发布」「当前版本」「测试功能」）。**不要另写 Tag** |
+| `PageNote` | `design/PageText.kt` | 卡片外的一段灰色说明 |
+| `PageFooterNote` | `design/PageText.kt` | 页面最后一行小字（版权、页脚） |
+| `DialogNote` | `design/PageText.kt` | 弹窗正文的一段说明（13sp 居中）。当「结论」读的那句传 `color = TextPrimary` |
+| `HintSlot` + `CenteredHint` | `design/StatusHint.kt` | 加载中 / 空 / 失败在滚动页里的居中落点 |
+| `ReleaseNotes` | `components/ReleaseNotes.kt` | 更新说明的排版（Markdown 子集） |
+| `FeatureBadge` | `components/FeatureBadge.kt` | 「测试功能」徽章（内部用 `AppTag` 的实现） |
+| `Chevron` / `ChevronStyle` | `components/Chevron.kt` | 唯一的箭头（前进 / 展开 / 收起三个方向） |
+
+### 反馈与动效
+
+| 组件 | 文件 | 什么时候用 |
+|---|---|---|
+| `pressHighlight(color)` | `components/PressHighlight.kt` | **整行可点**的行：按下铺纯色、无涟漪 |
+| `noRippleClick` | `components/PressHighlight.kt` | **几个字可点**的文字入口：无任何按下反馈 |
+| `AnimatedListRow` | `components/AnimatedListRow.kt` | 列表行的出现 / 移除动画 |
+| `ScrollEdgeFade` | `components/ScrollEdgeFade.kt` | 滚动区上下边缘渐隐 |
+| `animateGlassSize` | `components/GlassSizeAnimation.kt` | 玻璃补间尺寸（**不能**用 `animateContentSize`） |
+| `RubberBandScrollBox` / `RubberBandPagerBox` | `components/` | 回弹（纵向滚动 / 横向翻周） |
+
+### 玻璃基础设施
+
+| 组件 | 文件 | 什么时候用 |
+|---|---|---|
+| `SuppressGlassRecording` | `components/GlassRecording.kt` | 含 WebView 的页面**必须**调用，否则采样撕裂闪屏 |
+| `GlassDock` | `components/GlassDock.kt` | 贴底玻璃胶囊（新建 / 删除 / 添加时段 / 获取课表），**图标 + 文字两行** |
+| `DOCK_PILL_ICON_SIZE` / `DOCK_PILL_LABEL_SIZE` / `DOCK_PILL_GAP` | `ui/DockMetrics.kt` | 贴底胶囊两行内容的尺码（24dp / 10sp / 2dp）。**dock tab 不读它** |
+
+### 业务面板（仍属公共层，不要复制）
+
+`CourseDetailSheet`、`CreateSemesterSheet`、`WeekPickerGrid`、`WheelPicker` / `WheelSheets` /
+`WheelFrame`、`TermSyncSheet`、`HostedTermSyncSheet`
+
+**区间滚轮仍各自组合 `WheelFrame`**（课程节数、时段起止）：它们是「两列数字 + 归一规则 +
+中间短横」，联动逻辑各页不同，不塞进 `WheelPickerSheet`。
+
+---
+
+## 5. 硬规矩（违反会被 `uiGuard` 拦下或 code review 打回）
+
+### 颜色与字号
+
+- 不写 `Color(0xFF…)`、不写 `fontSize = 13.sp`。取 `ui/theme` 与 `AppType`。
+- 唯一允许的纯黑白：遮罩/渐变的 `Color.Black.copy(alpha = …)`、开关白圆点、白勾。
+
+### 组件
+
+- 不用 Material 的 `Button` / `TextButton` / `AlertDialog` / `DropdownMenu` /
+  `ModalBottomSheet` / `TopAppBar` / `FloatingActionButton`（全仓 0 处，别再引回来）。
+- 不用独立 `Dialog` 窗口；弹窗一律 `AppDialog`。
+- 不新增第二种胶囊、开关、卡片、标签、箭头。
+
+### 玻璃
+
+1. **显隐只用 `offset` 平移**，绝不用 `graphicsLayer` 的 alpha / scale / translation
+   （会建离屏层，阴影首帧按矩形画成方角）。
+2. 玻璃控件**不挂** `clip()` / `clipToBounds()` / `shadow()` / 整体 alpha / `animateContentSize()`
+   （前两者四角多出浅灰方块）。
+3. 玻璃表面填色必须**绘制期读**：`rememberUpdatedState(color)` + `onDrawSurface = { drawRect(c.value) }`。
+4. **玻璃里不叠玻璃**：玻璃容器内的操作退成 `TextActionButton` 纯文字。
+5. **底部玻璃 dock 与贴底玻璃面板不同屏**：面板打开时 dock 用 `offset` 滑出屏 + `enabled = false`。
+6. **贴底胶囊一律「图标大、文字小」的两行**：读 `DOCK_PILL_*`（24dp 图标 / 10sp 文字 /
+   2dp 间距）。自绘内容（如课表管理「新建 ↔ 删除」的 Crossfade）也必须读这组，
+   不许另写 `14.sp` 或 `20.dp`。**dock tab 例外**：`AppRoot.NavIcon` 单独一套
+   （21dp / 9sp），用户明确要求不动，别再并进来。
+7. **所有玻璃按钮都铺同一层底色 `GlassButtonFill`**（`GlassDockFill` 的 0.72）：
+   顶栏圆钮 / 顶栏动作胶囊 / 贴底胶囊。`LiquidActionButton` 与 `RoundIconButton` 的
+   `surfaceColor` 默认值就是它，调用处不要传 `null`（会退回透明玻璃，和底部白胶囊
+   同屏是两种颜色），也不许自己写 `copy(alpha = …)`。例外只有两种：主操作传
+   `InteractionInk`（黑块压场）、导入遮罩上的按钮传 `MenuOverlayFill`（遮罩本身是实色）。
+
+### 交互
+
+- 整行可点 → `pressHighlight`；文字入口 → `noRippleClick`；**都不要 Material 涟漪**。
+- 弹窗/面板关闭要有退场动画（`Animatable`，入 160 / 退 150）。
+- 覆盖层里的 `BackHandler` 必须用 `key(...)` 包住，否则被 NavHost 抢走。
+- 列表 `forEachIndexed` 必须 `key(稳定 id)`，不能用下标（删行会串）。
+- **一组已存的候选跟着输入框走，不另开弹窗**：需要「从已存的东西里挑一个」时
+  （账号簿），候选在输入框获得焦点时贴着它下方展开（`ExpandReveal` + `SuggestList`），
+  边打字边筛，行尾 × 删除（红色，两步确认）。**不要再做成「行尾一颗按钮 + 一整张弹窗」**——那比这一栏的
+  值多绕两步，账号簿为空的人还根本看不出那里能建第一份。也不用 `AnimatedPopupMenu`：
+  它是 `focusable` 的独立窗口，一弹就把焦点和键盘抢走，没法边打边筛。
+- **候选行不再用勾标「当前」**：整行本来就可点，勾会被读成「点它才切换」，改用 `AppTag("当前使用")`
+  陈述状态（`.current` = 标题加粗 + 这枚标签）。
+- **轻提示只有一条，新提示顶掉旧的**：`MessageCenter.post` 发、`AppRoot` 的 snackbar 画。
+  收集端必须先 `cancel` 上一条 + `dismiss` 当前胶囊再显示新的——`SnackbarHostState`
+  内部是 mutex，各条 `launch` 会排成一队，三条连着来最后一条要等十几秒。
+  同一句文案还在屏幕上时忽略重复（连点同一个按钮不该闪两下）。
+
+### 内容
+
+- 文案不重复同一件事（页脚不再重复卡片里已有的许可名、版本号等）。
+- 空状态用克制线稿，不用拟人笑脸。
+- **空状态下不给「点了必然失败」的入口**：没有课表时课表页右上角整颗「更多」收起
+  （保存为图片 / 导出 JSON 没有对象），「+」菜单里的「手动添课」也不出现。
+  宁可少一个按钮，也不要留一个点完只能弹「还没有课表」的按钮。
+- 深色模式只翻颜色，**不改布局数值**；WebView 一律按网页原样，不做深色。
+
+---
+
+## 6. 当前待迁移（欠账，别扩大）
+
+### 6.1 已登记白名单
+
+| 位置 | 问题 | 说明 |
+|---|---|---|
+| `components/CourseDetailSheet.kt` | 仍用独立 `Dialog` 窗口 | 自绘卡片 + 独立绘制路径，迁移到 `AppDialog` 会动交互，留待单独一轮 |
+| 全仓约 60 处 | `fontSize = N.sp` 硬编码 | 逐页换成 `AppType`；`--strict` 有完整列表 |
+| 少量 | 纯白/纯黑字面量、直读 `MaterialTheme.colorScheme` | 属可接受范围，改到就顺手换语义色 |
+
+### 6.2 页面内还存在的私有组件（下一步要抽成公共）
+
+这些是**同一种东西的第二份实现**，已经确认语义重复，但因为改动会动到各自页面的布局，
+按页面逐个迁移，不要一次性重写：
+
+| 页面 | 私有实现 | 应该变成 |
+|---|---|---|
+| `course/AddCourseScreen.kt` | `FormCard` / `CardDivider` / `HintArrow` | `SettingsCard` / `SettingsDivider` / `Chevron` |
+| `course/AddCourseScreen.kt` | `SlotDeletePill` / `SuggestionChips` | 通用删除胶囊 / 建议标签行（待新增公共组件） |
+| `settings/TimetableSettingsScreen.kt` | `EditorCard` / `RowDivider` / `EditorValueRow` | `SettingsCard` / `SettingsDivider` / `SettingsRow` |
+| `settings/TimetableSettingsScreen.kt` | `CircleIconButton` / `GroupIcon` | `RoundIconButton` / `SettingsStyle.IconSize` |
+| `semester/SemesterScreen.kt` | `RowAction`（整行右侧动作） | 通用行尾动作（待新增） |
+| `semester/SemesterScreen.kt` | `CurrentSemesterBadge` / `BrowsingBadge` | `AppTag` |
+| `components/CourseDetailSheet.kt` | `OtherWeekTag` / `PeriodCapsule` / `EditPill` | `AppTag` / 通用小节胶囊 / `SoftPillButton` |
+| `settings/ChangelogScreen.kt` | `ExpandArrow` | `Chevron`（`ExpandReveal` 已用同一枚） |
+| `week/WeekScreen.kt` | `BackToWeekPill` | 通用浮动胶囊（待新增） |
+
+迁移顺序建议：先 `TimetableSettingsScreen` 与 `AddCourseScreen`（同属表单页，抽完两类页面就统一了），
+再 `SemesterScreen`，最后动 `CourseDetailSheet`（牵涉独立窗口那笔欠账）。
+
+---
+
+## 7. 命令
+
+```bash
+./gradlew assembleDebug        # 构建（只确认编译过，不代跑真机）
+./gradlew uiGuard              # UI 风格校验（0 错误才提交）
+./gradlew uiGuard --strict     # 同上 + 列出历史遗留
+```

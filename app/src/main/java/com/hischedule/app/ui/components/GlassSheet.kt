@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,11 +40,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.theme.GlassSheetFadeFill
 import com.hischedule.app.ui.theme.GlassSheetFill
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
@@ -165,6 +172,64 @@ fun GlassSheetOverlay(
 }
 
 /**
+ * 玻璃面板的**卡片本体**：只有材质、圆角和外边距，不含标题与按钮。
+ *
+ * 拆出来是为了给「不是从玻璃宿主里弹出来」的面板复用同一块玻璃 —— 比如导课页的
+ * 「选择要导入的学期」（`scraper/TermSyncSheet`）。那一页为了 WebView 不撕裂退出了整屏
+ * 采样（`SuppressGlassRecording`），拿不到 `LocalSheetBackdrop`，于是这里退化成
+ * `emptyBackdrop`：**保留库自带的高光、投影和表面填色，只是不折射内容**。
+ * 这不是妥协而是唯一可行解——那页背后要么是实色遮罩层、要么是不能被重录的 WebView，
+ * 采样「自己所在的录制层」会自引用（见 RoundIconButton 的注释，RenderThread 会 native 崩）。
+ *
+ * 圆角、左右留缝、离底距离与 [GlassSheet] 完全同源，所以两种调用画出来是同一块板。
+ */
+@Composable
+fun GlassSheetCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    // 宿主里取真实采样源；脱离宿主（导课页 / 预览）时用空采样，玻璃只剩高光与阴影。
+    val sheetBackdrop = LocalSheetBackdrop.current
+    val fallbackBackdrop = remember { emptyBackdrop() }
+    val backdrop = sheetBackdrop ?: fallbackBackdrop
+    val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val shape = RoundedCornerShape(SHEET_CORNER)
+    // 表面色必须在**绘制阶段**读：`onDrawSurface` 只在重绘时被调用，重组不会让绘制节点
+    // 失效（同 GlassDock 的坑）。闭包捕获常量的话，面板开着时切深浅会停在旧色上。
+    //
+    // 空采样（导课页）那一档没有模糊、没有折射，0.72 的白等于「把背后的字透出来」：
+    // 实测能看见网页遮罩上的「正在连接教务…」压在面板中间。这种场景把表面压实到 0.96，
+    // 只留高光与投影——玻璃该挡住的背景由它自己挡住。有采样源时仍用 0.72，
+    // 靠 vibrancy + blur 出材质，别也压成实底白卡。
+    val surface = rememberUpdatedState(
+        if (sheetBackdrop == null) GlassSheetFadeFill else GlassSheetFill,
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            // 左右各留一条缝、底边也浮起来：玻璃卡片是一块「贴上来的板」，
+            // 贴死三边就成了一堵墙，也看不出它有厚度。
+            .padding(horizontal = SHEET_SIDE_GAP)
+            .padding(bottom = navBar + SHEET_BOTTOM_GAP)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    // 比 dock（8dp）糊得更狠：面板面积大，轻模糊压不住背后的标题和色块。
+                    blur(SHEET_BLUR.toPx())
+                },
+                onDrawSurface = { drawRect(surface.value) },
+            )
+            .padding(horizontal = 20.dp)
+            .padding(top = 22.dp, bottom = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content,
+    )
+}
+
+/**
  * 面板本体：标题 + 内容（滚轮 / 说明）+ 可选的文字按钮（取消 / 确定）。
  *
  * 所有选择面板共用这一层壳，各自只往 [content] 里放滚轮——
@@ -176,6 +241,11 @@ fun GlassSheet(
     title: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    // 标题下面那句灰说明。原来每张面板都在 content 里自己写一段
+    // 「bodySmall/bodyMedium + TextSecondary + Center + fillMaxWidth」，
+    // 字号在 13 / 14sp 之间漂、和标题的间距 6 / 12dp 也不一致。
+    // 收进外壳后：标题下 6dp、说明与内容之间 12dp，全 App 只有这一种长相。
+    note: String? = null,
     // 传 null 表示这张面板没有「确认」这一步（点内容即生效，比如周次网格）：
     // 只画一颗居中的「关闭」，而不是硬塞一个没有语义的确定键。
     confirmText: String? = "确定",
@@ -189,46 +259,31 @@ fun GlassSheet(
     onConfirm: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val backdrop = LocalSheetBackdrop.current
-    val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val shape = RoundedCornerShape(SHEET_CORNER)
-    val fill = GlassSheetFill
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            // 左右各留一条缝、底边也浮起来：玻璃卡片是一块「贴上来的板」，
-            // 贴死三边就成了一堵墙，也看不出它有厚度。
-            .padding(horizontal = SHEET_SIDE_GAP)
-            .padding(bottom = navBar + SHEET_BOTTOM_GAP)
-            .then(
-                if (backdrop != null) {
-                    Modifier.drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { shape },
-                        effects = {
-                            vibrancy()
-                            // 比 dock（8dp）糊得更狠：面板面积大，轻模糊压不住背后的标题和色块。
-                            blur(SHEET_BLUR.toPx())
-                        },
-                        onDrawSurface = { drawRect(fill) },
-                    )
-                } else {
-                    // 没有采样源时退回实色：至少保证面板是完整可读的一块。
-                    Modifier.background(fill, shape)
-                },
-            )
-            .padding(horizontal = 20.dp)
-            .padding(top = 22.dp, bottom = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    GlassSheetCard(modifier) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             color = InteractionInk,
+            // 删除确认的标题是一整句（「删除「第1学期」？」），窄屏会折两行；
+            // 不给居中时短行靠左，和上面的说明、下面的按钮不在一条中轴上。
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(18.dp))
+        if (note != null) {
+            Spacer(Modifier.height(AppSpacing.Sm))
+            Text(
+                text = note,
+                fontSize = AppType.BodySmall,
+                lineHeight = 19.sp,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(AppSpacing.Md))
+        } else {
+            Spacer(Modifier.height(18.dp))
+        }
         content()
         // 两个文案都传 null 时不画操作区，但不能让内容直接贴着面板底边：
         // 原来按钮占的那段空间要空出来，最后一行周次离底边才有呼吸感。

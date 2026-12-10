@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.GlassButtonFill
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -47,6 +49,8 @@ fun RoundIconButton(
     modifier: Modifier = Modifier,
     buttonSize: Dp = RoundButtonSize,
     tint: Color = InteractionInk,
+    /** 圆钮表面底色，默认 [GlassButtonFill]：与顶栏动作胶囊、底部贴底胶囊同一层白玻璃。 */
+    surfaceColor: Color? = GlassButtonFill,
     // 允许调用方共享这个实例：顶部灰幕要在圆钮底下挖洞，洞得跟着按钮的按压/拖动一起偏，
     // 否则拖动时玻璃移开、洞的边缘就露成一道比周围亮的月牙。
     highlight: InteractiveHighlight? = null,
@@ -63,6 +67,11 @@ fun RoundIconButton(
         InteractiveHighlight(animationScope = animationScope)
     }
     val interactiveHighlight = highlight ?: ownHighlight
+    // 表面底色与 [GlassDock] 同一处定义、同一套绘制期读取：这只圆钮以前不填色，
+    // 只靠 vibrancy 和库自带高光，压在页面底色上几乎是透明的，和底部白胶囊同屏
+    // 就是两种颜色。闭包捕获常量会让它在切深色后停在旧色（同 GlassDock 的旧问题）。
+    val fill = surfaceColor
+    val fillColor = rememberUpdatedState(fill)
     Box(
         modifier = modifier
             .size(buttonSize)
@@ -81,6 +90,11 @@ fun RoundIconButton(
                         pressProgress = interactiveHighlight.pressProgress,
                         dragOffset = interactiveHighlight.offset,
                     )
+                },
+                onDrawSurface = if (fill != null) {
+                    { fillColor.value?.let { drawRect(it) } }
+                } else {
+                    null
                 },
             )
             .clickable(

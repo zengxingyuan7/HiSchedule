@@ -15,9 +15,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.UserSettings
-import com.hischedule.app.glass.GlassHaptics
 import com.hischedule.app.notification.CourseReminder
 import com.hischedule.app.update.UpdateAvailableDialog
+import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.Updater
 import com.hischedule.app.ui.AppRoot
 import com.hischedule.app.ui.ScheduleViewModel
@@ -67,6 +67,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         CourseReminder.createChannel(this)
+        // 上次下好的更新包要接回来：下载状态是进程级内存状态，划掉 App 就忘了，
+        // 缓存里的 APK 会变成孤儿文件、下次还得重下（见 UpdateDownloadManager.restore）。
+        // 放在 setContent 之前：关于页一进来读到的就是恢复后的状态。
+        UpdateDownloadManager.restore(applicationContext)
         // 冷启动时的那一次不会经过 onConfigurationChanged。
         systemDark = resources.configuration.isNightMode()
 
@@ -86,23 +90,10 @@ class MainActivity : ComponentActivity() {
                 // 如果在顶层读 settings，AppRoot(vm) 因为 vm 非 stable 无法跳过，
                 // 每次翻周都会把整棵 UI 树重录一遍（真机实测单帧 50–80ms 的尖峰）。
                 ReminderRescheduleEffect(context.applicationContext, vm)
-                // 震动总开关同理隔离：settings 一变就把值同步给 GlassHaptics 的全局静态门，
-                // 玻璃/按钮/开关/回弹的所有触感调用点零成本生效。
-                HapticsGateEffect(vm)
                 // 自动检测更新（开启应用时检查一次）：只在「有新版本」时弹卡片，
                 // 已最新 / 网络失败都保持安静——启动时不该被无意义的打扰。
                 AutoUpdateCheckEffect(context.applicationContext, vm)
             }
-        }
-    }
-}
-
-/** 把设置页的震动开关同步到 GlassHaptics 的全局静态门。只重组自己，不波及 AppRoot。 */
-@Composable
-private fun HapticsGateEffect(vm: ScheduleViewModel) {
-    LaunchedEffect(vm) {
-        vm.settings.collect { settings ->
-            GlassHaptics.appHapticsEnabled = settings.hapticsEnabled
         }
     }
 }
@@ -142,7 +133,8 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context, vm: Sched
 /** settings / 课程 / 学期任一变化后重排课前闹钟。只重组自己，不波及 AppRoot。 */
 @Composable
 private fun ReminderRescheduleEffect(appContext: android.content.Context, vm: ScheduleViewModel) {
-    val courses by vm.courses.collectAsState()
+    // 只跟**当前课表**：课表页回看别的学期不该把本学期的闹钟重排掉（见 BrowsingState）。
+    val courses by vm.currentCourses.collectAsState()
     val semester by vm.currentSemester.collectAsState(initial = null)
     LaunchedEffect(vm, courses, semester) {
         var last: UserSettings? = null

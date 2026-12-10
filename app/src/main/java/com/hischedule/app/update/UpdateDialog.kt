@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,7 +39,7 @@ fun openUrl(context: android.content.Context, url: String) {
  *
  * 与删除确认、撞课提醒等提示共用 [AppConfirmDialog]：玻璃卡片承正文，底部两枚
  * 文字按钮（避免玻璃叠玻璃）。下载由 [UpdateDownloadManager] 接管（进程级，不随卡片销毁）：
- * 点「下载更新」原地显示进度，此时关掉卡片下载继续，完成有 Toast 提示，回关于页
+ * 点「下载更新」原地显示进度，此时关掉卡片下载继续，完成有轻提示，回关于页
  * 即可安装；卡片内下载完成直接变「立即安装」。没有 APK 资产时退回 Release 网页。
  */
 @Composable
@@ -46,7 +48,11 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
     val downloadState by UpdateDownloadManager.state.collectAsState()
 
     val downloading = downloadState is UpdateDownloadManager.State.Downloading
-    val downloaded = downloadState is UpdateDownloadManager.State.Done
+    // 恢复回来的包可能是更早那一次下好的（下完没装就重启了）：卡片上写着 v1.1.0-beta8，
+    // 点「立即安装」装下去却是 beta7。只有版本对得上才给装，对不上就退回「下载更新」
+    // ——start() 会先清空缓存目录，把旧包换成这张卡对应的版本。
+    val done = downloadState as? UpdateDownloadManager.State.Done
+    val downloaded = done != null && done.versionName == release.versionName
     val failed = downloadState is UpdateDownloadManager.State.Failed
     val progress = (downloadState as? UpdateDownloadManager.State.Downloading)?.progress ?: 0
 
@@ -101,9 +107,16 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
         }
 
         if (downloading) {
+            // 和关于页那条细进度条一样要补间：M3 的 determinate 进度条直接按值绘制，
+            // 而百分比只在整数变化时上报，不补间就是每 1% 硬跳一格。
+            val animated by animateFloatAsState(
+                targetValue = progress / 100f,
+                animationSpec = tween(durationMillis = 260),
+                label = "updateProgress",
+            )
             Spacer(Modifier.height(16.dp))
             LinearProgressIndicator(
-                progress = { progress / 100f },
+                progress = { animated },
                 modifier = Modifier.fillMaxWidth(),
                 trackColor = AppSurface,
             )

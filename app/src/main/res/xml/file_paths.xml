@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 应用内下载的更新 APK 放在 cacheDir/update/ 下，分享的课表图片放在 cacheDir/share/ 下，
-     FileProvider 只暴露这两个子目录。 -->
+<!-- 应用内下载的更新 APK 放在 cacheDir/update/ 下，只暴露这一个子目录。
+
+     旧版「分享图片」那条 share_image（cacheDir/share/）已随分享功能删除：
+     课表图片现在走 MediaStore 存相册，不再经 FileProvider 交出去，
+     留着空目录等于给系统开一扇用不到的门。 -->
 <paths>
     <cache-path
         name="update_apk"
         path="update/" />
-    <cache-path
-        name="share_image"
-        path="share/" />
 </paths>

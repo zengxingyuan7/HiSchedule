@@ -101,6 +101,28 @@ fun WheelFrame(
 }
 
 /**
+ * 固定不滚的一列，摆在滚轮里当「钉住的那一格」（例如开学日期里的年份）。
+ *
+ * 字号、墨色与滚轮正中那行一致，位置也一样，只是拖不动——用户看得到年份，
+ * 却没有办法把它滑到一个不存在的年份上去。
+ */
+@Composable
+fun FixedWheelColumn(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Text(
+            text = text,
+            style = style,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
  * 滚轮之间的冒号分隔符（`08 : 10`）。
  *
  * 不直接用 `Text(":")`：字符的墨迹在行框里的位置由字体决定，「：」两点只占 baseline
@@ -208,9 +230,22 @@ fun WheelColumn(
         if (isActive) onSelect(target)
     }
 
+    // 正中那行一换就**立刻**上报，不等「停稳」。
+    //
+    // 以前只在 isScrollInProgress 变回 false（手指松开 + 吸附动画播完）时才上报。
+    // 问题在于吸附动画的尾巴是弹簧收尾：最后两三百毫秒的位移只有亚像素级，肉眼早就
+    // 看作「停好了」，可滚动状态还是 true——这时马上点「确定」，读到的仍是旧值
+    // （2026-12-10 反馈：看着停稳了，一点还是旧数据）。
+    // 现在中间那行的数据一变就写出去：眼睛看到的是哪一行，生效的就是哪一行。
+    // [syncing] 期间仍然不报：那是外部联动在滚，中间经过的行不是用户的选择，
+    // 由联动结束后补报最终目标。
+    LaunchedEffect(centerIndex) {
+        if (!syncing) onSelect(centerIndex)
+    }
+
     LaunchedEffect(centerIndex, listState.isScrollInProgress) {
-        // isScrollInProgress 从 true 变 false 就是「松手停稳」：
-        // 哪怕中间行没变，也要补报一次，避免动画期间被抑制的回调把最终值丢掉。
+        // 停稳后再补报一次：手指拖出去又拖回同一行时 centerIndex 没变，上面那条实时
+        // 上报不会触发；这里保证「最终停在哪一行，值就是哪一行」。
         if (!syncing && !listState.isScrollInProgress) onSelect(centerIndex)
     }
 

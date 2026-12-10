@@ -19,6 +19,14 @@ class TeachingWeekTest {
         Semester(id = "test", name = "测试学期", startDate = LocalDate.parse(start), totalWeeks = 20)
 
     @Test
+    fun `unknown start date means no teaching week`() {
+        // 导课没拿到校历：startDate 为 null，算不出第几周，界面也就不显示「第 X 周」。
+        val sem = Semester(id = "test", name = "2026-2027 第1学期", startDate = null)
+        assertEquals(null, currentTeachingWeek(sem, LocalDate.of(2026, 11, 30)))
+        assertEquals(SemesterPhase.NOT_STARTED, semesterPhase(sem, LocalDate.of(2026, 11, 30)))
+    }
+
+    @Test
     fun `week one monday is shifted to next monday when term starts mid week`() {
         // 2026-09-01 是周二，第 1 周应从 09-07 周一算起
         assertEquals(LocalDate.of(2026, 9, 7), semesterWeekOneMonday(LocalDate.of(2026, 9, 1)))
@@ -33,7 +41,7 @@ class TeachingWeekTest {
         val sem = semester("2026-09-01")
         // 2026-11-30 是周一，属于第 13 周，且这周从 11-30 开始
         assertEquals(13, currentTeachingWeek(sem, LocalDate.of(2026, 11, 30)))
-        val monday = semesterWeekOneMonday(sem.startDate).plusWeeks(12)
+        val monday = semesterWeekOneMonday(sem.startDate!!).plusWeeks(12)
         assertEquals(LocalDate.of(2026, 11, 30), monday)
         assertEquals(java.time.DayOfWeek.MONDAY, monday.dayOfWeek)
 
@@ -60,7 +68,7 @@ class TeachingWeekTest {
         assertEquals(SemesterPhase.ONGOING, semesterPhase(sem, LocalDate.of(2026, 9, 7)))
         assertEquals(1, currentTeachingWeek(sem, LocalDate.of(2026, 9, 7)))
         // 最后一周（第 20 周）的周日仍在学期内
-        val lastSunday = semesterWeekOneMonday(sem.startDate).plusWeeks(19).plusDays(6)
+        val lastSunday = semesterWeekOneMonday(sem.startDate!!).plusWeeks(19).plusDays(6)
         assertEquals(SemesterPhase.ONGOING, semesterPhase(sem, lastSunday))
         assertEquals(20, currentTeachingWeek(sem, lastSunday))
         // 第 20 周结束后的周一：已结束

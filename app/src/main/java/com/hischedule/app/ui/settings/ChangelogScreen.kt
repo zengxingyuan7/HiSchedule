@@ -3,8 +3,6 @@ package com.hischedule.app.ui.settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,6 +41,10 @@ import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ReleaseNotes
 import com.hischedule.app.ui.components.ScrollPage
+import com.hischedule.app.ui.components.noRippleClick
+import com.hischedule.app.ui.design.AppTag
+import com.hischedule.app.ui.design.CenteredHint
+import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
@@ -51,7 +52,6 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AccentPale
 import com.hischedule.app.ui.theme.AppSurface
-import com.hischedule.app.ui.theme.InteractionMuted
 import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -255,11 +255,11 @@ private fun ReleaseCard(
                 )
                 if (isCurrent) {
                     Spacer(Modifier.width(8.dp))
-                    Tag(text = "当前版本", container = AccentPale, content = Accent)
+                    AppTag(text = "当前版本", container = AccentPale, content = Accent)
                 }
                 if (!Updater.isStableVersion(release.versionName)) {
                     Spacer(Modifier.width(6.dp))
-                    Tag(text = "预发布", container = InteractionPale, content = InteractionMuted)
+                    AppTag(text = "预发布")
                 }
                 Spacer(Modifier.weight(1f))
                 val date = releaseDateLabel(release.publishedAt)
@@ -275,20 +275,6 @@ private fun ReleaseCard(
     }
 }
 
-/** 版本号右边的小标签：10sp 细体，底浅、字也浅，只用来区分状态。 */
-@Composable
-private fun Tag(text: String, container: Color, content: Color) {
-    Text(
-        text = text,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Medium,
-        color = content,
-        modifier = Modifier
-            .background(container, RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
-}
-
 /** `2026-12-07T06:27:29Z` → `2026年12月7日`。解析不了就返回空串，整行日期不显示。 */
 private fun releaseDateLabel(publishedAt: String): String {
     val date = publishedAt.substringBefore('T')
@@ -298,41 +284,6 @@ private fun releaseDateLabel(publishedAt: String): String {
     val day = parts[2].toIntOrNull() ?: return ""
     val year = parts[0].toIntOrNull() ?: return ""
     return "${year}年${month}月${day}日"
-}
-
-/**
- * 提示语（加载中 / 空 / 失败）在滚动容器里的落脚处：给一段固定高度再居中。
- * 它在 ScrollPage 的内容列里，父级高度是无界的，`fillMaxSize` 撑不开，
- * 所以这里显式定高，让 [CenteredHint] / [LoadFailed] 的居中有个参照。
- */
-@Composable
-private fun HintSlot(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(220.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-    }
-}
-
-/** 居中的一行提示：加载中 / 没有记录。 */
-@Composable
-private fun CenteredHint(text: String) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, fontSize = 13.sp, color = TextSecondary)
-    }
-}
-
-/**
- * 无涟漪点击：这里全是文字级入口（日期行、「查看全部版本」、「重试」），
- * 按下不该铺一块 Material 水波——和关于页「更新日志」那一行保持一致。
- */
-@Composable
-private fun Modifier.noRippleClick(onClick: () -> Unit): Modifier {
-    val interaction = remember { MutableInteractionSource() }
-    return clickable(interactionSource = interaction, indication = null, onClick = onClick)
 }
 
 /** 拉取失败：说明 + 重试 + 退路（浏览器看）。 */

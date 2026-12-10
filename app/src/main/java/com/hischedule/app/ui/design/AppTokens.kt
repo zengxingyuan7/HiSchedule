@@ -1,0 +1,120 @@
+package com.hischedule.app.ui.design
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * 设计 token：全 App 只此一份数值。
+ *
+ * 为什么要有这一层：界面里的 8dp / 12dp / 13sp 原来散落在几十个文件里各写各的，
+ * 改一次间距要全仓搜数字，人（和 AI）加新页面时会顺手再发明一个 11.5sp、一个 14dp。
+ * 从那以后「同一层的东西不一样高」就成了常态。
+ *
+ * 规矩：
+ * - 写界面时**先从这三个对象里取值**，取不到再看是不是该补一档，而不是就地写数字。
+ * - 只有「这个数值只属于某个组件本身」时（例如壳体的圆角、胶囊的直径）才允许在
+ *   组件内部写常量，并且必须 `private`，不让它扩散到调用处。
+ * - 新增一档数值 = 改设计规范，要有理由，并且同步更新 `docs/UI_STYLE.md`。
+ */
+
+/** 间距。命名按档位而不是用途，避免「这个 16 到底算卡内还是卡间」的争论。 */
+object AppSpacing {
+    /** 一物理像素级：分割线、描边。 */
+    val Hairline = 1.dp
+
+    /** 4dp：图标与文字之间那一档最小的呼吸。 */
+    val Xs = 4.dp
+
+    /** 8dp：同一组内元素之间。 */
+    val Sm = 8.dp
+
+    /** 12dp：卡片之间、段落之间。 */
+    val Md = 12.dp
+
+    /** 16dp：页面左右留白、卡片内左右缩进。 */
+    val Lg = 16.dp
+
+    /** 20dp：一组内容与下一组之间的空档。 */
+    val Xl = 20.dp
+
+    /** 28dp：页面底部留白。 */
+    val Xxl = 28.dp
+}
+
+/** 圆角。卡片是 20dp 一档，弹窗/大面板 22dp，图片等媒体块 14dp。 */
+object AppRadius {
+    /** 卡片（设置卡、表单卡、课程块容器）。 */
+    val Card = 20.dp
+
+    /** 弹窗与大玻璃面板。 */
+    val Panel = 22.dp
+
+    /** 图片、预览等媒体块。 */
+    val Media = 14.dp
+
+    /** 小标签（[AppTag]）。 */
+    val Tag = 6.dp
+
+    /** 提示条里的小色块按钮。 */
+    val Chip = 10.dp
+
+    /** 胶囊：一律正圆头，不写具体半径。 */
+    val Capsule = RoundedCornerShape(percent = 50)
+}
+
+/**
+ * 字号梯度。**只有这七档**，`fontSize` 一律从这里取。
+ *
+ * 原来仓里出现过 9 / 10 / 10.5 / 11 / 11.5 / 12 / 12.5 / 13 / 13.5 / 14 / 15 / 16 / 17 / 22
+ * 十四种字号，差半号的两档肉眼分不出来，只会让两行并排时基线看着不齐。
+ * 这里把它们收成七档；老代码还没全部换过来，新代码必须用这里。
+ */
+object AppType {
+    /** 22sp：关于页那种页面级大标题。 */
+    val Hero = 22.sp
+
+    /** 17sp：页面内主标题、空状态标题。 */
+    val Title = 17.sp
+
+    /** 15sp：设置行标题、表单标签。 */
+    val RowTitle = 15.sp
+
+    /** 14sp：正文、按钮文字、顶栏动作。 */
+    val Body = 14.sp
+
+    /** 13sp：次要正文、卡外说明段、提示语。 */
+    val BodySmall = 13.sp
+
+    /** 12sp：脚注、日期、版本号。 */
+    val Footnote = 12.sp
+
+    /** 10sp：标签、徽章、极小注脚。 */
+    val Micro = 10.sp
+}
+
+/**
+ * 动效时长（毫秒）。
+ *
+ * 玻璃面板进出、子页转场都要咬准同一组时长，否则两段动画差 20ms 就会看着「飘」。
+ * 数值沿用各组件已经调好的那几档，不要另起。
+ */
+object AppMotion {
+    /** 按下反馈（缩放 / 透明度到位的时间）。 */
+    const val Press = 110
+
+    /** 淡入淡出。 */
+    const val Fade = 180
+
+    /** 内容从行下缘展开（[com.hischedule.app.ui.components.ExpandReveal]）。 */
+    const val Expand = 220
+
+    /** 玻璃面板进场。 */
+    const val SheetIn = 160
+
+    /** 玻璃面板退场。 */
+    const val SheetOut = 150
+
+    /** 二级页滑入 / 滑出、tab 层让位。 */
+    const val SubPage = 320
+}

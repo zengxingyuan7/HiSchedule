@@ -1,14 +1,8 @@
 package com.hischedule.app.ui.components
 
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
@@ -36,49 +30,33 @@ internal fun CreateSemesterSheet(
         val term = if (now.monthValue in 2..7) 2 else 1
         year to term
     }
-    var pickedYearIndex by remember { mutableIntStateOf(years.indexOf(defaultYear)) }
-    var pickedTermIndex by remember { mutableIntStateOf(defaultTerm - 1) }
-
-    val picked = SemesterOption(
-        year = years[pickedYearIndex.coerceIn(years.indices)],
-        term = pickedTermIndex + 1,
-    )
-    GlassSheet(
+    WheelPickerSheet(
         title = "新建课表",
         confirmText = "创建",
-        onDismiss = onDismiss,
-        onConfirm = { onCreate(picked.name, picked.startDate) },
-    ) {
-        // 左边学年一列往后排 20 年，只露三行时挑远处的学年全靠盲滑；
-        // 放宽到五行，前后各露两届，滚到哪一目了然。学期列跟着同一高度，两项居中。
-        // 横向只留 4dp：外壳已经有 20dp，五行滚轮再往里缩会显得挤在中间。
-        WheelFrame(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            itemHeight = 46.dp,
-            visibleRows = 5,
-        ) {
-            WheelColumn(
+        columns = listOf(
+            // 左边学年往后排 20 年，只露三行时挑远处的学年全靠盲滑；放宽到五行，
+            // 前后各露两届，滚到哪一目了然。学期列跟着同一高度。
+            // 横向只留 4dp：外壳已经有 20dp，五行滚轮再往里缩会显得挤在中间。
+            WheelSpec(
                 values = years.map { "${it}-${it + 1}学年" },
-                initialIndex = pickedYearIndex,
-                onSelect = { pickedYearIndex = it },
-                modifier = Modifier.weight(1.3f),
-                visibleRows = 5,
-                centerStyle = MaterialTheme.typography.titleMedium,
-                sideStyle = MaterialTheme.typography.bodyLarge,
-            )
-            WheelColumn(
+                initialIndex = years.indexOf(defaultYear),
+                weight = 1.3f,
+            ),
+            WheelSpec(
                 values = listOf("第1学期", "第2学期"),
-                initialIndex = pickedTermIndex,
-                onSelect = { pickedTermIndex = it },
-                modifier = Modifier.weight(1f),
-                visibleRows = 5,
-                centerStyle = MaterialTheme.typography.titleMedium,
-                sideStyle = MaterialTheme.typography.bodyLarge,
-            )
-        }
-    }
+                initialIndex = defaultTerm - 1,
+            ),
+        ),
+        itemHeight = 46.dp,
+        visibleRows = 5,
+        padH = 4.dp,
+        centerStyle = MaterialTheme.typography.titleMedium,
+        onDismiss = onDismiss,
+        onConfirm = { idx ->
+            val picked = SemesterOption(years[idx[0]], idx[1] + 1)
+            onCreate(picked.name, picked.startDate)
+        },
+    )
 }
 
 /** 两列滚轮选中值的组合：算出学期全名和默认开学日。 */

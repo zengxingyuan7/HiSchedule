@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.GlassButtonFill
 import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 
@@ -176,8 +177,10 @@ fun PageTopBar(
                 LiquidActionButton(
                     text = "",
                     enabled = actionEnabled,
-                    // 需要「黑块压场」时填深色表面；默认不填，保留玻璃的透明感。
-                    surfaceColor = if (actionPrimary) InteractionInk else null,
+                    // 需要「黑块压场」时填深色表面；默认填 [GlassButtonFill]，
+                    // 与左上返回圆钮、底部贴底胶囊同一层白玻璃（顶栏以前是透明的，
+                    // 和底部白胶囊同屏时能看出两种颜色）。
+                    surfaceColor = if (actionPrimary) InteractionInk else GlassButtonFill,
                     contentColor = when {
                         actionPrimary -> OnInteractionInk
                         else -> InteractionInk

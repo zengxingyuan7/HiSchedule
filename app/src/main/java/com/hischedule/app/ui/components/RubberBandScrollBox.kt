@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.glass.rememberGlassHaptics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -65,14 +64,8 @@ fun RubberBandScrollBox(
 ) {
     val maxOffset = with(LocalDensity.current) { maxOverScroll.toPx() }
     val scope = rememberCoroutineScope()
-    val glassHaptics = rememberGlassHaptics()
-    val band = remember(maxOffset, glassHaptics) {
-        RubberBand(
-            maxOffset,
-            scope,
-            // 绳子越拉越紧：震感跟着拉伸深度走，松手回弹不震。
-            onTension = { glassHaptics.tension(it) },
-        )
+    val band = remember(maxOffset) {
+        RubberBand(maxOffset, scope)
     }
 
     // 兜底：手指抬起后如果没有任何 fling（速度为零的路径），也能自己弹回去。
@@ -107,8 +100,6 @@ internal class RubberBand(
     private val scope: CoroutineScope,
     /** true 表示读 `Offset.x`、写 `translationX`；false 走 y。 */
     private val horizontal: Boolean = false,
-    /** 拉伸深度 0~1 变化时报告，用来驱动「越拉越紧」的震感。 */
-    private val onTension: (Float) -> Unit = {},
     /** 回弹用哪条曲线。横向翻周只弹几十 dp，用纵向这条会晃太久，另给一条更紧的。 */
     private val spec: SpringSpec<Float> = RubberBandSpec,
 ) {
@@ -132,8 +123,6 @@ internal class RubberBand(
         val room = 1f - (abs(current) / maxOffset).coerceIn(0f, 1f)
         val next = (current + delta * DRAG_RESISTANCE * room).coerceIn(-maxOffset, maxOffset)
         offsetState = next
-        // 震感跟深度走：刚碰到尽头是松绳的轻脉冲，拉到底变成密而重的绷紧感。
-        onTension(abs(next) / maxOffset)
     }
 
     /** 手指往回拖：先把已经拉出来的这段收回去，剩下的交还给课表滚动。 */

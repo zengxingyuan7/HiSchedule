@@ -1,6 +1,8 @@
 package com.hischedule.app.ui
 
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppType
 
 /**
  * 底部 dock 的排版尺寸。
@@ -16,3 +18,20 @@ internal val DOCK_BOTTOM_MARGIN = 8.dp
  * 显隐只用 offset 平移（布局阶段，不建绘制层），玻璃阴影才不会首帧呈方角再闪回圆角。
  */
 internal val DOCK_HIDDEN_SHIFT = DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 24.dp
+
+/**
+ * **贴底玻璃胶囊**（[com.hischedule.app.ui.components.GlassDock]：新建 / 删除 / 添加时段 /
+ * 获取课表）里「图标在上、文字在下」这两行的尺码：图标大、文字小。
+ *
+ * 2026-12-10 用户要求统一成这一档（原来 20dp + 14sp，文字比图标还抢眼）。
+ * 课表管理的「新建 ↔ 删除」是自绘内容，也必须读这组，否则它单独一颗会大一号。
+ *
+ * **dock tab 不读这里**（`AppRoot.NavIcon` 保持 21dp + 9sp 不变）—— 用户明确说 tab 不要动，
+ * 那颗标签本来就比胶囊文字小，跟着改反而会变大。
+ *
+ * 文字这一档用 [AppType.Micro]（10sp），不是随手写的 9sp：
+ * 它是设计系统里「标签」那一档，再小下去「获取课表」四个字就糊了。
+ */
+internal val DOCK_PILL_ICON_SIZE = 24.dp
+internal val DOCK_PILL_LABEL_SIZE: TextUnit = AppType.Micro
+internal val DOCK_PILL_GAP = 2.dp

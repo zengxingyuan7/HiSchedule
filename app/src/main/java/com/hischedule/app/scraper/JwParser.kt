@@ -184,11 +184,12 @@ object JwParser {
             else -> return null
         }
         if (endYear != startYear + 1 || startYear !in 2000..2100) return null
-        // 第 1 学期从 9 月开学，第 2 学期从次年 2 月开学；
-        // 真正的第 1 周周一由 domain.semesterWeekOneMonday 依开学日推算。
-        val startDate = if (term == 1) LocalDate.of(startYear, 9, 1) else LocalDate.of(endYear, 2, 1)
+        // 开学日这里**不猜**：课表页和课表接口都不给日期。以前按 9 月 1 日 / 2 月 1 日
+        // 塞了个占位值，同一个学期走不同导课入口能差出几周。真正的开学日只来自校历
+        // （JwTermSync / JwNativeSync 的 weekOne）；拿不到就留 null，界面不显示「第 X 周」。
         val name = "$startYear-$endYear 第${term}学期"
-        return Semester(id = "$startDate-$name", name = name, startDate = startDate)
+        // id 不再拼开学日（还没有日期可拼）：学期名本身就唯一。
+        return Semester(id = name, name = name, startDate = null)
     }
 
     // ---------------------------------------------------------------- 移动端 JSON 接口
@@ -213,7 +214,10 @@ object JwParser {
     fun mobileSemester(xnm: String, xqm: String): Semester? {
         val startYear = xnm.trim().toIntOrNull() ?: return null
         val term = mobileTermIndex(xqm) ?: return null
+        // 顺手记下教务侧的学期标识：之后无论是同一次同步里的多个学期，还是隔几个月
+        // 再同步一遍，都能靠它认出「这是同一个学期」，不用比学期名。
         return buildSemester(startYear.toString(), (startYear + 1).toString(), term.toString())
+            ?.copy(jwTermKey = "${xnm.trim()}-${xqm.trim()}")
     }
 
     /** 解析移动端课表接口返回的 JSON（body 含 kbList 数组），失败或为空时返回空列表。 */
