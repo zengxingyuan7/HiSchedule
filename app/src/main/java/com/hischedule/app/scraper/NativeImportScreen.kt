@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,7 +47,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -740,14 +738,7 @@ fun NativeImportScreen(
     }
 
     ScrollPage(
-        // 输入状态下**点页面任何空白处就退出输入**：候选是「从学号那一行长出来的」，
-        // 点到别处说明这一轮挑人结束了，列表不该一直挂在那儿。
-        // 用 detectTapGestures 而不是给整页加一层 clickable：后者会在页面语义树里挂一个
-        // 巨大的可点节点（无障碍读出「按钮」），点空白还什么都不该发生。
-        // 子元素（行、按钮）自己消费掉的触摸不会传到这里，所以点行、点 × 不受影响。
-        modifier = Modifier.pointerInput(idFocused) {
-            if (idFocused) detectTapGestures(onTap = { dismissKeyboard() })
-        },
+        // 点空白退出输入由 AppRoot 根部统一处理（全 App 一条规矩），这里不再自己挂手势。
         topBar = {
             // 顶栏只留一个「⋯」：原来右上角常驻「网页」两个字，协议正常时它是一条死路，
             // 却长在主操作位上，看起来像导课必须先选一种登录方式。
