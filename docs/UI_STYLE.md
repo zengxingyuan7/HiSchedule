@@ -199,7 +199,15 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 **回弹只有一条曲线 `BandSpring`**（阻尼 0.72 / 刚度 900 ≈ 210ms 收住、过冲 4%），
 两个方向**只差行程**：纵向 64dp、横向 48dp。别给某一轴单独换弹簧——同一个手势换个方向
 换脾气，比"两轴不同"更难解释。也别把阻尼调回 0.45（过冲 21%、晃半秒，整块网格跟着甩）。
-位移一律只写进 `graphicsLayer` 的 translation：拖动与回弹都不触发组合、不重绘网格。
+位移只写进一个 float 状态，且只在**不搬走手指坐标**的地方读：
+
+- 纵向（`RubberBandScrollBox`）被搬动的是滚动容器**里面**的 Column，手势挂在容器上，
+  用 `graphicsLayer { translationY }` 没问题。
+- 横向（`RubberBandPagerBox`）被搬动的 Box **套着 Pager 本身**，绝不能用 `graphicsLayer`：
+  图层变换会把手指数一起搬走，Pager 算出的增量变成「真实位移 − 刚推出去那段」，等于
+  自己吃自己的手势（实测只有标称的四成跟手，且吃掉多少取决于掉不掉帧 → 拉过了发涩、
+  顿一下才继续）。改用 `drawWithContent { translate(left = offset) { drawContent() } }`，
+  只搬绘制、不动坐标。**判断依据：要搬的这层里有没有正在处理手势的控件。**
 
 ### 玻璃基础设施
 
