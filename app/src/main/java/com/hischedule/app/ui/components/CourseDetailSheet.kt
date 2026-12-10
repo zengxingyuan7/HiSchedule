@@ -1,5 +1,7 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +33,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +48,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.asAndroidPath
@@ -64,6 +71,7 @@ import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.confirmationHint
+import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.CourseTones
 import com.hischedule.app.ui.theme.IdleCell
@@ -132,14 +140,39 @@ fun CourseDetailSheet(
     onEdit: (Course) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    if (courses.isEmpty()) return
+    // 独立窗口的 Dialog 没有系统进出场动画：选中一清空就 return，窗口会「啪」地消失。
+    // 所以留一份快照，把退场播完再真正拆窗口——和 AppDialogOverlay / GlassSheetOverlay
+    // 同一条做法（retained + Animatable），只是这里动画的是窗口里的卡片本身。
+    val open = courses.isNotEmpty()
+    var retained by remember { mutableStateOf<DetailSnapshot?>(null) }
+
+    // 打开期间改点另一门课只换内容、不重播进场，所以快照单独更新，不挂在动画那个 effect 上。
+    LaunchedEffect(courses, otherWeekIds, currentWeekIds) {
+        if (courses.isNotEmpty()) {
+            retained = DetailSnapshot(courses, otherWeekIds, currentWeekIds)
+        }
+    }
+
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(open) {
+        if (open) {
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(AppMotion.SheetIn))
+        } else if (retained != null) {
+            progress.animateTo(0f, tween(AppMotion.SheetOut))
+            retained = null
+        }
+    }
+
+    // 窗口遮罩由系统画，没有过渡；卡片自己淡入 + 轻微放大，把「出现」这件事说清楚。
+    val snapshot = retained ?: return
     val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
 
     // 按课名分组：同名课就是同一门课，一张卡说清全部；不同名才各自成卡。
     // 组序沿用传入顺序，点中的那门天然排第一。
-    val groups = remember(courses, totalWeeks) {
+    val groups = remember(snapshot, totalWeeks) {
         val byName = LinkedHashMap<String, MutableList<Course>>()
-        courses.forEach { byName.getOrPut(it.name) { mutableListOf() }.add(it) }
+        snapshot.courses.forEach { byName.getOrPut(it.name) { mutableListOf() }.add(it) }
         byName.values.map { rows ->
             CourseGroup(
                 name = rows.first().name,
@@ -158,6 +191,13 @@ fun CourseDetailSheet(
     ) {
         Column(
             modifier = Modifier
+                // 0.96 → 1 的放大配淡入：只做淡入会像贴纸，加一点缩放才有「弹出来」的实感。
+                .graphicsLayer {
+                    alpha = progress.value
+                    val scale = 0.96f + 0.04f * progress.value
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .padding(horizontal = 24.dp, vertical = 20.dp)
                 .widthIn(max = 360.dp)
                 .fillMaxWidth()
@@ -169,7 +209,7 @@ fun CourseDetailSheet(
             groups.forEach { group ->
                 // 一张卡只讲一门课：它的行全都不在本周，才算「非本周」卡。
                 // 同格既压着本周课、又压着别的周的非本周课时，两张卡各自说各自的状态。
-                val groupOtherWeek = group.courses.all { it.id in otherWeekIds }
+                val groupOtherWeek = group.courses.all { it.id in snapshot.otherWeekIds }
                 CourseDetailCard(
                     group = group,
                     totalWeeks = totalWeeks,
@@ -178,7 +218,7 @@ fun CourseDetailSheet(
                     tone = if (groupOtherWeek) DimmedCourseTone
                            else toneMap[group.name] ?: courseTone(group.name, CourseTones),
                     isOtherWeek = groupOtherWeek,
-                    currentWeekIds = currentWeekIds,
+                    currentWeekIds = snapshot.currentWeekIds,
                     onEdit = onEdit,
                 )
             }
@@ -190,6 +230,19 @@ fun CourseDetailSheet(
 private class CourseGroup(
     val name: String,
     val courses: List<Course>,
+)
+
+/**
+ * 退场期间要留住的那一份内容。
+ *
+ * 调用方一关卡片就把 `selectedCourses` / `otherWeekIds` / `currentWeekIds` 清空，
+ * 只留 `courses` 会让退场那 150ms 里的卡片突然变样（非本周标签消失、教室行换掉）。
+ * 所以三个一起截下来，窗口拆掉才丢。
+ */
+private class DetailSnapshot(
+    val courses: List<Course>,
+    val otherWeekIds: Set<Long>,
+    val currentWeekIds: Set<Long>,
 )
 
 /** 一个时段：星期、节次、钟点，以及多段课时这一段自己的周次（和整门课不同时才写）。 */
