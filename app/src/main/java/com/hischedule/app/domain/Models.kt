@@ -282,26 +282,6 @@ fun currentTeachingWeek(semester: Semester?, today: LocalDate = LocalDate.now())
     return week.takeIf { it in 1..semester.totalWeeks }
 }
 
-/**
- * 学期相对某一天的状态。
- *
- * [currentTeachingWeek] 只回答「本周第几周」，没开学和已结束都返回 null，
- * 首页空状态却需要把这两种情况分开说清楚。判断口径与 [currentTeachingWeek] 完全一致：
- * 同一个第一周周一锚点、同一个 1..totalWeeks 区间，不会出现「周次为 null 但状态是在读周」。
- */
-enum class SemesterPhase { NOT_STARTED, ONGOING, ENDED }
-
-fun semesterPhase(semester: Semester, today: LocalDate = LocalDate.now()): SemesterPhase {
-    // 开学日未知时连「开没开学」都判断不了，沿用原来的「未开学」口径。
-    if (semester.startDate == null) return SemesterPhase.NOT_STARTED
-    val week = teachingWeekOf(semester, today)
-    return when {
-        week == null -> SemesterPhase.NOT_STARTED
-        week > semester.totalWeeks -> SemesterPhase.ENDED
-        else -> SemesterPhase.ONGOING
-    }
-}
-
 /** 相对第一周周一的周次，早于第一周返回 null；不裁剪到 totalWeeks，便于区分「刚过完」和「刚要开始」。 */
 private fun teachingWeekOf(semester: Semester, today: LocalDate): Int? {
     val start = semester.startDate ?: return null

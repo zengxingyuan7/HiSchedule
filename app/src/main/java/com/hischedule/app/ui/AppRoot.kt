@@ -649,25 +649,30 @@ fun AppRoot(vm: ScheduleViewModel) {
                                 selectTab(TAB_WEEK)
                             }
                             val picked = importSchool
-                            if (picked != null && picked.native != null) {
-                                // 已适配学校：原生登录（账密 + 企业微信动态码），页面上没有 WebView。
-                                NativeImportScreen(
-                                    vm = vm,
-                                    school = picked,
-                                    onBack = { navController.popBackStack() },
-                                    onImported = { afterImport() },
-                                    // 手动网页导入：协议被学校改掉时的后路。
-                                    // 传原始 school，不在这里按原生通道换地址——网页页自己
-                                    // 有两个入口（校园网 / WEBVPN），默认 WEBVPN，顶栏可切。
-                                    onOpenWeb = { web ->
-                                        importSchool = web
-                                        navController.navigate(ROUTE_IMPORT_WEB)
-                                    },
-                                )
-                            } else {
+                            when {
+                                // 进程被系统回收后再恢复：importSchool 只是 remember 状态，
+                                // 已经没了。别拿空 school 去开网页页——那一页已经没有
+                                // 「自定义网址」入口，打开只会是一片空白。退回学校列表重挑。
+                                picked == null -> LaunchedEffect(Unit) { navController.popBackStack() }
+                                picked.native != null -> {
+                                    // 已适配学校：原生登录（账密 + 企业微信动态码），页面上没有 WebView。
+                                    NativeImportScreen(
+                                        vm = vm,
+                                        school = picked,
+                                        onBack = { navController.popBackStack() },
+                                        onImported = { afterImport() },
+                                        // 手动网页导入：协议被学校改掉时的后路。
+                                        // 传原始 school，不在这里按原生通道换地址——网页页自己
+                                        // 有两个入口（校园网 / WEBVPN），默认 WEBVPN，顶栏可切。
+                                        onOpenWeb = { web ->
+                                            importSchool = web
+                                            navController.navigate(ROUTE_IMPORT_WEB)
+                                        },
+                                    )
+                                }
                                 // 没登记原生通道的学校（现在没有这种学校，留着兜底）：
-                                // 只能走网页登录。
-                                ImportScreen(
+                                // 只能走手动网页导入。
+                                else -> ImportScreen(
                                     vm = vm,
                                     school = picked,
                                     onBack = { navController.popBackStack() },
@@ -678,18 +683,21 @@ fun AppRoot(vm: ScheduleViewModel) {
                         subPage(ROUTE_IMPORT_WEB) {
                             // 这条路由只有一个来源：「⋯ → 手动网页导入」。
                             // 用户点了「网页」，就该看见真网页并在上面自己登录、自己翻到课表页；
-                            // manualWeb = true 同时意味着顶栏「导入」只认当前页（旧版那套），
-                            // 不再按学期去调接口。
-                            ImportScreen(
-                                vm = vm,
-                                school = importSchool,
-                                manualWeb = true,
-                                onBack = { navController.popBackStack() },
-                                onImported = {
-                                    navController.popBackStack(ROUTE_TABS, inclusive = false)
-                                    selectTab(TAB_WEEK)
-                                },
-                            )
+                            // 顶栏「导入」只认当前页（旧版那套），不按学期去调接口。
+                            val picked = importSchool
+                            if (picked == null) {
+                                LaunchedEffect(Unit) { navController.popBackStack() }
+                            } else {
+                                ImportScreen(
+                                    vm = vm,
+                                    school = picked,
+                                    onBack = { navController.popBackStack() },
+                                    onImported = {
+                                        navController.popBackStack(ROUTE_TABS, inclusive = false)
+                                        selectTab(TAB_WEEK)
+                                    },
+                                )
+                            }
                         }
                         subPage(ROUTE_SEMESTERS) {
                             // 新建课表只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。

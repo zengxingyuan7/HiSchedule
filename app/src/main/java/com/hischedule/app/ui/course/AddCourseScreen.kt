@@ -108,9 +108,7 @@ private val DAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五"
 private val CellIdle: Color
     @Composable get() = IdleCell
 
-/** 冲突提醒的暖底与字色：比错误红温和，又能在表单里被一眼看到。 */
-private val WarnBg: Color
-    @Composable get() = WarningBg
+/** 冲突提醒的字色：比错误红温和，又能在表单里被一眼看到。 */
 private val WarnInk: Color
     @Composable get() = WarningInk
 
