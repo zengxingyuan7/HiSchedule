@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -42,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,17 +72,21 @@ import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseMergePreview
 import com.hischedule.app.domain.Semester
+import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.AppDialog
 import com.hischedule.app.ui.components.LiquidActionButton
+import com.hischedule.app.ui.components.PopupMenuItem
 import com.hischedule.app.ui.components.RoundBackButton
 import com.hischedule.app.ui.components.SuppressGlassRecording
 import com.hischedule.app.ui.components.TextActionButton
+import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.MenuOverlayFill
 import com.hischedule.app.ui.theme.InteractionPale
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -603,14 +610,16 @@ fun ImportScreen(
     /** 选中的已适配学校：直接进入该校教务页，顶栏不显示地址栏；null 表示自定义网址入口。 */
     school: JwSchool? = null,
     /**
-     * 一进来就露出真实网页，并且**不弹原生登录卡**。
+     * 手动网页导入：一进来就露出真实网页，用户在网页上自己登录、自己翻到课表页，
+     * 顶栏那颗「导入」抓的是**当前这一页**（旧版认页面那套），不再按学期去调接口。
      *
-     * 只有「用网页登录」那条后路会传 true：用户点这个名字就是想自己在教务页面上登录，
-     * 再给他一张「学号 / 密码 / 验证码」的玻璃卡等于骗人——卡里的字段是拿隐藏 WebView
-     * 代的填，他看不见页面、也就不知道自己在登哪个系统。
-     * 默认 false：主路径（学校卡片进来自动静默同步）要保持「全程不露网页」。
+     * 只有「⋯ → 手动网页导入」那条后路会传 true。它和主路径是两套完全不同的东西：
+     * 主路径背后是原生 HTTP 会话，这里背后就是 WebView 本身；把两条混在一起，
+     * 用户点了「手动」却看到同步在后台跑，等于没得选。
+     *
+     * 默认 false：学校卡片进来自动静默同步要「全程不露网页」。
      */
-    revealWeb: Boolean = false,
+    manualWeb: Boolean = false,
 ) {
     // 本页有一个 WebView（自带 RenderNode、内容由 RenderThread 异步合成）。
     // AppRoot 为了 dock 的玻璃折射会把整屏内容每帧重录进 GraphicsLayer，WebView 被套在
@@ -621,16 +630,34 @@ fun ImportScreen(
 
     // 已适配学校的入口固定，不需要地址栏；自定义入口没有预置网址，必须靠地址栏自己输。
     val showAddressBar = school == null
-    // 校外通道（微门户 wfw）：入口不在教务域名上，需要整套包裹路径修正（见 WFW_PATCH_JS）。
-    val offCampus = school?.offCampus == true
     val context = LocalContext.current
     // 记住的自定义入口地址：进入时回填并自动加载；用户点地址栏的 × 就忘掉它。
     // 学校入口不读这条记录，固定走该校 loginUrl。
     var rememberedUrl by remember {
         mutableStateOf(if (school == null) JwLastUrlStore.load(context) else null)
     }
-    // 学校传该校登录页；自定义入口回填上次手动打开的地址，没有就留空等用户输。
-    val startUrl = school?.loginUrl ?: rememberedUrl.orEmpty()
+
+    // ------------------------------------------------------------ 手动网页导入的两个入口
+    // 学校登记了两份网页入口：校园网（jw 直连）和 WEBVPN（微门户包裹）。**默认 WEBVPN**：
+    // 这条后路多半是在校外、协议又出问题时才走，wfw 在校园网里也开得通；反过来校园网地址
+    // 一出校门就连不上，默认它等于先让用户撞一次墙。名字沿用原生「教务系统」页那套，
+    // 同一个东西在两页叫两个名只会让人以为自己走错了。
+    val webEntries = if (manualWeb && school != null) {
+        buildList {
+            school.altLoginUrl?.let {
+                add(WebEntry("wfw", "WEBVPN", it, offCampus = school.altOffCampus))
+            }
+            add(WebEntry("campus", "校园网", school.loginUrl, offCampus = false))
+        }
+    } else {
+        emptyList()
+    }
+    var webEntryKey by remember(school) { mutableStateOf(webEntries.firstOrNull()?.key) }
+    val webEntry = webEntries.firstOrNull { it.key == webEntryKey }
+    // 校外通道（微门户 wfw）：入口不在教务域名上，需要整套包裹路径修正（见 WFW_PATCH_JS）。
+    val offCampus = webEntry?.offCampus ?: (school?.offCampus == true)
+    // 学校传该校登录页（手动导入时是当前选中那条入口）；自定义入口回填上次手动打开的地址。
+    val startUrl = webEntry?.url ?: school?.loginUrl ?: rememberedUrl.orEmpty()
     val focusManager = LocalFocusManager.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     // 网页一律按浅色渲染，不跟应用深浅走：WebView 的算法深色只改文字和原生控件、
@@ -660,11 +687,11 @@ fun ImportScreen(
     // 只有确实需要人工介入时才把网页露出来：没存过账号密码、登录页有验证码、
     // 要求二次认证、或者自动那一轮什么都没拿到。
     // 自定义入口（school == null）没有固定地址，要用户自己输网址、自己点，一进来就露。
-    // 「用网页登录」进来的（[revealWeb]）同理：这一页的全部意义就是那面网页。
-    var webReveal by remember { mutableStateOf(revealWeb || school == null) }
+    // 「手动网页导入」进来的（[manualWeb]）同理：这一页的全部意义就是那面网页。
+    var webReveal by remember { mutableStateOf(manualWeb || school == null) }
     // 网页是用户自己要看的（点了「手动登录 / 切换账号 / 取消面板」）：
     // 这种情况下登录完成后**不要**把网页重新藏起来，他会觉得页面自己消失了。
-    var manualReveal by remember { mutableStateOf(revealWeb) }
+    var manualReveal by remember { mutableStateOf(manualWeb) }
     // 遮罩上的状态文案；null 时按阶段用默认值。
     var hiddenNote by remember { mutableStateOf<String?>(null) }
     // 静默那一轮结束了却没拿到任何学期：遮罩换成失败态，给「重试 / 手动登录」两个出口。
@@ -694,8 +721,8 @@ fun ImportScreen(
     // 自定义入口（school == null）不适用：没有固定地址，也就没有对应学校的缓存可言。
     LaunchedEffect(Unit) {
         if (school == null) return@LaunchedEffect
-        // 「用网页登录」进来的：别拿上次缓存的学期面板盖在网页上，用户是来登录的。
-        if (revealWeb) return@LaunchedEffect
+        // 「手动网页导入」进来的：别拿上次缓存的学期面板盖在网页上，用户是来登录的。
+        if (manualWeb) return@LaunchedEffect
         val cached = JwTermCache.load(context) ?: return@LaunchedEffect
         if (!cached.fresh) return@LaunchedEffect
         syncFound = cached.found
@@ -737,15 +764,38 @@ fun ImportScreen(
     // 顶部地址栏：默认显示登录入口，随网页跳转同步；用户正在编辑（有焦点）时不去覆盖他的输入。
     var addressText by remember { mutableStateOf(startUrl) }
     var addressFocused by remember { mutableStateOf(false) }
+    // 顶栏那颗通道菜单开着没有（只在手动网页导入、且真的有两个入口时才有这颗）。
+    var showWebEntries by remember { mutableStateOf(false) }
 
     fun toast(text: String) {
         MessageCenter.post(text)
     }
 
     /**
+     * 换一条网页入口。
+     *
+     * 换的是**网址本身**（校园网 jw / WEBVPN 的 wfw 包裹地址），不是某个开关：两条入口
+     * 域名不同、路径补丁不同、Cookie 也不同域，所以切换等于重开一台 WebView（见下面
+     * `key(webEntry?.key)`）。Cookie 不清——两边各自留各自的登录态，切回来不用重登。
+     *
+     * 上一轮的识别结果不能带过来：那是另一个域上的页面得出的东西，解析中/失败态/
+     * 等待导入的标记全部复位。
+     */
+    fun switchWebEntry(key: String) {
+        if (key == webEntry?.key) return
+        webEntryKey = key
+        parsing = false
+        autoSynced = false
+        sawLoginPage = false
+        pendingImport = false
+        autoFailed = false
+        hiddenNote = null
+    }
+
+    /**
      * 清除登录数据：Cookie、登录态、记住的账号密码，连同 WebView 的缓存 / localStorage / 表单 / 历史。
      *
-     * 两个调用点：用户主动点「切换账号」，以及**「用网页登录」这一页离开时**（`revealWeb`，
+     * 两个调用点：用户主动点「切换账号」，以及**「手动网页导入」这一页离开时**（`manualWeb`，
      * 见下方 `DisposableEffect`）——那是一条临时后路，退出就该清干净。
      * 已适配学校的主路径不经过这一页，所以不会再出现「每次进来都要重新登录」。
      */
@@ -976,14 +1026,21 @@ fun ImportScreen(
     }
 
     /**
-     * 顶栏那颗胶囊：先试一键同步，不行再退回当前页识别。
+     * 顶栏那颗胶囊按下之后干什么，两条路分开走：
      *
-     * 这是过渡形态——等一键同步在真机上稳定了，[recognize] 那条手动通路就可以只
-     * 留作「同步失败」的兜底入口。
+     *  - **手动网页导入**（[manualWeb]）：用户已经在网页上自己登录、自己翻到课表页，
+     *    这里只做一件事——认当前这一页（[recognize]，旧版那套）。绝不调 [startSync]：
+     *    那套是按学期去要数据的新接口，用户点「手动」就是想自己看着办，后台再跑一遍
+     *    同步只会在面板里冒出他根本没翻到的学期。
+     *  - 其它情况（学校卡片进来的自动路径）：先试一键同步，失败再退回当前页识别。
      */
     fun importOrRecognize() {
         // 正在取的时候再点直接忽略：按钮本身已经在转，不再另弹一句「正在获取」。
         if (parsing || syncScanning) return
+        if (manualWeb) {
+            recognize()
+            return
+        }
         startSync(scanYears)
     }
 
@@ -1094,8 +1151,8 @@ fun ImportScreen(
      * 加密与提交全部交给页面自己的 login.js（见 [casPrepareLoginJs]）。
      */
     fun autoLoginIfPossible(wv: WebView) {
-        // 「用网页登录」进来的：用户在页面上自己填，别再代填、也别弹登录卡。
-        if (revealWeb) return
+        // 「手动网页导入」进来的：用户在页面上自己填，别再代填、也别弹登录卡。
+        if (manualWeb) return
         if (autoLoginTried) return
         autoLoginTried = true
         val user = JwCredentialStore.user(context)
@@ -1184,14 +1241,14 @@ fun ImportScreen(
     }
 
     // 离开这一页时：
-    //  - 「用网页登录」（[revealWeb]）是协议被学校改掉时的临时后路，用完不留痕——Cookie、
+    //  - 「手动网页导入」（[manualWeb]）是协议被学校改掉时的临时后路，用完不留痕——Cookie、
     //    localStorage、表单、历史、记住的账号密码一起清掉（[clearLoginData]），
     //    免得下一次进来还顶着上一个人的网页登录态，也免得这份数据跟原生那套互相干扰。
     //  - 其它情况（理论上现在没有）保持原来的免登录行为，只把 Cookie 强制落盘一次，
     //    进程随后被系统杀掉时最新的会话票也不会丢。
-    DisposableEffect(revealWeb) {
+    DisposableEffect(manualWeb) {
         onDispose {
-            if (revealWeb) {
+            if (manualWeb) {
                 clearLoginData()
             } else {
                 runCatching { CookieManager.getInstance().flush() }
@@ -1237,6 +1294,79 @@ fun ImportScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         ImportButton(parsing = parsing, onClick = { importOrRecognize() })
+                    }
+                } else if (manualWeb) {
+                    // 手动网页导入：中间写「现在打开的是哪条入口」，右侧一个竖起来的「<>」
+                    // （上下双尖角）表示这里可以选。
+                    //
+                    // 为什么标题不是校名：这一页只会因为一个原因出错——入口不对（校园网地址
+                    // 一出校门就连不上、WEBVPN 偶尔抽风），用户第一眼要能看见「它现在连的是哪」。
+                    // 学校只有一所，校名在这一行是废话。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                    ) {
+                        RoundBackButton(
+                            onBack = onBack,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 14.dp),
+                        )
+                        val canSwitch = webEntries.size > 1
+                        Box(Modifier.align(Alignment.Center)) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = pressHighlight(RowPressed),
+                                        enabled = canSwitch,
+                                        onClick = { showWebEntries = true },
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = webEntry?.label ?: "网页导入",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                )
+                                if (canSwitch) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        // 上下两个尖角：点的东西在下面，不是「前进/后退」。
+                                        imageVector = Icons.Outlined.UnfoldMore,
+                                        contentDescription = "切换入口",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            // 菜单锚在这一块上：从文字下沿往下长，不是从屏幕顶上冒出来。
+                            // 行高（文字 20 + 上下 7）约 34dp，44dp 让菜单离文字 10dp。
+                            if (showWebEntries && canSwitch) {
+                                AnimatedPopupMenu(
+                                    items = webEntries.map { entry ->
+                                        PopupMenuItem(
+                                            label = entry.label,
+                                            checked = entry.key == webEntry?.key,
+                                            showCheck = true,
+                                        ) { switchWebEntry(entry.key) }
+                                    },
+                                    onDismiss = { showWebEntries = false },
+                                    offsetY = 44.dp,
+                                )
+                            }
+                        }
+                        ImportButton(
+                            parsing = parsing,
+                            onClick = { importOrRecognize() },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 14.dp),
+                        )
                     }
                 } else {
                     // 学校入口：校名要真居中，用 Box 绝对居中（同 PageTopBar），
@@ -1284,6 +1414,10 @@ fun ImportScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding()),
         ) {
+            // 通道一换就重开一台 WebView：两条入口域名不同，而要注入的路径补丁
+            // （offCampus）在 WebViewClient 创建时就被闭包固化了，重建比让闭包去读状态
+            // 更不容易出错。Cookie 是全局共享的，重建不丢另一条的登录态。
+            key(webEntry?.key) {
             AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { _ ->
@@ -1461,7 +1595,11 @@ fun ImportScreen(
                                                 importSelected()
                                                 return
                                             }
-                                            if (!autoSynced && !target.contains("reAuth", true) &&
+                                            // 手动网页导入只在用户点「导入」时才动手：
+                                            // 这一页进来自动跑一遍同步，会在用户还没翻到课表页时
+                                            // 就把学期面板盖到网页上，把「自己登录自己选」变成假的。
+                                            if (!manualWeb && !autoSynced &&
+                                                !target.contains("reAuth", true) &&
                                                 (sawLoginPage || school != null || cacheShown)
                                             ) {
                                                 // 拿到非登录页 = 会话有效。几条路都直接拉学期列表：
@@ -1558,6 +1696,7 @@ fun ImportScreen(
                             }
                         },
                     )
+            }
 
             // 静默阶段盖在网页上的一层：WebView 照常满屏加载（视口、布局、脚本全部正常），
             // 只是被这层挡住看不见——用户只看得到一句进度，看不到教务系统。
@@ -2047,4 +2186,18 @@ private fun ImportButton(
         modifier = modifier,
     )
 }
+
+/**
+ * 手动网页导入的一条入口。
+ *
+ * `url` 是这一步真正打开的地址：校园网是教务的 CAS 登录页，WEBVPN 是微门户上的那份
+ * （外面还包着一层 `wfw.gdou.edu.cn/https://jw...`）。`offCampus` 决定要不要注入
+ * WebVPN 的路径补丁——两条入口的补丁不一样，混用会把登录票据的跳转改坏。
+ */
+private data class WebEntry(
+    val key: String,
+    val label: String,
+    val url: String,
+    val offCampus: Boolean,
+)
 

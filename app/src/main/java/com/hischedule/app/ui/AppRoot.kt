@@ -656,9 +656,9 @@ fun AppRoot(vm: ScheduleViewModel) {
                                     school = picked,
                                     onBack = { navController.popBackStack() },
                                     onImported = { afterImport() },
-                                    // 兼容入口：协议被学校改掉时退回网页登录。
-                                    // 传进来的是「按当前通道换过地址」的那份学校配置——
-                                    // 校外连不上校内的 jw 地址，网页通路得开微门户那份。
+                                    // 手动网页导入：协议被学校改掉时的后路。
+                                    // 传原始 school，不在这里按原生通道换地址——网页页自己
+                                    // 有两个入口（校园网 / WEBVPN），默认 WEBVPN，顶栏可切。
                                     onOpenWeb = { web ->
                                         importSchool = web
                                         navController.navigate(ROUTE_IMPORT_WEB)
@@ -676,13 +676,14 @@ fun AppRoot(vm: ScheduleViewModel) {
                             }
                         }
                         subPage(ROUTE_IMPORT_WEB) {
-                            // 这条路由只有一个来源：「⋯ → 用网页登录」。
-                            // 用户点了「网页」，就该看见真网页并在上面自己登录，
-                            // 所以 revealWeb = true —— 不藏在遮罩后面，也不弹原生登录卡。
+                            // 这条路由只有一个来源：「⋯ → 手动网页导入」。
+                            // 用户点了「网页」，就该看见真网页并在上面自己登录、自己翻到课表页；
+                            // manualWeb = true 同时意味着顶栏「导入」只认当前页（旧版那套），
+                            // 不再按学期去调接口。
                             ImportScreen(
                                 vm = vm,
                                 school = importSchool,
-                                revealWeb = true,
+                                manualWeb = true,
                                 onBack = { navController.popBackStack() },
                                 onImported = {
                                     navController.popBackStack(ROUTE_TABS, inclusive = false)

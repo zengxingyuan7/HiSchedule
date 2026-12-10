@@ -26,7 +26,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
  * 本质上就是把「我现在连的是不是校园网」这个问题推给用户。
  *
  * 已适配学校走**原生登录**（[NativeImportScreen]：学号密码 + 企业微信动态码，
- * 页面里没有 WebView）；协议哪天被学校改掉，还有「⋯ → 用网页登录」这条后路
+ * 页面里没有 WebView）；协议哪天被学校改掉，还有「⋯ → 手动网页导入」这条后路
  * （[ImportScreen]），但它是后路，不占入口。
  *
  * 卡片风格沿用设置页那套（[SettingsCard] + [SettingsRow]）：白卡分组、54dp 行、
