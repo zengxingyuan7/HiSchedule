@@ -1,9 +1,7 @@
 package com.hischedule.app
 
 import com.hischedule.app.domain.Semester
-import com.hischedule.app.domain.SemesterPhase
 import com.hischedule.app.domain.currentTeachingWeek
-import com.hischedule.app.domain.semesterPhase
 import com.hischedule.app.domain.semesterWeekOneMonday
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -23,7 +21,6 @@ class TeachingWeekTest {
         // 导课没拿到校历：startDate 为 null，算不出第几周，界面也就不显示「第 X 周」。
         val sem = Semester(id = "test", name = "2026-2027 第1学期", startDate = null)
         assertEquals(null, currentTeachingWeek(sem, LocalDate.of(2026, 11, 30)))
-        assertEquals(SemesterPhase.NOT_STARTED, semesterPhase(sem, LocalDate.of(2026, 11, 30)))
     }
 
     @Test
@@ -59,21 +56,16 @@ class TeachingWeekTest {
     }
 
     @Test
-    fun `phase distinguishes not started from ended`() {
+    fun `weeks outside the term have no number`() {
         val sem = semester("2026-09-01") // 第 1 周周一 = 09-07，共 20 周
         // 第一周周一之前：还没开学
-        assertEquals(SemesterPhase.NOT_STARTED, semesterPhase(sem, LocalDate.of(2026, 9, 6)))
         assertEquals(null, currentTeachingWeek(sem, LocalDate.of(2026, 9, 6)))
-        // 第一周当天起：在读周
-        assertEquals(SemesterPhase.ONGOING, semesterPhase(sem, LocalDate.of(2026, 9, 7)))
+        // 第一周当天起：第 1 周
         assertEquals(1, currentTeachingWeek(sem, LocalDate.of(2026, 9, 7)))
         // 最后一周（第 20 周）的周日仍在学期内
         val lastSunday = semesterWeekOneMonday(sem.startDate!!).plusWeeks(19).plusDays(6)
-        assertEquals(SemesterPhase.ONGOING, semesterPhase(sem, lastSunday))
         assertEquals(20, currentTeachingWeek(sem, lastSunday))
-        // 第 20 周结束后的周一：已结束
-        val dayAfter = lastSunday.plusDays(1)
-        assertEquals(SemesterPhase.ENDED, semesterPhase(sem, dayAfter))
-        assertEquals(null, currentTeachingWeek(sem, dayAfter))
+        // 第 20 周结束后的周一：已结束，没有周次
+        assertEquals(null, currentTeachingWeek(sem, lastSunday.plusDays(1)))
     }
 }
