@@ -296,7 +296,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 
 | 位置 | 问题 | 说明 |
 |---|---|---|
-| `components/CourseDetailSheet.kt` | 仍用独立 `Dialog` 窗口 | 自绘卡片 + 独立绘制路径，迁移到 `AppDialog` 会动交互，留待单独一轮 |
+| `components/CourseDetailSheet.kt` | 仍用独立 `Dialog` 窗口 | 自绘卡片 + 独立绘制路径，迁移到 `AppDialog` 会动交互，留待单独一轮。进出场已用 retained 快照补齐，**窗口 dim 也一并接管**（`setDimAmount` 跟着退场淡，否则卡片淡完屏幕才「啪」地变亮） |
 | 全仓约 60 处 | `fontSize = N.sp` 硬编码 | 逐页换成 `AppType`；`--strict` 有完整列表 |
 | 少量 | 纯白/纯黑字面量、直读 `MaterialTheme.colorScheme` | 属可接受范围，改到就顺手换语义色 |
 

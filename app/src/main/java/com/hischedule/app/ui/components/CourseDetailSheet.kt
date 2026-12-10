@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,12 +59,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
@@ -80,9 +83,14 @@ import com.hischedule.app.ui.theme.courseTone
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val WEEKDAYS_FULL = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+/** 读不到窗口实际 dim 时的退路：Android 对话框遮罩的传统值，只在异常分支生效。 */
+private const val FALLBACK_WINDOW_DIM = 0.6f
 
 /* 黑白灰：卡片里除了黑、白、中性灰不再出现第二种颜色。 */
 /** 信息块底色：比卡片沉一档的中性灰。 */
@@ -154,12 +162,21 @@ fun CourseDetailSheet(
     }
 
     val progress = remember { Animatable(0f) }
+    // 窗口遮罩的暗度进度。进场恒为 1（窗口一出现系统就把遮罩画满了，这时再动它只会
+    // 「先亮一下再变暗」），只在退场时和卡片一起淡下去。
+    val dim = remember { Animatable(1f) }
     LaunchedEffect(open) {
         if (open) {
             progress.snapTo(0f)
+            dim.snapTo(1f)
             progress.animateTo(1f, tween(AppMotion.SheetIn))
         } else if (retained != null) {
-            progress.animateTo(0f, tween(AppMotion.SheetOut))
+            // 卡片和遮罩同时到底：只淡卡片的话，卡片透过全黑的遮罩淡成空气，最后窗口
+            // 一拆屏幕「啪」一下变亮，读起来是先没了内容、再亮了屏。
+            coroutineScope {
+                launch { progress.animateTo(0f, tween(AppMotion.SheetOut)) }
+                launch { dim.animateTo(0f, tween(AppMotion.SheetOut)) }
+            }
             retained = null
         }
     }
@@ -189,6 +206,18 @@ fun CourseDetailSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        // 遮罩是窗口属性（dim behind），不在 Compose 内容里，卡片自己怎么淡它都不动。
+        // 所以把窗口 dim 接管过来：记住系统给的基准值，之后一律按 [dim] 的进度写回去，
+        // 退场时遮罩就跟着卡片一起淡。拿不到窗口（极少数实现）时不做任何事，退回原观感。
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val baseDim = remember(dialogWindow) {
+            dialogWindow?.attributes?.dimAmount?.takeIf { it > 0.01f } ?: FALLBACK_WINDOW_DIM
+        }
+        LaunchedEffect(dialogWindow, baseDim) {
+            if (dialogWindow == null) return@LaunchedEffect
+            snapshotFlow { dim.value }.collect { dialogWindow.setDimAmount(it * baseDim) }
+        }
+
         Column(
             modifier = Modifier
                 // 0.96 → 1 的放大配淡入：只做淡入会像贴纸，加一点缩放才有「弹出来」的实感。
