@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -398,6 +401,10 @@ fun AppRoot(vm: ScheduleViewModel) {
         ) drawContent()
     }
 
+    // 「点击空白退出输入」的两个执行者：焦点系统知道是谁在输入，键盘控制器负责收面板。
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
     // 整个 App 自己在最底下铺一层 AppBackground。
     // 以前只有二级页（SubPage）铺这层色，tab 页面（课表/我的）是透明的，
     // 露出来的是窗口默认底色 #FAFAFA —— 中性白、不带蓝调，
@@ -406,7 +413,25 @@ fun AppRoot(vm: ScheduleViewModel) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(AppBackground),
+            .background(AppBackground)
+            // 全 App 一条规矩：**输入状态下点任何空白处就退出输入**（收键盘 + 放焦点）。
+            //
+            // 放在这一层而不是各页自己写：输入框散在导课页（学号 / 密码 / 验证码）、
+            // 加课页（课程名 / 教室 / 教师）、网页登录卡里，页面各写一遍必漏；
+            // 一处挂上，以后新加的页面和输入框天然具备。
+            //
+            // 用 detectTapGestures 而不是给根铺一层 clickable：后者会把整屏变成一个
+            // 巨大的可点节点（无障碍会读出「按钮」），还会让所有空白点击多一层按下反馈。
+            // 子元素（按钮 / 可点行 / 另一个输入框自己）消费掉 down 时这里压根不会启动，
+            // 所以点它们照常走各自的处理，只有真正落在空白处的点击才走到这里。
+            //
+            // 不指定退谁的焦点：`clearFocus` 让焦点系统自己决定，谁拿着焦点就退谁。
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                })
+            },
     ) {
         // 面板宿主下发给所有页面：任何页面想弹选择面板，都从这一处取（见 GlassSheet.kt）。
         // 同时下发「别录我」的开关：页面里有 WebView 时（导课页）自己打开它。

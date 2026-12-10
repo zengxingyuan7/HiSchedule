@@ -236,9 +236,11 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
   「点它才切换」。现在是谁看输入框里的值就够。
 - **候选行的 × 只触发「确定删哪一条」，删除由居中 `ConfirmDialog` 回答**（不要行内两步确认，
   也不要在列表里展开一句红字）：删账号要连票据一起清，代价够大，值得一次正经确认。
-- **输入状态下点页面空白处就退出输入**（`pointerInput` + `detectTapGestures` 收键盘 + 放焦点），
-  候选不该一直挂在页面上等人去别处点。别用「整页加一层 clickable」代替——那会多一个巨大的
-  可点节点，无障碍读出来是按钮。
+- **输入状态下点任何空白处就退出输入**（收键盘 + 放焦点）：**全 App 只在 `AppRoot` 根部挂一处**
+  （根 Box 的 `pointerInput` + `detectTapGestures` → `clearFocus`）；页面里**不要再各写一遍**，
+  新页面和新输入框天然具备。别用「整页加一层 clickable」代替——那会把整屏变成一个有按下反馈的
+  可点节点，无障碍读出来是「按钮」。子元素消费掉 `down` 时根部不会启动，所以按钮、可点行、
+  另一个输入框都不受影响。
 - **轻提示只有一条，新提示顶掉旧的**：`MessageCenter.post` 发、`AppRoot` 的 snackbar 画。
   收集端必须先 `cancel` 上一条 + `dismiss` 当前胶囊再显示新的——`SnackbarHostState`
   内部是 mutex，各条 `launch` 会排成一队，三条连着来最后一条要等十几秒。
