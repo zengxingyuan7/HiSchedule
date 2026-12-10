@@ -317,7 +317,9 @@ private fun TimeWheelSheet(
     val range = rememberWheelRangeState(
         start = initialStart.hour * 60 + initialStart.minute,
         end = initialEnd.hour * 60 + initialEnd.minute,
-        minGap = classMinutes,
+        // 两端各让一节课的时长：整堂课不会短于一节课，也不会被拖成 0 分钟。
+        gapForStart = classMinutes,
+        gapForEnd = classMinutes,
         lo = 0,
         hi = 1439,
     )
