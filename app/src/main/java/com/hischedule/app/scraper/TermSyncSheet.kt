@@ -199,8 +199,10 @@ internal fun TermSyncSheet(
             }
 
             if (canScanMore) {
+                // 只留动词和对象：「向前」那个方向词去掉——它指的是列表往下长，
+                // 和「更早」的时间方向打架，读一遍要在脑子里换算一次。
                 Text(
-                    text = "继续向前查找更早的学期",
+                    text = "查找更早的学期",
                     fontSize = 13.sp,
                     color = TextSecondary,
                     modifier = Modifier
