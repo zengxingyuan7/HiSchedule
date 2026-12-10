@@ -202,6 +202,15 @@ internal class RubberBand(
             return axisOffset(delta)
         }
 
+        override suspend fun onPreFling(available: Velocity): Velocity {
+            // 位移还在，说明刚从边界拉出来。还往外推的那份速度在我们这儿已经用掉了
+            // （转成弹簧初速），不能再交给 Pager：它那边没有位置可走，只会空跑一段
+            // 180ms 的 settle，和回弹弹簧抢同一批帧——拉过头松手时那一下顿就是它。
+            // 往回收的速度照常交出去，手指一抬就能顺着翻页 / 继续滚。
+            val v = available.axis()
+            return if (offsetState != 0f && (offsetState > 0f) == (v > 0f)) available else Velocity.Zero
+        }
+
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
             release(available.axis())
             return available

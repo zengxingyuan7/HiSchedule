@@ -10,7 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -35,6 +36,13 @@ import androidx.compose.ui.unit.dp
  * 的 tween），手松开后会先僵住一小会儿才弹回来。所以抬起由下面 `releaseOnPointerUp`
  * 自己盯着，`onPostFling` 与 `isScrollInProgress` 只当兜底 —— 而 [RubberBand.release]
  * 在弹簧跑动期间会忽略这些迟到调用，否则从半路重启动画等于把回弹时长翻倍。
+ *
+ * 位移走**绘制阶段**的平移，不走 `graphicsLayer`：这里被搬动的那个 Box **套着 Pager 本身**，
+ * 而图层变换会把手指坐标一起搬走 —— 内容刚被推出去 10dp，Pager 下一帧算出来的手指位移
+ * 就变成「真实位移 − 10dp」，等于自己吃掉自己的手势。表现出来就是越拉越不跟手、
+ * 同样的力拉不出应有的行程（实测只有标称的四成），而且吃掉多少取决于掉不掉帧，
+ * 于是「有时」发涩、顿一下才继续。绘制阶段平移不改布局也不改坐标，Pager 拿到的
+ * 永远是手指的真实位移。
  */
 @Composable
 fun RubberBandPagerBox(
@@ -76,8 +84,10 @@ fun RubberBandPagerBox(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                // 只在 layer 里读位移：拖动与回弹都不触发组合/重绘。
-                .graphicsLayer { translationX = band.offset },
+                // 只在绘制阶段读位移：不重组、不重绘网格，也不会把 Pager 的手势坐标搬走。
+                .drawWithContent {
+                    translate(left = band.offset) { this@drawWithContent.drawContent() }
+                },
             content = content,
         )
     }
