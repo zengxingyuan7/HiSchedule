@@ -1,6 +1,5 @@
 package com.hischedule.app.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -42,10 +41,20 @@ private const val DRAG_RESISTANCE = 0.45f
 private const val VELOCITY_TO_SPRING = 0.1f
 private const val MAX_SPRING_VELOCITY = 1500f
 
-/** 阻尼比小于 1，回弹时会多晃一下再停住 —— 这就是「Q弹」。 */
-private val RubberBandSpec = spring<Float>(
-    dampingRatio = 0.45f,
-    stiffness = Spring.StiffnessMediumLow,
+/**
+ * 课表两个方向共用的一条回弹曲线：阻尼 0.72 / 刚度 900。
+ *
+ * 之前纵向是 0.45 / 400：松手后先冲过原位 20dp（位移的 21%），再晃半秒才停。
+ * 课表网格是整块自绘的 Canvas，这么晃等于所有行线和节次一起甩出去，读起来是「布在抖」
+ * 而不是「内容到头了」。0.72 只剩约 4% 过冲、210ms 收住——「Q」还在，但只回弹一次就落定。
+ *
+ * 横向原本是 0.7 / 1500（更硬一档），现在并到同一条：**形状和时长完全一致，只差行程**
+ * （纵向 64dp / 横向 48dp）。行程不该统一——滚到底和翻到头是两种动作，位移量级本来就不同；
+ * 但「一次到位、只弹一点点」这个性格必须一样，否则同一个手势换个方向就换了脾气。
+ */
+internal val BandSpring = spring<Float>(
+    dampingRatio = 0.72f,
+    stiffness = 900f,
 )
 
 /**
@@ -54,12 +63,17 @@ private val RubberBandSpec = spring<Float>(
  * 系统在 Android 12+ 给的是「拉伸」过卷：它要把内容重新栅格化，而课表网格是一整块
  * 自绘的 Canvas，每帧重画就是划到尽头时那种顿感。这里改成只改一层 layer 的 translationY，
  * 位移全部在合成阶段完成，绘制一次都不用重做。
+ *
+ * 松手时机与横向翻周一致：手指一抬就起弹（[releaseOnPointerUp]），不等滚动状态停。
+ * 之前这里靠 `isScrollInProgress` / `onPostFling` 兜底，同样是「到头松手」，
+ * 纵向会比横向晚一截才动，两个方向摸起来不是同一个东西。
  */
 @Composable
 fun RubberBandScrollBox(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
-    maxOverScroll: Dp = 96.dp,
+    /** 行程上限：纵向比横向长，因为「滚到底」比「翻到头」需要更明确的到底感。 */
+    maxOverScroll: Dp = 64.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val maxOffset = with(LocalDensity.current) { maxOverScroll.toPx() }
@@ -68,7 +82,8 @@ fun RubberBandScrollBox(
         RubberBand(maxOffset, scope)
     }
 
-    // 兜底：手指抬起后如果没有任何 fling（速度为零的路径），也能自己弹回去。
+    // 兜底：手指抬起后如果没有任何 fling（速度为零的路径）、或者拖到一半被系统取消，
+    // 也能自己弹回去。正常路径由上面的 pointer-up 触发。
     LaunchedEffect(band, scrollState) {
         snapshotFlow { scrollState.isScrollInProgress }
             .collect { scrolling -> if (!scrolling) band.release() }
@@ -79,6 +94,7 @@ fun RubberBandScrollBox(
         Box(
             modifier = modifier
                 .nestedScroll(band.connection)
+                .releaseOnPointerUp { velocity -> band.release(velocity) }
                 .verticalScroll(scrollState),
         ) {
             Column(Modifier.graphicsLayer { translationY = band.offset }) {
@@ -93,15 +109,15 @@ fun RubberBandScrollBox(
  * 所以拖动和回弹都不会触发组合或重绘，只更新那一层 layer 的偏移。
  *
  * 纵横两轴共用这一份：纵向给 [RubberBandScrollBox]（课表上下滚），
- * 横向给 `RubberBandPagerBox`（左右翻周到头），手感与阻尼完全一致。
+ * 横向给 `RubberBandPagerBox`（左右翻周到头），曲线与时长完全一致，只有行程不同。
  */
 internal class RubberBand(
     private val maxOffset: Float,
     private val scope: CoroutineScope,
     /** true 表示读 `Offset.x`、写 `translationX`；false 走 y。 */
     private val horizontal: Boolean = false,
-    /** 回弹用哪条曲线。横向翻周只弹几十 dp，用纵向这条会晃太久，另给一条更紧的。 */
-    private val spec: SpringSpec<Float> = RubberBandSpec,
+    /** 回弹曲线，默认两轴共用的 [BandSpring]。 */
+    private val spec: SpringSpec<Float> = BandSpring,
 ) {
     private var offsetState by mutableFloatStateOf(0f)
     private var job: Job? = null
@@ -115,8 +131,7 @@ internal class RubberBand(
     private fun axisOffset(value: Float): Offset =
         if (horizontal) Offset(value, 0f) else Offset(0f, value)
 
-    /** 手指继续往外拉。[delta] 是这一帧滚不动、没被消化的位移。 */
-    private fun drag(delta: Float) {
+    /** 手指继续往外拉。[delta] 是这一帧滚不动、没被消化的位移。 */    private fun drag(delta: Float) {
         job?.cancel()
         val current = offsetState
         // 离上限越近，同样的手指位移换来的偏移越小：拉到头就基本不动了。
@@ -137,6 +152,14 @@ internal class RubberBand(
         offsetState = next
         return next - current
     }
+
+    /**
+     * 手势监听拿到的是整条速度，这里按轴取。
+     *
+     * 两轴挂的是同一个 [releaseOnPointerUp]，回调里不该各自记得该读 x 还是 y ——
+     * 记错了横向会拿纵向的速度去弹，方向一开始就是歪的。
+     */
+    fun release(velocity: Velocity) = release(velocity.axis())
 
     /** 松手，或者甩到尽头：带着剩余速度弹回 0。 */
     fun release(velocity: Float = 0f) {

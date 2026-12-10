@@ -96,7 +96,7 @@
 
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
-| `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊、橡皮筋、边缘渐隐 |
+| `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊、系统拉伸过卷、边缘渐隐 |
 | `PageTopBar` | `components/PageTopBar.kt` | 二级页顶栏（返回 + 居中标题 + 可选右动作）。换字用 `TopBarContentFade` |
 | `RoundBackButton` | `components/RoundBackButton.kt` | 顶栏左侧圆玻璃返回键（`PageTopBar` 内部已用） |
 
@@ -194,7 +194,12 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `AnimatedListRow` | `components/AnimatedListRow.kt` | 列表行的出现 / 移除动画 |
 | `ScrollEdgeFade` | `components/ScrollEdgeFade.kt` | 滚动区上下边缘渐隐 |
 | `animateGlassSize` | `components/GlassSizeAnimation.kt` | 玻璃补间尺寸（**不能**用 `animateContentSize`） |
-| `RubberBandScrollBox` / `RubberBandPagerBox` | `components/` | 回弹（纵向滚动 / 横向翻周） |
+| `RubberBandScrollBox` / `RubberBandPagerBox` | `components/` | 回弹（纵向滚动 / 横向翻周），共用 `BandSpring` |
+
+**回弹只有一条曲线 `BandSpring`**（阻尼 0.72 / 刚度 900 ≈ 210ms 收住、过冲 4%），
+两个方向**只差行程**：纵向 64dp、横向 48dp。别给某一轴单独换弹簧——同一个手势换个方向
+换脾气，比"两轴不同"更难解释。也别把阻尼调回 0.45（过冲 21%、晃半秒，整块网格跟着甩）。
+位移一律只写进 `graphicsLayer` 的 translation：拖动与回弹都不触发组合、不重绘网格。
 
 ### 玻璃基础设施
 
