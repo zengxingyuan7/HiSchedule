@@ -110,10 +110,15 @@ internal fun TermSyncSheet(
     Box(
         Modifier
             .fillMaxSize()
-            // 这一层整屏吃掉触摸：宿主（GlassSheetOverlay）的遮罩是可点的，
-            // 面板外的轻触 / 下滑不能穿透过去把面板关掉——关闭只有系统返回和「取消」两条路。
-            // 压暗由宿主那层画，这里不再叠一层（否则两片 0.18 黑会变成 0.33）。
-            .pointerInput(Unit) { detectTapGestures { } },
+            // 点面板外面那一圈就是「取消」：和「取消」按钮同一条路，什么都不会导入。
+            //
+            // 这里原来是一句 `detectTapGestures { }` 把整屏触摸吃掉，为的是「面板外的轻触
+            // 不能穿透到宿主遮罩上把面板关掉」—— 结果这张面板成了全 App 唯一一张点空白
+            // 关不掉的，用户只能去找「取消」或按返回。空白取消是弹窗的基本动作，不该锁。
+            //
+            // **下滑仍然不关**：只认一次轻触（拖动会被 clickable 判成移动而作废），
+            // 卡片上也没有任何拖拽手势 —— 面板不是 iOS 的 sheet，不做往下甩就关。
+            .clickable(interactionSource = null, indication = null) { onDismiss() },
     ) {
         GlassSheetCard(
             modifier = Modifier
