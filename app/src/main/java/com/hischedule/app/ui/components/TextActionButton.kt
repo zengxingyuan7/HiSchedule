@@ -1,12 +1,13 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.theme.InteractionInk
 
 /**
@@ -46,11 +48,18 @@ fun TextActionButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    // 按下反馈走补间而不是硬切：原来直接切到 0.6，摸起来是「闪一下」，
+    // 不像按下去。110ms 与胶囊按钮的按压同一档（AppMotion.Press）。
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.6f else 1f,
+        animationSpec = tween(AppMotion.Press),
+        label = "textActionPress",
+    )
 
     Box(
         modifier = modifier
             .heightIn(min = TextActionButtonHeight)
-            .graphicsLayer { alpha = if (pressed && enabled) 0.6f else 1f }
+            .graphicsLayer { alpha = pressAlpha }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -62,9 +71,9 @@ fun TextActionButton(
     ) {
         Text(
             text = text,
-            // 纯文字按钮没有胶囊底色托着，14sp 会显得偏小；提到正文大字 16sp，
-            // 仍然跟系统字号缩放走，不写死 sp。
-            style = MaterialTheme.typography.bodyLarge,
+            // 纯文字按钮没有胶囊底色托着，14sp 会显得偏小；用弹窗那一档 17sp
+            // （和标题同字号、靠字重区分），见 [DialogType]。
+            style = DialogType.Action,
             fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1,

@@ -27,7 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import com.hischedule.app.ui.components.DialogType
 import com.hischedule.app.ui.components.GlassRecordingOverride
 import com.hischedule.app.ui.components.GlassSheetCard
 import com.hischedule.app.ui.components.LocalGlassSheetHost
@@ -128,7 +128,9 @@ internal fun TermSyncSheet(
         ) {
             Text(
                 text = "选择要导入的学期",
-                style = MaterialTheme.typography.titleLarge,
+                // 这张面板是自己画壳（不用 GlassSheet），标题也必须走弹窗那一档，
+                // 否则会和「选择周次」这类面板差一号。
+                style = DialogType.Title,
                 fontWeight = FontWeight.SemiBold,
                 color = InteractionInk,
             )
