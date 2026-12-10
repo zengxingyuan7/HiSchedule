@@ -23,11 +23,14 @@ data class JwSchool(
      */
     val offCampus: Boolean = false,
     /**
-     * 网页登录通路在校外用的地址（微门户上那份登录页）。为 null 表示这条学校
-     * 没有校外网页入口，网页通路只能走 [loginUrl]。
-     * 只有「原生协议被学校改掉、退回网页登录」时才会用到，见 [webTarget]。
+     * 手动网页导入那条后路在校外用的地址（微门户上那份登录页）。为 null 表示这所学校
+     * 只有校园网入口，网页页就没有第二条可切。
+     *
+     * 网页页把 [loginUrl] 与它并列成两个可切入口，默认走这一条（见 `ImportScreen`
+     * 的 `WebEntry`）——手动导入多在校外、协议又出问题时才用，而校园网地址出校门就连不上。
      */
     val altLoginUrl: String? = null,
+    /** [altLoginUrl] 是校外地址（要走微门户包裹路径修正）。 */
     val altOffCampus: Boolean = false,
     /**
      * 原生登录的候选通道，**顺序即默认优先级**（第一条是校内直连）。
@@ -38,19 +41,6 @@ data class JwSchool(
 ) {
     /** 默认通道。判空用：非 null 表示这所学校已适配原生登录。 */
     val native: JwNativeChannel? get() = routes.firstOrNull()
-
-    /**
-     * 网页登录通路要用的那份配置。
-     *
-     * 校内 / 校外两条通道在网页上的入口地址不同（`jw` 直连地址校外连不上，
-     * 微门户地址校内校外都能开），所以退回网页登录时要按当前判定的通道换一份。
-     */
-    fun webTarget(offCampus: Boolean): JwSchool =
-        if (offCampus && altLoginUrl != null) {
-            copy(loginUrl = altLoginUrl, offCampus = true)
-        } else {
-            this
-        }
 }
 
 object JwSchools {

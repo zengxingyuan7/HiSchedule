@@ -98,7 +98,7 @@ import kotlinx.coroutines.withContext
  * 和旧导入页（[ImportScreen]）的关系：
  *  - 已适配学校（[JwSchool.routes] 非空）走这一页 —— 登录是纯 HTTP
  *    （[JwNativeSession]），课表是纯 HTTP（[JwNativeSync]），不会有网页渲染的任何问题；
- *  - 旧网页页只剩「⋯ → 用网页登录」这一条后路，协议被学校改掉时才用得到，
+ *  - 旧网页页只剩「⋯ → 手动网页导入」这一条后路，协议被学校改掉时才用得到，
  *    不再常驻在顶栏上（那个位置看着像「导课必须先选一种登录方式」）。
  *
  * 二次认证（企业微信 / 短信动态码）在 App 内输入：登录卡提交密码后如果落到 reAuth 页，
@@ -114,12 +114,18 @@ fun NativeImportScreen(
     school: JwSchool,
     onBack: () -> Unit,
     onImported: () -> Unit,
-    /** 兼容入口：退回旧的网页登录页（协议被学校改掉时的后路）。带上学校，网页页才知道开哪个地址。 */
+    /**
+     * 跳去手动网页导入：一页真网页，用户自己登录、自己翻到课表页，顶栏「导入」认
+     * **当前那一页**（旧版那套）。和这一页的原生同步是两条完全独立的路。
+     *
+     * 传原始 school 即可：网页页自己有两个入口（校园网 / WEBVPN），默认 WEBVPN，
+     * 顶栏可切。在这里按原生通道先换一次地址，等于替用户定死了一个他不一定需要的选择。
+     */
     onOpenWeb: (JwSchool) -> Unit,
 ) {
     if (school.routes.isEmpty()) {
         // 没有原生通道的学校（理论上不会走到这里）：直接交给网页页。
-        LaunchedEffect(Unit) { onOpenWeb(school.webTarget(school.offCampus)) }
+        LaunchedEffect(Unit) { onOpenWeb(school) }
         return
     }
 
@@ -458,7 +464,7 @@ fun NativeImportScreen(
                     runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull()
                 }
                 error = if (captchaBitmap == null) {
-                    "教务要求图片验证码，但没取到验证码图，请改用网页登录"
+                    "教务要求图片验证码，但没取到验证码图，请用右上角「手动网页导入」"
                 } else {
                     "请输入图片验证码"
                 }
@@ -747,7 +753,7 @@ fun NativeImportScreen(
         topBar = {
             // 顶栏只留一个「⋯」：原来右上角常驻「网页」两个字，协议正常时它是一条死路，
             // 却长在主操作位上，看起来像导课必须先选一种登录方式。
-            // 「用网页登录」收进菜单，协议被学校改掉时才用得到。
+            // 「手动网页导入」收进菜单，协议被学校改掉时才用得到。
             //
             // 顶栏和菜单锚点必须放进同一个 Box：ScrollPage 的 topBar 是个普通 lambda，
             // 直接并排放两个兄弟节点会让它们重叠在同一个起点上（锚点的 y 变成状态栏顶上，
@@ -782,8 +788,8 @@ fun NativeImportScreen(
                             // 只剩两条后路：「切换账号」已经挪到登录卡「学号」行右侧——
                             // 它换的就是那一栏的值，和这两项「协议出问题才用」的东西不是一类事。
                             items = listOf(
-                                PopupMenuItem("用网页登录") {
-                                    onOpenWeb(school.webTarget(channel.offCampus))
+                                PopupMenuItem("手动网页导入") {
+                                    onOpenWeb(school)
                                 },
                                 PopupMenuItem("清除登录缓存") { clearTicket() },
                             ),
@@ -1118,7 +1124,7 @@ fun NativeImportScreen(
             )
         }
 
-        // 页面到这就结束了：「切换账号」「用网页登录」「清票据」都在顶栏「⋯」菜单里，
+        // 页面到这就结束了：「切换账号」「手动网页导入」「清票据」都在顶栏「⋯」菜单里，
         // 这里不再摆任何一行「跳到别处」的入口。
     }
 
