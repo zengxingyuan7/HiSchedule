@@ -1099,9 +1099,9 @@ private fun WeekPickerSheet(
 /**
  * 节次面板：三列滚轮「星期 / 开始节 / 结束节」，中间一行是选中项。
  *
- * 允许单节（只上第 2 节 = 2–2），所以 `minGap = 0`：开始节滚过结束节时结束节跟到同一节，
- * 不再硬推一格。跟到同一节只是显示上的临时位移——两列各自记着用户定下的值
- * （[rememberWheelRangeState]），滚回来就复原，不会一层层往上叠。
+ * 让路规则两侧不同（见 [rememberWheelRangeState]）：开始节滚过结束时**结束节让开一格**，
+ * 两列不会粘成同一节；结束节则可以收到和开始节同一节，「只上第 2 节」= 2–2。让开只是
+ * 临时位移，两列各自记着用户定下的值，滚回来就复原，不会一层层往上叠。
  */
 @Composable
 private fun SlotPickerSheet(
@@ -1115,8 +1115,10 @@ private fun SlotPickerSheet(
     val range = rememberWheelRangeState(
         start = initial.start,
         end = initial.end,
-        // 0 = 允许单节。教务课表里本来就有一节一上的课，详情页也按 start == end 显示「第X节」。
-        minGap = 0,
+        // 开始节滚过结束时结束节让开一格（两列不粘在一起）；结束节可以收到和开始节同一节，
+        // 「只上第 2 节」= 2–2。教务课表里本来就有一节一上的课。
+        gapForStart = 1,
+        gapForEnd = 0,
         lo = 1,
         hi = periodCount,
     )
