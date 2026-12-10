@@ -1,5 +1,6 @@
 package com.hischedule.app.ui.components
 
+import android.view.Window
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -38,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -162,20 +162,37 @@ fun CourseDetailSheet(
     }
 
     val progress = remember { Animatable(0f) }
-    // 窗口遮罩的暗度进度。进场恒为 1（窗口一出现系统就把遮罩画满了，这时再动它只会
-    // 「先亮一下再变暗」），只在退场时和卡片一起淡下去。
+    // 遮罩的暗度进度。只在**退场**时驱动窗口；进场基本不碰（见下面的分支）。
     val dim = remember { Animatable(1f) }
+    // 窗口在 Dialog 内容组合之后才拿得到，而退场动画在外面跑，所以要传出来。
+    var dialogWindow by remember { mutableStateOf<Window?>(null) }
+    // 系统给这张卡片的遮罩暗度。只在窗口第一次出现时读一次：退场会把它改写，
+    // 之后不能再从窗口身上读——读回来是自己刚写下去的进度，不是基准。
+    var baseDim by remember { mutableStateOf(FALLBACK_WINDOW_DIM) }
     LaunchedEffect(open) {
         if (open) {
             progress.snapTo(0f)
+            // 退场播到一半又点开（150ms 内）：遮罩停在半暗，这里补回满。
+            // 首次打开时 dim 本来就是 1，不会走这一步，也就不会「先亮一下再变暗」。
+            if (dim.value < 1f) dialogWindow?.setDimAmount(baseDim)
             dim.snapTo(1f)
             progress.animateTo(1f, tween(AppMotion.SheetIn))
         } else if (retained != null) {
             // 卡片和遮罩同时到底：只淡卡片的话，卡片透过全黑的遮罩淡成空气，最后窗口
             // 一拆屏幕「啪」一下变亮，读起来是先没了内容、再亮了屏。
+            val window = dialogWindow
             coroutineScope {
                 launch { progress.animateTo(0f, tween(AppMotion.SheetOut)) }
-                launch { dim.animateTo(0f, tween(AppMotion.SheetOut)) }
+                launch {
+                    if (window == null) {
+                        dim.animateTo(0f, tween(AppMotion.SheetOut))
+                    } else {
+                        // 逐帧把暗度写回窗口：内容动画管不到 dim behind。
+                        dim.animateTo(0f, tween(AppMotion.SheetOut)) {
+                            window.setDimAmount(value * baseDim)
+                        }
+                    }
+                }
             }
             retained = null
         }
@@ -207,15 +224,14 @@ fun CourseDetailSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         // 遮罩是窗口属性（dim behind），不在 Compose 内容里，卡片自己怎么淡它都不动。
-        // 所以把窗口 dim 接管过来：记住系统给的基准值，之后一律按 [dim] 的进度写回去，
-        // 退场时遮罩就跟着卡片一起淡。拿不到窗口（极少数实现）时不做任何事，退回原观感。
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val baseDim = remember(dialogWindow) {
-            dialogWindow?.attributes?.dimAmount?.takeIf { it > 0.01f } ?: FALLBACK_WINDOW_DIM
-        }
-        LaunchedEffect(dialogWindow, baseDim) {
-            if (dialogWindow == null) return@LaunchedEffect
-            snapshotFlow { dim.value }.collect { dialogWindow.setDimAmount(it * baseDim) }
+        // 这里只把窗口和它的原始暗度交给外层：退场时按进度写回去。**进场一概不动**——
+        // 窗口刚出现时系统已经把遮罩画满了，再写一帧只会先亮再暗。
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        LaunchedEffect(window) {
+            if (window != null) {
+                baseDim = window.attributes.dimAmount.takeIf { it > 0.01f } ?: FALLBACK_WINDOW_DIM
+                dialogWindow = window
+            }
         }
 
         Column(
