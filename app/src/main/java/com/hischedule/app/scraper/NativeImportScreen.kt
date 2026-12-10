@@ -270,6 +270,8 @@ fun NativeImportScreen(
     // 已经点过一次 × 的那一条账号：交给居中确认弹窗回答「删不删」。
     var removeTarget by remember { mutableStateOf<JwAccount?>(null) }
     var showMore by remember { mutableStateOf(false) }
+    // 「清除登录缓存」要不要真清：菜单里点一下不等于同意，先问一句再动手。
+    var confirmClearTicket by remember { mutableStateOf(false) }
 
     fun defaultSelection(list: List<JwTermSync.Found>): Set<String> {
         if (list.isEmpty()) return emptySet()
@@ -791,7 +793,10 @@ fun NativeImportScreen(
                                 PopupMenuItem("手动网页导入") {
                                     onOpenWeb(school)
                                 },
-                                PopupMenuItem("清除登录缓存") { clearTicket() },
+                                PopupMenuItem("清除登录缓存") {
+                                    showMore = false
+                                    confirmClearTicket = true
+                                },
                             ),
                             onDismiss = { showMore = false },
                             // 与课表页「更多」菜单同一组参数：宽度、行高、间隙全走默认值。
@@ -1146,6 +1151,24 @@ fun NativeImportScreen(
         onClosed = { sheetOpen = false },
         onConfirm = { startImport() },
     )
+
+    // ------------------------------------------------------------ 清缓存确认
+    // 菜单里点一下就清票、清 Cookie、清学期缓存，代价是下次要重新登一次；这一步不能
+    // 顺手做完。入口在右上角「⋯」里，属于屏幕上半部分，所以用居中弹窗，不用贴底面板。
+    // 不用红色：清的是缓存，账号和密码都留着，不该读成「删除」。
+    if (confirmClearTicket) {
+        ConfirmDialog(
+            title = "清除登录缓存",
+            note = "清除后下次需要重新登录，已保存的账号和密码不受影响",
+            confirmText = "清除",
+            destructive = false,
+            onConfirm = {
+                confirmClearTicket = false
+                clearTicket()
+            },
+            onDismiss = { confirmClearTicket = false },
+        )
+    }
 
     // ------------------------------------------------------------ 删账号确认
     // 行尾那枚红 × 只表示「我要删这一条」，真正删不删在这里回答：
