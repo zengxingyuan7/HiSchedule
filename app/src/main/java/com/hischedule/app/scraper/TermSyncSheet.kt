@@ -132,16 +132,6 @@ internal fun TermSyncSheet(
                 fontWeight = FontWeight.SemiBold,
                 color = InteractionInk,
             )
-            Text(
-                text = if (scanning) {
-                    progress ?: "正在查找学期…"
-                } else {
-                    "同名学期会被覆盖，其余学期不动"
-                },
-                fontSize = 12.sp,
-                color = TextSecondary,
-                modifier = Modifier.padding(top = 6.dp),
-            )
 
             // 列表最多撑 420dp（原来 320 只够 5 行，六个学期就要滚）。屏幕装得下时
             // 学期一次摆完，不用滚动就不会出现「半行字被边界切断」。
@@ -152,31 +142,43 @@ internal fun TermSyncSheet(
             // 比「现在这个学期」还晚的学期，是教务提前排好的未来课表：标一句「未开学」，
             // 否则看门数分不出它是已经上过的还是还没开始的。
             val nowSortKey = remember { JwTerm.guess().sortKey }
-            Box(Modifier.padding(top = 10.dp)) {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(listScroll),
-                ) {
-                    found.forEachIndexed { index, item ->
-                        if (index > 0) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(0.5.dp)
-                                    .background(Divider),
+            Box(Modifier.padding(top = 12.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    // 扫描进度只占「列表还没长出来」的那个位置：第一行到货就让位给真数据。
+                    // 放到标题下会多一句常驻小字（面板一打开就在，扫完又消失，列表跟着跳）。
+                    if (found.isEmpty() && scanning) {
+                        Text(
+                            text = progress ?: "正在查找学期…",
+                            fontSize = 13.sp,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(listScroll),
+                    ) {
+                        found.forEachIndexed { index, item ->
+                            if (index > 0) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(0.5.dp)
+                                        .background(Divider),
+                                )
+                            }
+                            TermRow(
+                                label = item.term.label,
+                                hint = if (item.term.sortKey > nowSortKey) {
+                                    "${item.courseCount} 门课 · 未开学"
+                                } else {
+                                    "${item.courseCount} 门课"
+                                },
+                                checked = item.term.key in selected,
+                                onClick = { onToggle(item.term.key) },
                             )
                         }
-                        TermRow(
-                            label = item.term.label,
-                            hint = if (item.term.sortKey > nowSortKey) {
-                                "${item.courseCount} 门课 · 未开学"
-                            } else {
-                                "${item.courseCount} 门课"
-                            },
-                            checked = item.term.key in selected,
-                            onClick = { onToggle(item.term.key) },
-                        )
                     }
                 }
                 // 真要滚很长时，顶上盖一条面板同色的渐隐：被切掉的那半行是「淡进面板边」，
