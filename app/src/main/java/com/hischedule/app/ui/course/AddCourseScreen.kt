@@ -89,6 +89,7 @@ import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.confirm
+import com.hischedule.app.ui.components.rememberWheelRangeState
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
@@ -97,7 +98,6 @@ import com.hischedule.app.ui.theme.IdleCell
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
-import com.hischedule.app.ui.theme.WarningBg
 import com.hischedule.app.ui.theme.WarningInk
 import com.hischedule.app.ui.theme.courseColor
 import kotlinx.coroutines.delay
@@ -1097,28 +1097,11 @@ private fun WeekPickerSheet(
 }
 
 /**
- * 起止节的联动校正：正在滚的那一侧说了算，另一侧自动让开，保证结束节 > 开始节。
- * 只剩一节时没有更大的节可让，边界上允许相等。
- */
-internal fun normalizePeriodRange(
-    start: Int,
-    end: Int,
-    periodCount: Int,
-    changedStart: Boolean,
-): Pair<Int, Int> {
-    if (end > start) return start to end
-    return if (changedStart) {
-        start to minOf(start + 1, periodCount)
-    } else {
-        maxOf(end - 1, 1) to end
-    }
-}
-
-/**
  * 节次面板：三列滚轮「星期 / 开始节 / 结束节」，中间一行是选中项。
  *
- * 开始节滚过结束节（或反过来）时，另一列会立刻自动滚到合法位置，
- * 滚到哪一对就是最终会保存的那一对；确认时再按同一规则兜底一次。
+ * 开始节滚过结束节（或反过来）时，另一列让开一格；但让开只是临时位移——两列各自记着
+ * 用户定下的值（[rememberWheelRangeState]），滚过头再滚回来，被顶开的那一列会跟着回原位，
+ * 不会一层层往上叠。
  */
 @Composable
 private fun SlotPickerSheet(
@@ -1127,52 +1110,22 @@ private fun SlotPickerSheet(
     onConfirm: (TimeSlot) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // 先把初始值归一：各列首次组合都会上报一次选中项，若原始数据起止倒置，
-    // 两个初始回调会互相校正，滚轮还没碰就已经跳了。
-    val initialRange = normalizePeriodRange(
-        initial.start.coerceIn(1, periodCount),
-        initial.end.coerceIn(1, periodCount),
-        periodCount,
-        changedStart = true,
-    )
+    // 先把初始值归一：起止倒置的旧数据要在这里理顺，滚轮一进来就该是合法的一对。
     var day by remember { mutableIntStateOf(initial.day) }
-    var start by remember { mutableIntStateOf(initialRange.first) }
-    var end by remember { mutableIntStateOf(initialRange.second) }
-    // 被联动的那一列该滚到哪：-1 表示当前没有待同步的目标。
-    var startSync by remember { mutableIntStateOf(-1) }
-    var endSync by remember { mutableIntStateOf(-1) }
-
-    fun onStartPicked(picked: Int) {
-        // 这一列自己报上来的值（用户滚的，或联动动画停稳后补报的）优先：
-        // 撤掉它之前挂着的待同步目标，免得两指同时滚时旧目标在松手后又把这一列拉走。
-        startSync = -1
-        val (s, e) = normalizePeriodRange(picked, end, periodCount, changedStart = true)
-        start = s
-        if (e != end) {
-            end = e
-            endSync = e - 1
-        }
-    }
-
-    fun onEndPicked(picked: Int) {
-        endSync = -1
-        val (s, e) = normalizePeriodRange(start, picked, periodCount, changedStart = false)
-        end = e
-        if (s != start) {
-            start = s
-            startSync = s - 1
-        }
-    }
+    val range = rememberWheelRangeState(
+        start = initial.start,
+        end = initial.end,
+        minGap = 1,
+        lo = 1,
+        hi = periodCount,
+    )
 
     val periods = remember(periodCount) { (1..periodCount).map { "第${it}节" } }
-    // 正常路径下 start/end 已被上面的联动保持有序；min/max 只是给异常初始值兜底。
-    val from = minOf(start, end)
-    val to = maxOf(start, end)
 
     GlassSheet(
         title = "请选择课程节数",
         onDismiss = onDismiss,
-        onConfirm = { onConfirm(TimeSlot(day, from, to)) },
+        onConfirm = { onConfirm(TimeSlot(day, range.start, range.end)) },
     ) {
         WheelFrame(
             modifier = Modifier.fillMaxWidth(),
@@ -1186,19 +1139,20 @@ private fun SlotPickerSheet(
             )
             WheelColumn(
                 values = periods,
-                initialIndex = start - 1,
-                // 滚轮回调给的是 0 基下标，onStartPicked 收的是节号。
-                onSelect = { onStartPicked(it + 1) },
-                syncIndex = startSync.takeIf { it >= 0 },
+                // initialIndex 只在首次组合时被 LazyListState 读一次，之后由 syncIndex 驱动。
+                initialIndex = range.start - 1,
+                // 滚轮回调给的是 0 基下标，状态收的是节号。
+                onSelect = { range.onStartPicked(it + 1) },
+                syncIndex = range.start - 1,
                 modifier = Modifier.weight(1f),
             )
             // 开始节和结束节之间的短横线，示意「从第几节到第几节」。
             WheelDash(modifier = Modifier.padding(horizontal = 2.dp))
             WheelColumn(
                 values = periods,
-                initialIndex = end - 1,
-                onSelect = { onEndPicked(it + 1) },
-                syncIndex = endSync.takeIf { it >= 0 },
+                initialIndex = range.end - 1,
+                onSelect = { range.onEndPicked(it + 1) },
+                syncIndex = range.end - 1,
                 modifier = Modifier.weight(1f),
             )
         }

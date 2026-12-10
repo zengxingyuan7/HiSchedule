@@ -130,6 +130,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `MenuOptionRow` | 同上 | 弹窗里的单选行（通道选择等） |
 | `GlassSheet` / `GlassSheetCard` | `components/GlassSheet.kt` | 底部大面板（真 backdrop + vibrancy + blur 16dp）。标题下的说明传 `note`，不要自己写 `Text` |
 | `WheelPickerSheet` / `WheelSpec` | `components/WheelSheets.kt` | **滚轮选择面板的唯一入口**：列数 / 列宽 / 行高 / 可见行数都是参数。`DurationSheet` 是它的单列特例 |
+| `rememberWheelRangeState` | `components/WheelRange.kt` | **区间滚轮**（节数、时段起止）的联动状态：两侧各记「用户定下的值」，被顶开只是临时位移，滚回来会自己回原位 |
 | `AnimatedPopupMenu` / `PopupMenuItem` | `components/AnimatedPopupMenu.kt` | 自绘下拉菜单（「更多」菜单）。**直接调用，不要再包一层 `XxxMenuPopup`** |
 | `ExpandReveal` | `components/ExpandReveal.kt` | 从行下缘长出内容（手风琴） |
 
@@ -188,7 +189,16 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 `WheelFrame`、`TermSyncSheet`、`HostedTermSyncSheet`
 
 **区间滚轮仍各自组合 `WheelFrame`**（课程节数、时段起止）：它们是「两列数字 + 归一规则 +
-中间短横」，联动逻辑各页不同，不塞进 `WheelPickerSheet`。
+中间短横」，联动逻辑各页不同，不塞进 `WheelPickerSheet`。但**联动规则本身只有一份**：
+`rememberWheelRangeState`（`components/WheelRange.kt`）。
+
+- 两侧各记一个「用户自己定下的值」，屏幕上的显示值由「两边各记的值 + 让开规则」算出来。
+  所以「顶开」是临时位移：开始节滚到 7、结束节显示 8，但结束节记住的仍是 5；开始节滚回 3，
+  结束节自己回 5。
+- **不要把顶开后的值写回基线**（老写法：一被顶开就覆盖）——滚过头再滚回来会留下一段谁都
+  没选过的位移，来回几次就漂到最后一节。
+- `WheelColumn` 只上报**手指摆出来的位置**（`byUser`）；联动动画摆上去的行不报，否则
+  调用方会把自己刚摆好的值再改一遍，顶开→回弹→再顶开，来回打架。
 
 ---
 
