@@ -4,7 +4,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 通道选择：进导课页时自己判断现在该走「校园网直连」还是「校外微门户」。
+ * 通道选择：进导课页时自己判断现在该走「校园网」还是「WEBVPN」（学校校外入口）。
  *
  * 用户不该为了导课先搞清楚自己连的是校园网还是流量——这件事几百毫秒就能问出来。
  * 判定顺序照抄参考实现（`GDOU-haida-schedule` 的 `probeGdouNetworkRoute`）：
@@ -24,7 +24,7 @@ import java.net.URL
  */
 object JwNativeRouter {
 
-    /** 自动判断（默认）。其余取值是 [JwNativeChannel.key]，表示用户手选。 */
+    /** 自动（默认）。其余取值是 [JwNativeChannel.key]，表示用户手选。 */
     const val AUTO = "auto"
 
     private const val NETCHECK_URL = "https://netcheck.gdou.edu.cn/go.php?code=jw"
