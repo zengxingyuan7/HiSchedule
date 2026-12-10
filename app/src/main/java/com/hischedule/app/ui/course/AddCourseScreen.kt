@@ -84,6 +84,7 @@ import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.design.DialogNote
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.WeekPickerGrid
+import com.hischedule.app.ui.components.WeekPickStyle
 import com.hischedule.app.ui.components.WeekPresetChip
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
@@ -1080,7 +1081,9 @@ private fun WeekPickerSheet(
 
         Spacer(Modifier.height(16.dp))
 
-        // 与「选择周次」共用同一套周次圆：蓝色实心 = 已选，蓝色描边 = 本周未选。
+        // 与「选择周次」共用同一套周次圆，但这里画空心环（[WeekPickStyle.Ring]）：
+        // 添课的周期经常一选十几周，实心圆排成三行就是一堵蓝墙；环只留轮廓，
+        // 「这一周被选中」仍然闭合可辨，墨水量却降下来。
         // **这里绝对不标本周**（2026-12-09 用户明确要求，并且不许再加）：添课选周期
         // 关心的是「这门课第几周上」，不是「现在第几周」；多选连片时多一圈蓝反而干扰。
         WeekPickerGrid(
@@ -1089,6 +1092,7 @@ private fun WeekPickerSheet(
             onPick = { week ->
                 selected = if (week in selected) selected - week else selected + week
             },
+            style = WeekPickStyle.Ring,
             modifier = Modifier
                 .heightIn(max = 320.dp)
                 .verticalScroll(rememberScrollState()),

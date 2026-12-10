@@ -1599,8 +1599,10 @@ private fun WeekPickerSheet(
         confirmText = null,
         cancelText = null,
     ) {
-        // 和添加课程页共用同一套周次网格：蓝色实心圆 = 已选，蓝色描边圈 = 本周未选。
-        // 这里是单选，当前周本来就占着一个位置，所以传 currentWeek 让那一圈蓝描边出来。
+        // 和添加课程页共用同一套周次网格，但两种面板的选中态画法不同：
+        // 这里是单选，只有一颗落点，用蓝色实心圆（默认 Solid）——「我在看第几周」要一眼看到；
+        // 添课的「课程周期」是多选，那边画空心环，免得连选十几周积成一堵色块。
+        // 当前周本来就占着一个位置，所以传 currentWeek 让那一圈蓝描边出来。
         WeekPickerGrid(
             totalWeeks = totalWeeks,
             isSelected = { it == selectedWeek },

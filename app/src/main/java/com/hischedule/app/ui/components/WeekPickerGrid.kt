@@ -43,10 +43,17 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 格子是正圆，不再是圆角矩形——同一块面板里上方快捷项是胶囊、下方格子是 10dp 方角，
  * 两种形状并排像两套设计拼起来；改成圆之后上下读成一套，一周一颗也符合日历的直觉。
  *
+ * 两种画法（[WeekPickStyle]），按「一次能选几周」分工，不是审美偏好：
+ * - [WeekPickStyle.Solid]：单选（选择周次）。全场只有一颗实心圆，面积小、信号最强，
+ *   「我现在看的是第几周」必须一眼落到那一颗上。
+ * - [WeekPickStyle.Ring]：多选（课程周期）。选中是空心环，不铺色——多选经常一选十几周，
+ *   实心圆排成三行就是一堵蓝墙，环只留轮廓，墨水量降下来但「这一周被选」仍然闭合可辨。
+ *
  * 三种状态（全 App 只有这里用蓝色，蓝色专指「周次被选中」）：
- * - 已选：蓝色实心圆 + 反色数字
- * - 本周未选：透明底 + 蓝色描边 + 蓝色数字（只提示位置，不表达已选）
- * - 本周且已选：合并成实心圆，描边收进填充里
+ * - 已选：实心圆 + 反色数字（Solid）/ 2dp 环 + 同色加粗数字（Ring）
+ * - 本周未选：透明底 + 蓝色描边 + 蓝色数字（只提示位置，不表达已选）；Ring 下用 1dp 细环，
+ *   和已选的 2dp 靠线宽 + 字重分开，不另借颜色
+ * - 本周且已选：Solid 合并成实心圆，描边收进填充里；Ring 取已选的环，不叠加本周
  * - 其余：透明底 + 发丝灰边 + 常规数字
  *
  * 颜色全部走 [animateColorAsState] 过渡：连点勾选时一格格硬跳会显得在闪，
@@ -55,6 +62,8 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 反馈用按下微缩而不是 Material 涟漪：填充色在蓝 / 透明之间翻转时，
  * 白色涟漪落在刚变蓝的圆上会「闪一下」，微缩则不会留下任何残影。
  *
+ * @param style 选中态画法，默认单选用的 [WeekPickStyle.Solid]；多选面板显式传
+ *   [WeekPickStyle.Ring]，别的调用点不要跟着改。
  * @param columns 每行格数；最后一行不满时用等宽空位补齐，上面几行的列才不会错位。
  * @param currentWeek 本周周次，null 表示还没读出学期，此时不画任何标识。
  */
@@ -66,6 +75,7 @@ fun WeekPickerGrid(
     modifier: Modifier = Modifier,
     columns: Int = 5,
     currentWeek: Int? = null,
+    style: WeekPickStyle = WeekPickStyle.Solid,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(CELL_GAP)) {
         (1..totalWeeks).chunked(columns).forEach { rowWeeks ->
@@ -75,6 +85,7 @@ fun WeekPickerGrid(
                         week = week,
                         selected = isSelected(week),
                         isCurrent = week == currentWeek,
+                        style = style,
                         onClick = { onPick(week) },
                         modifier = Modifier.weight(1f),
                     )
@@ -83,6 +94,19 @@ fun WeekPickerGrid(
             }
         }
     }
+}
+
+/**
+ * 周次选中态的画法，按「一次能选几周」分工：单选铺色（[Solid]），多选留环（[Ring]）。
+ *
+ * 不要按好看在两者之间来回换：多选铺色会积成一堵色块，单选留环会让人看不出在看哪一周。
+ */
+enum class WeekPickStyle {
+    /** 蓝色实心圆 + 反色数字。只用于单选，全场最多一颗。 */
+    Solid,
+
+    /** 空心环 + 同色加粗数字。用于多选，连选十几周也不会糊成一片。 */
+    Ring,
 }
 
 /**
@@ -95,6 +119,7 @@ private fun RowScope.WeekPickerCell(
     week: Int,
     selected: Boolean,
     isCurrent: Boolean,
+    style: WeekPickStyle,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -105,9 +130,11 @@ private fun RowScope.WeekPickerCell(
         animationSpec = tween(durationMillis = 90),
         label = "weekCellPress",
     )
+    val ring = style == WeekPickStyle.Ring
     val spec = tween<Color>(durationMillis = 150)
+    // 只有 Solid 会铺色；Ring 的「已选」全靠下面那圈环，底色永远是透明的。
     val fill by animateColorAsState(
-        targetValue = if (selected) Accent else Color.Transparent,
+        targetValue = if (selected && !ring) Accent else Color.Transparent,
         animationSpec = spec,
         label = "weekCellFill",
     )
@@ -122,6 +149,8 @@ private fun RowScope.WeekPickerCell(
     )
     val label by animateColorAsState(
         targetValue = when {
+            // Ring 下已选不再有反色底，数字要自己承担颜色，否则和下面前两行读不出差别。
+            selected && ring -> Accent
             selected -> OnAccent
             isCurrent -> Accent
             else -> TextPrimary
@@ -129,8 +158,16 @@ private fun RowScope.WeekPickerCell(
         animationSpec = spec,
         label = "weekCellLabel",
     )
-    // 只有「本周但没选」需要更粗的描边去撑住那一圈蓝；已选时描边被填充盖住，粗细无所谓。
-    val strokeWidth = if (isCurrent && !selected) 1.5.dp else 1.dp
+    /**
+     * 线宽是 Ring 里唯一区分「已选 / 本周未选」的量：2dp 对 1dp，在 52dp 的圆上一眼能分开，
+     * 且不必再借一种颜色。Solid 里已选的描边被填充盖住，粗细无所谓，只有本周未选需要撑住。
+     */
+    val strokeWidth = when {
+        !ring -> if (isCurrent && !selected) 1.5.dp else 1.dp
+        selected -> 2.dp
+        isCurrent -> 1.dp
+        else -> 1.dp
+    }
 
     Box(
         modifier = modifier
