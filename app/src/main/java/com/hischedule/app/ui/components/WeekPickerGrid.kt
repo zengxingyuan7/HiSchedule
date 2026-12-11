@@ -5,11 +5,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,11 +35,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,8 +63,8 @@ import kotlin.math.roundToInt
  *
  * 格子是正圆：一周一颗，符合日历的直觉，也和上方那一行文字动作读成一套。
  *
- * **5 列、直径 54dp、间隙 8dp**：圆不再撑满列宽，否则「圆多大」被面板宽度决定——5 列 60dp
- * 像一排扣子，7 列 42dp 又太小。定尺后整块网格居中，左右各留约 19dp。
+ * **5 列、直径 50dp、间隙 8dp**：圆不再撑满列宽，否则「圆多大」被面板宽度决定——5 列 60dp
+ * 像一排扣子，7 列 42dp 又太小。定尺后整块网格居中，左右各留约 29dp。
  *
  * 两种画法（[WeekPickStyle]），按「一次能选几周」分工，不是审美偏好：
  * - [WeekPickStyle.Solid]：单选（选择周次）。全场只有一颗实心圆，面积小、信号最强，
@@ -99,26 +106,135 @@ fun WeekPickerGrid(
     BoxWithConstraints(modifier) {
         val fit = (maxWidth - CELL_GAP * (columns - 1).toFloat()) / columns.toFloat()
         val cell = minOf(fit, CellSize)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(CELL_GAP),
-        ) {
-            (1..totalWeeks).chunked(columns).forEach { rowWeeks ->
-                Row(horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
-                    rowWeeks.forEach { week ->
-                        WeekPickerCell(
-                            week = week,
-                            selected = isSelected(week),
-                            isCurrent = week == currentWeek,
-                            style = style,
-                            onClick = { onPick(week) },
-                            modifier = Modifier.size(cell),
-                        )
+        if (style == WeekPickStyle.Solid) {
+            // 单选：一次只落一颗圆、点完就关面板，整块网格合并成一个 Canvas，
+            // 二十几颗圆不再各建「背景 + 描边 + 文字 + 点击」四套节点。
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SolidWeekGrid(
+                    totalWeeks = totalWeeks,
+                    isSelected = isSelected,
+                    currentWeek = currentWeek,
+                    columns = columns,
+                    cell = cell,
+                    onPick = onPick,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(CELL_GAP),
+            ) {
+                (1..totalWeeks).chunked(columns).forEach { rowWeeks ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
+                        rowWeeks.forEach { week ->
+                            WeekPickerCell(
+                                week = week,
+                                selected = isSelected(week),
+                                isCurrent = week == currentWeek,
+                                onClick = { onPick(week) },
+                                modifier = Modifier.size(cell),
+                            )
+                        }
+                        repeat(columns - rowWeeks.size) { Spacer(Modifier.size(cell)) }
                     }
-                    repeat(columns - rowWeeks.size) { Spacer(Modifier.size(cell)) }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 单选网格的整块自绘版本：一颗圆不是四个节点，而是 [Canvas] 里的一段路径与一行文字。
+ *
+ * 冷启动第一次打开周次面板时，二十几颗圆各自组合、测量、建图层，就是那一帧的停顿；
+ * 合并之后节点数与周数无关，只有「一个 Canvas + 一次点击命中」。
+ * 多选（课程周期）要逐周的颜色过渡与按压微缩，仍走 [WeekPickerCell]。
+ */
+@Composable
+private fun SolidWeekGrid(
+    totalWeeks: Int,
+    isSelected: (Int) -> Boolean,
+    currentWeek: Int?,
+    columns: Int,
+    cell: Dp,
+    onPick: (Int) -> Unit,
+) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val cellPx = with(density) { cell.toPx() }
+    val gapPx = with(density) { CELL_GAP.toPx() }
+    val borderPx = with(density) { 1.dp.toPx() }
+    val currentBorderPx = with(density) { 1.5.dp.toPx() }
+    val baseLabel = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
+    // 语义色在组合期先取出来：Canvas 的绘制 lambda 不是 @Composable，读不到主题。
+    val accent = Accent
+    val divider = Divider
+    val onAccent = OnAccent
+    val textPrimary = TextPrimary
+    val rows = (totalWeeks + columns - 1) / columns
+    val gridWidth = cell * columns + CELL_GAP * (columns - 1).toFloat()
+    val gridHeight = cell * rows + CELL_GAP * (rows - 1).toFloat()
+
+    Canvas(
+        modifier = Modifier
+            .size(gridWidth, gridHeight)
+            // 命中按格子算：圆占满格子，点圆的边缘和点格子的角落是同一周。
+            .pointerInput(totalWeeks, columns, cellPx, gapPx) {
+                detectTapGestures { pos ->
+                    val col = (pos.x / (cellPx + gapPx)).toInt()
+                    val row = (pos.y / (cellPx + gapPx)).toInt()
+                    if (col in 0 until columns && row in 0 until rows) {
+                        val week = row * columns + col + 1
+                        if (week <= totalWeeks) onPick(week)
+                    }
+                }
+            },
+    ) {
+        for (week in 1..totalWeeks) {
+            val index = week - 1
+            val center = Offset(
+                x = (index % columns) * (cellPx + gapPx) + cellPx / 2f,
+                y = (index / columns) * (cellPx + gapPx) + cellPx / 2f,
+            )
+            val selected = isSelected(week)
+            val current = week == currentWeek
+            val radius = cellPx / 2f
+            if (selected) {
+                drawCircle(color = accent, radius = radius, center = center)
+            }
+            val strokeWidth = if (selected || current) currentBorderPx else borderPx
+            drawCircle(
+                color = if (selected || current) accent else divider,
+                radius = radius - strokeWidth / 2f,
+                center = center,
+                style = Stroke(width = strokeWidth),
+            )
+            val layout = measurer.measure(
+                text = week.toString(),
+                style = baseLabel.copy(
+                    color = when {
+                        selected -> onAccent
+                        current -> accent
+                        else -> textPrimary
+                    },
+                    fontWeight = if (selected || current) {
+                        FontWeight.Medium
+                    } else {
+                        FontWeight.Normal
+                    },
+                ),
+            )
+            drawText(
+                textLayoutResult = layout,
+                topLeft = Offset(
+                    x = center.x - layout.size.width / 2f,
+                    y = center.y - layout.size.height / 2f,
+                ),
+            )
         }
     }
 }
@@ -137,15 +253,14 @@ enum class WeekPickStyle {
 }
 
 /**
- * 一颗周次圆：边长由调用方给的 [CellSize] 决定，本身就是正方形，不再靠 `aspectRatio` 推算——
- * 跟着列宽走的写法会让「圆多大」随面板宽度浮动，窄屏上变小、宽屏上撑满。
+ * 多选面板的一颗空心圆：边长由 [CellSize] 决定，选中态要靠颜色过渡与按压微缩表达，
+ * 所以仍保持独立节点。单选（Solid）走上面的 [SolidWeekGrid]，不经过这里。
  */
 @Composable
 private fun RowScope.WeekPickerCell(
     week: Int,
     selected: Boolean,
     isCurrent: Boolean,
-    style: WeekPickStyle,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -156,44 +271,23 @@ private fun RowScope.WeekPickerCell(
         animationSpec = tween(durationMillis = 90),
         label = "weekCellPress",
     )
-    val ring = style == WeekPickStyle.Ring
     val spec = tween<Color>(durationMillis = 150)
-    // 只有 Solid 会铺色；Ring 的「已选」全靠下面那圈环，底色永远是透明的。
-    val fill by animateColorAsState(
-        targetValue = if (selected && !ring) Accent else Color.Transparent,
-        animationSpec = spec,
-        label = "weekCellFill",
-    )
     val stroke by animateColorAsState(
-        targetValue = when {
-            selected -> Accent
-            isCurrent -> Accent
-            else -> Divider
-        },
+        targetValue = if (selected || isCurrent) Accent else Divider,
         animationSpec = spec,
         label = "weekCellStroke",
     )
+    // 已选不再有反色底，数字要自己承担颜色，否则和未选读不出差别。
     val label by animateColorAsState(
-        targetValue = when {
-            // Ring 下已选不再有反色底，数字要自己承担颜色，否则和下面前两行读不出差别。
-            selected && ring -> Accent
-            selected -> OnAccent
-            isCurrent -> Accent
-            else -> TextPrimary
-        },
+        targetValue = if (selected || isCurrent) Accent else TextPrimary,
         animationSpec = spec,
         label = "weekCellLabel",
     )
     /**
-     * 线宽是 Ring 里唯一区分「已选 / 本周未选」的量：2dp 对 1dp，在 52dp 的圆上一眼能分开，
-     * 且不必再借一种颜色。Solid 里已选的描边被填充盖住，粗细无所谓，只有本周未选需要撑住。
+     * 线宽是唯一区分「已选 / 本周未选」的量：2dp 对 1dp，在 50dp 的圆上一眼能分开，
+     * 且不必再借一种颜色。
      */
-    val strokeWidth = when {
-        !ring -> if (isCurrent && !selected) 1.5.dp else 1.dp
-        selected -> 2.dp
-        isCurrent -> 1.dp
-        else -> 1.dp
-    }
+    val strokeWidth = if (selected) 2.dp else 1.dp
 
     Box(
         modifier = modifier
@@ -201,8 +295,6 @@ private fun RowScope.WeekPickerCell(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(CircleShape)
-            .background(fill)
             .border(strokeWidth, stroke, CircleShape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -311,11 +403,11 @@ private val PresetBarHeight = 2.dp
 /**
  * 一颗圆的直径。
  *
- * 54dp 是量出来的中间值：撑满 5 列列宽时约 60dp，一颗颗像扣子（2026-12-10 反馈偏大）；
- * 收到 42dp（7 列）又嫌小。54dp 配上 8dp 间隙，一行 5 颗总宽 302dp，在 340dp 的内容宽里
- * 左右各留 19dp，看起来是一块居中的、排齐的格子，而不是铺满的一条。
+ * 50dp 是量出来的偏小中间值：撑满 5 列列宽时约 60dp，一颗颗像扣子（2026-12-10 反馈偏大）；
+ * 收到 42dp（7 列）又嫌小；54dp 仍略大，再收一档。50dp 配上 8dp 间隙，一行 5 颗总宽 282dp，
+ * 在 340dp 的内容宽里左右各留 29dp，看起来是一块居中的、排齐的格子，而不是铺满的一条。
  */
-private val CellSize = 54.dp
+private val CellSize = 50.dp
 
 /**
  * 圆与圆之间的空隙。

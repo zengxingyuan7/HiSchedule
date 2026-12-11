@@ -137,7 +137,6 @@ import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.shortLocation
-import com.hischedule.app.glass.liquidPressTransform
 import com.hischedule.app.ui.BrowsingState
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
@@ -147,7 +146,6 @@ import com.hischedule.app.ui.components.LiquidActionButton
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PopupMenuItem
 import com.hischedule.app.ui.components.RoundButtonIconSize
-import com.hischedule.app.ui.components.RoundButtonSize
 import com.hischedule.app.ui.components.RoundIconButton
 import com.hischedule.app.ui.components.RubberBandPagerBox
 import com.hischedule.app.ui.components.RubberBandScrollBox
@@ -186,6 +184,7 @@ import kotlinx.coroutines.launch
 import com.hischedule.app.ui.theme.Divider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -496,10 +495,20 @@ fun WeekScreen(
     // 周次面板由 AppRoot 的玻璃宿主来画（必须落在页面录制层外面，见 GlassSheet.kt）。
     val glassSheet = LocalGlassSheetHost.current
 
-    // 从下拉/浮标跳周统一走这里：带动画滚到目标页，currentPage 变化自然带动表头与网格。
+    // 从下拉/浮标跳周统一走这里。跨多周时不把中间每一周都快速刷一遍：
+    // 先把 pager 瞬间落到目标的相邻页，再滑最后一页——翻页动画保留，
+    // 但无论跨几周，眼睛只跟一页。
     val goToWeek: (Int) -> Unit = { week ->
         val target = week.coerceIn(1, totalWeeks) - 1
-        if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+        val from = pagerState.currentPage
+        if (target != from) {
+            scope.launch {
+                if (abs(target - from) > 1) {
+                    pagerState.scrollToPage(if (target > from) target - 1 else target + 1)
+                }
+                pagerState.animateScrollToPage(target)
+            }
+        }
     }
 
     // 左上角「第 X 周 ▾」点开周次面板：面板由 AppRoot 的玻璃宿主画在录制层外面，
@@ -513,9 +522,14 @@ fun WeekScreen(
                 // 打开那一刻的当前周：derivedStateOf 不会因为滚动中间值反复触发。
                 selectedWeek = selectedWeekState.value,
                 currentWeek = todayWeek,
-                onPick = {
-                    goToWeek(it)
+                onPick = { week ->
+                    // 先关面板、等它滑下去再换周：退场还没走完就切，背景会先跳一下，
+                    // 看起来像面板「闪没了」；等 200ms 让退场动画完整播完。
                     close()
+                    scope.launch {
+                        delay(200)
+                        goToWeek(week)
+                    }
                 },
                 onDismiss = close,
             )
@@ -1036,18 +1050,6 @@ fun WeekScreen(
             scrollState = gridScrollState,
             modifier = Modifier.align(Alignment.TopCenter),
             height = topBarHeight + TopScrimTail,
-            // 圆钮圆心：顶栏行内垂直居中，距屏幕顶端 = 状态栏 + 32dp。
-            buttonCenterY = statusBarHeight + topBarRowHeight / 2,
-            // 圆钮各挖一个洞，圆心与按压状态一一对应，位置差一点都不行。
-            // 从右往左：+（导入）距右 36dp，「更多」再往左一颗按钮 + 12dp。
-            // 空课表时「更多」整颗收起，「+」仍在原位（这一排靠右对齐），
-            // 所以只去掉它那一颗的洞，否则灰幕上会多出一块没有按钮的透明缺口。
-            holes = buildList {
-                add(ScrimHole(TopScrimHoleInset, importHighlight))
-                if (semester != null) {
-                    add(ScrimHole(TopScrimHoleInset + TopScrimButtonStep, moreHighlight))
-                }
-            },
         )
         // 灰幕铺到状态栏之后，深色图标会糊在深色底上：反白期间转成白色图标。
         StatusBarIconTone(
@@ -1359,48 +1361,16 @@ private val TopBlurMaskStops: Array<Pair<Float, Color>> = run {
 }
 
 /**
- * 灰幕在圆钮位置挖洞的半径。
- *
- * 必须和按钮半径（20dp）一模一样，收边只留半个 dp：洞比按钮大一点，按钮四周就浮出
- * 一圈比远处更亮的「发光环」；洞的过渡带宽一点，边缘也会透出一条亮边。宁可让洞边界
- * 恰好压在按钮的圆边上，被按钮自己的边缘盖住。
- */
-private val TopScrimHoleRadius = 20.dp
-
-/** 圆钮圆心到屏幕右边缘的距离：右边距 16dp + 半径 20dp。 */
-private val TopScrimHoleInset = 36.dp
-
-/** 两颗顶栏圆钮的中心间距：一颗 40dp + 中间 12dp。 */
-private val TopScrimButtonStep = RoundButtonSize + 12.dp
-
-/**
- * 灰幕上的一个洞：圆心位置 + 驱动它偏转的按压状态。
- *
- * 洞不能只是「固定 20dp 的圆」——圆钮按下时会按 4dp/直径放大，拖动时会跟手偏移最多几个 dp，
- * 洞要是钉死，玻璃一移开那道边就露出来，看着像一圈比周围亮的月牙。
- */
-private data class ScrimHole(
-    /** 圆心到屏幕右边缘的距离（按钮静止时）。 */
-    val centerInset: Dp,
-    /** 和圆钮共用同一个实例，读它的按压进度与拖动偏移。 */
-    val highlight: InteractiveHighlight,
-)
-
-/**
  * 反白时压在课表上的顶部灰幕：从屏幕顶端（含状态栏）开始，向下逐渐变透明。
  * 只负责把背景压暗，保证白色周标题有对比度，不画文字、不做模糊（模糊在 [TopBlurStrip]）；
- * 顶栏标题和那颗玻璃圆钮仍画在它上面。
+ * 顶栏标题和那两颗玻璃圆钮仍画在它上面。
  *
- * 圆钮的位置直接挖空（柔边圆洞）：玻璃是透明底子，灰幕会原样透上来把按钮染灰。
- * 挖洞比给玻璃垫白底干净 —— 按钮底下就是「模糊过但没压暗」的内容，玻璃仍是那块玻璃，
- * 只是周围变暗了，材质配方一个字都不用动。
+ * 2026-12-11 对照实验：整片灰幕不挖洞也不垫底，按钮直接压在灰幕上。
  */
 @Composable
 private fun TopScrim(
     scrollState: ScrollState,
     height: Dp,
-    buttonCenterY: Dp,
-    holes: List<ScrimHole>,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -1419,61 +1389,8 @@ private fun TopScrim(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .graphicsLayer {
-                this.alpha = alpha
-                // 挖洞用的是 DstIn，必须单独离屏合成，否则会削到同一窗口里别的图层。
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
-            .background(Brush.verticalGradient(*TopScrimStops))
-            .drawWithContent {
-                drawContent()
-                // 一个柔边圆洞，正好落在那颗玻璃圆钮底下：洞内灰幕彻底没有，
-                // 洞外 14dp 内缓缓回到满浓度，看不出圆的轮廓。
-                //
-                // 洞必须和玻璃「同形」：位置、两轴缩放都取自 `liquidPressTransform`——
-                // 和按钮那条 layerBlock 是同一个函数、同一组状态。只跟位移不跟缩放的话，
-                // 玻璃被横向拉长时洞还是正圆，边上就露出来。
-                // 这里在绘制阶段读，只触发重绘，不会重组整页。
-                val cy = buttonCenterY.toPx()
-                val holeRadius = TopScrimHoleRadius.toPx()
-                val diameter = holeRadius * 2f
-                holes.forEach { hole ->
-                    val t = liquidPressTransform(
-                        pressProgress = hole.highlight.pressProgress,
-                        dragOffset = hole.highlight.offset,
-                        width = diameter,
-                        height = diameter,
-                    )
-                    // 先在本层坐标里算好圆心和大矩形，再进 withTransform：
-                    // 那个 lambda 的接收者是 DrawTransform，不是 Density，里面取不到 dp.toPx()。
-                    val holeX = size.width - hole.centerInset.toPx() + t.translationX
-                    val holeY = cy + t.translationY
-                    val bigW = size.width
-                    val bigH = size.height
-                    withTransform({
-                        translate(holeX, holeY)
-                        // 绕洞心缩放：按钮的 graphicsLayer 也是绕自身中心缩放的。
-                        scale(t.scaleX, t.scaleY, Offset.Zero)
-                    }) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                // 实心部分正好是按钮的圆（半径 20dp），外面只留半根头发的收边，
-                                // 这一圈过渡会被按钮边缘自己盖住，不会透成亮边。
-                                0f to Color.White.copy(alpha = 0f),
-                                0.975f to Color.White.copy(alpha = 0f),
-                                1f to Color.White,
-                                center = Offset.Zero,
-                                radius = holeRadius,
-                            ),
-                            // 画一块远大于屏幕的矩形：渐变半径之外是「保留灰幕」的白，
-                            // 换色只在洞内发生，缩放之后也不会在边上留下没盖到的缺口。
-                            topLeft = Offset(-bigW, -bigH),
-                            size = Size(bigW * 2f, bigH * 2f),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
-                }
-            },
+            .graphicsLayer { this.alpha = alpha }
+            .background(Brush.verticalGradient(*TopScrimStops)),
     )
 }
 
@@ -1594,10 +1511,11 @@ private fun WeekPickerSheet(
     GlassSheet(
         title = "选择周次",
         onDismiss = onDismiss,
-        // 点某一周就跳过去，没有第二步：确定和关闭都不画（见 GlassSheet 的
-        // confirmText / cancelText），关掉靠点遮罩、手势返回或选中某一周。
+        // 点某一周就跳过去，没有第二步：只留下面的「取消」作为显式出口，
+        // 不画一个没有语义的「确定」（见 GlassSheet 的 confirmText / cancelText）。
+        // 关掉也可以靠点遮罩、手势返回或选中某一周。
         confirmText = null,
-        cancelText = null,
+        cancelText = "取消",
     ) {
         // 和添加课程页共用同一套周次网格，但两种面板的选中态画法不同：
         // 这里是单选，只有一颗落点，用蓝色实心圆（默认 Solid）——「我在看第几周」要一眼看到；
@@ -1819,21 +1737,23 @@ private class WeekGridColumn(
     val blocks: List<WeekGridBlock>,
 )
 
+/** 命中结果就是命中的那一块。 */
+private typealias WeekGridHit = WeekGridBlock
+
 private class WeekGridModel(val columns: List<WeekGridColumn>) {
 
-    /** 命中测试：返回点击处命中的块（整叠课 + 这叠里哪些是非本周）；没点中任何块返回 null。坐标为 px。 */
-    fun hitTest(x: Float, y: Float, gridWidth: Float, density: Density): WeekGridBlock? {
-        val cell = with(density) { CELL_HEIGHT.toPx() }
-        val timeW = with(density) { TIME_COLUMN_WIDTH.toPx() }
+    /** 命中测试：返回点击处命中的那一块；没点中返回 null。坐标为 px。 */
+    fun hitTest(x: Float, y: Float, gridWidth: Float, density: Density): WeekGridHit? = with(density) {
+        val cell = CELL_HEIGHT.toPx()
+        val timeW = TIME_COLUMN_WIDTH.toPx()
         if (x < timeW) return null
         val colW = (gridWidth - timeW) / 7f
         val day = ((x - timeW) / colW).toInt().coerceIn(0, 6)
         val column = columns[day]
-        // 同一格里后画的压在上面，倒着找：先命中的就是眼睛看到的那一块，
-        // 它自己的 stack 又以它为第一门，视觉与点击必然一致。
-        val padCol = with(density) { 1.5.dp.toPx() }
+        val padCol = 1.5.dp.toPx()
         val left = timeW + day * colW + padCol
         val right = left + colW - padCol * 2
+        // 同一格里后画的压在上面，倒着找：先命中的就是眼睛看到的那一块。
         for (block in column.blocks.asReversed()) {
             val span = block.course.endPeriod - block.course.startPeriod + 1
             val top = cell * (block.course.startPeriod - 1)
@@ -1842,6 +1762,7 @@ private class WeekGridModel(val columns: List<WeekGridColumn>) {
         }
         return null
     }
+
 
     /** 无障碍朗读：整页课表的一句话摘要。 */
     fun describe(): String {
@@ -1915,8 +1836,14 @@ private fun buildWeekGridModel(
                     place = shortLocation(anchor.location),
                 )
             }
-            // 灰块排前面（画在下面），彩块压上去。
-            WeekGridColumn(blocks = blocks.sortedByDescending { it.dimmed })
+            // 灰块排前面（画在下面），彩块压上去。同一格里节数长的排后面（后画=在上）：
+            // 短课被长课盖住，靠右下角数字角标 + 详情卡找到，不切窄、不错位。
+            WeekGridColumn(
+                blocks = blocks.sortedWith(
+                    compareByDescending<WeekGridBlock> { it.dimmed }
+                        .thenBy { it.course.endPeriod - it.course.startPeriod },
+                ),
+            )
         },
     )
 }
@@ -2091,6 +2018,7 @@ private fun WeekGrid(
             // 课程块不再是真实节点，点击改为按坐标命中：位置本来就是公式算的。
             .pointerInput(model) {
                 detectTapGestures { offset ->
+                    // 命中谁就打开谁的详情卡（那门排第一）；错位后每块都有自己的可见区。
                     model.hitTest(offset.x, offset.y, size.width.toFloat(), this)
                         ?.let { block -> onCourseClick(block.stack, block.stackOtherWeekIds) }
                 }

@@ -54,16 +54,17 @@ internal fun Density.liquidPressTransform(
     val translationX = maxOffset * tanh(initialDerivative * dragOffset.x / maxOffset)
     val translationY = maxOffset * tanh(initialDerivative * dragOffset.y / maxOffset)
 
-    // 方向性拉伸：拖得越远拉得越长，但两轴加起来仍受 4dp 比例约束。
+    // 方向性拉伸：拖得越远拉得越长，但两轴都封顶在 4dp 对应的比例（见 maxDragScale）。
+    // 这里必须 coerceAtMost(1f)：dragOffset 是手指相对起点的真实像素位移、没有上限，
+    // 少了这一句，按住按钮拖出本体几十上百 dp 时拉伸会一路线性涨上去（拖一屏能拉长一倍），
+    // 与「上限 4dp」的约定不符——顶栏那几颗最容易顺手拖远，看着就是被扯变形。
     val maxDragScale = pressScalePx / height
     val offsetAngle = atan2(dragOffset.y, dragOffset.x)
     val maxDimension = maxOf(width, height)
-    val scaleX = scale +
-            maxDragScale * abs(cos(offsetAngle) * dragOffset.x / maxDimension) *
-            (width / height).coerceAtMost(1f)
-    val scaleY = scale +
-            maxDragScale * abs(sin(offsetAngle) * dragOffset.y / maxDimension) *
-            (height / width).coerceAtMost(1f)
+    val stretchX = abs(cos(offsetAngle) * dragOffset.x / maxDimension).coerceAtMost(1f)
+    val stretchY = abs(sin(offsetAngle) * dragOffset.y / maxDimension).coerceAtMost(1f)
+    val scaleX = scale + maxDragScale * stretchX * (width / height).coerceAtMost(1f)
+    val scaleY = scale + maxDragScale * stretchY * (height / width).coerceAtMost(1f)
     return LiquidPressTransform(scaleX, scaleY, translationX, translationY)
 }
 

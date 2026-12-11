@@ -272,8 +272,7 @@ fun GlassSheet(
     // 传 null 表示这张面板没有「确认」这一步（点内容即生效，比如周次网格）：
     // 只画一颗居中的「关闭」，而不是硬塞一个没有语义的确定键。
     confirmText: String? = "确定",
-    // 传 null 连取消也不画：点格子即生效的面板（如「选择周次」）不需要一个「关闭」按钮，
-    // 点遮罩 / 手势返回 / 选中某一周都能关掉它。
+    // 传 null 表示这张面板不画取消键；只剩确认键时它自动居中占满整行。
     cancelText: String? = "取消",
     confirmEnabled: Boolean = true,
     // 确认键是销毁性动作（删除）时给红字：仍是同一枚文字按钮，
@@ -309,11 +308,6 @@ fun GlassSheet(
             Spacer(Modifier.height(AppSpacing.Lg))
         }
         content()
-        // 两个文案都传 null 时不画操作区，但不能让内容直接贴着面板底边：
-        // 原来按钮占的那段空间要空出来，最后一行周次离底边才有呼吸感。
-        if (cancelText == null && confirmText == null) {
-            Spacer(Modifier.height(SHEET_NO_BUTTON_BOTTOM))
-        }
         if (cancelText != null || confirmText != null) {
             Spacer(Modifier.height(AppSpacing.Xl))
             Row(
@@ -353,8 +347,6 @@ fun GlassSheet(
 private val SHEET_CORNER = 32.dp
 private val SHEET_SIDE_GAP = 8.dp
 private val SHEET_BOTTOM_GAP = 8.dp
-/** 没有「取消 / 确定」时，内容下方仍要留的空间：约等于一枚按钮加间距。 */
-private val SHEET_NO_BUTTON_BOTTOM = 44.dp
 private val SHEET_BLUR = 16.dp
 
 private const val SHEET_ENTER_MS = 260
