@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.toArgb
  * 与 M3 colorScheme 的关系：
  * - [ink] / [onInk] 分别对应 primary / onPrimary，即「高对比前景」与「实心块上的字」。
  *   原来 InteractionInk 一个名字身兼二职，暗色下必然出错，所以在这里拆开。
- * - 课程色独立于 M3，仍按正方课表的十二色相区分，但深浅各一套三件套。
+ * - 课程色独立于 M3，按十二色相区分，深浅各一套三件套。
  */
 data class AppColors(
     val background: Color,
@@ -83,7 +83,7 @@ data class CourseTone(
 )
 
 /**
- * 浅色十二色，取自正方课表实际取色。顺序固定：
+ * 浅色十二色，顺序固定：
  * 天蓝、薰衣草、玫粉、长春花、杏黄、橙、薄荷青、珊瑚红、嫩绿、雾蓝、藕紫、陶土。
  */
 private val LightCourseTones: List<CourseTone> = listOf(
@@ -270,7 +270,9 @@ val GlassDockFill: Color
  * 与 [GlassSheetFadeFill] 同理，这个 token 存在的意义就是「只有一处定义 alpha」。
  */
 val GlassButtonFill: Color
-    @Composable get() = LocalAppColors.current.glassDock.copy(alpha = 0.72f)
+    // 2026-12-11 对照实验：撤掉玻璃按钮的白底，看纯玻璃（只剩 vibrancy/blur/lens +
+    // 库高光阴影）压在页面底色上的效果。回退＝把下一行换回 glassDock.copy(alpha = 0.72f)。
+    @Composable get() = Color.Transparent
 val SurfaceHigh: Color
     @Composable get() = LocalAppColors.current.surfaceHigh
 val SurfaceHighest: Color

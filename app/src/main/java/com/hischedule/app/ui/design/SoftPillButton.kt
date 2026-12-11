@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.theme.AppSurface
@@ -27,6 +29,19 @@ val SoftPillHeight = 40.dp
 
 /** 主胶囊的左右内边距。14dp ≈ 一个字的呼吸量；20dp 会让四字按钮显胖。 */
 val SoftPillPaddingH = 14.dp
+
+/**
+ * 胶囊文字的唯一样式出处。要给胶囊按最宽文案定宽时（TextMeasurer），必须用这个样式去量，
+ * 否则量出来的宽度和真正画出来的不是一套字距——最长那档文案会撑破预留宽度，被挤得偏左，
+ * 看着像「不居中」，短文案余数充裕才正常居中。
+ *
+ * 基于 [LocalTextStyle]（默认 bodyLarge）只改字号与字重，和下面 Text 的实际渲染逐字一致。
+ */
+val SoftPillTextStyle: TextStyle
+    @Composable get() = LocalTextStyle.current.copy(
+        fontSize = AppType.Body,
+        fontWeight = FontWeight.Medium,
+    )
 
 /**
  * 页面里的「白底胶囊 + 灰字按钮」：不动用玻璃的一档动作。
@@ -78,8 +93,7 @@ fun SoftPillButton(
     ) {
         Text(
             text = text,
-            fontSize = AppType.Body,
-            fontWeight = FontWeight.Medium,
+            style = SoftPillTextStyle,
             color = if (primary) InteractionInk else TextSecondary,
             maxLines = 1,
         )

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
@@ -63,6 +62,7 @@ import com.hischedule.app.ui.components.settings.SettingsSwitchRow
 import com.hischedule.app.ui.design.PageFooterNote
 import com.hischedule.app.ui.design.SoftPillButton
 import com.hischedule.app.ui.design.SoftPillPaddingH
+import com.hischedule.app.ui.design.SoftPillTextStyle
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionInk
@@ -315,10 +315,8 @@ private fun UpdateActions(
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val textStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Medium,
-    )
+    // 用和按钮渲染完全相同的样式测量：字距一致，最宽那档才不会撑破预留宽度偏到一边。
+    val textStyle = SoftPillTextStyle
     val pillWidth = remember(textStyle, density) {
         val widest = UpdateStatusVariants.maxOf { text ->
             measurer.measure(text = text, style = textStyle, maxLines = 1).size.width

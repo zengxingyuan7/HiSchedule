@@ -8,12 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.AudioManager
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -32,24 +27,11 @@ import kotlinx.coroutines.flow.first
 
 object CourseReminder {
     private const val TAG = "CourseReminder"
-    // v2：旧渠道建的时候没开震动，而 Android 不允许事后修改渠道的震动行为，只能换 ID 重建。
-    private const val CHANNEL_ID = "course_reminder_v2"
-    private const val LEGACY_CHANNEL_ID = "course_reminder"
-    private val VIBRATION_PATTERN = longArrayOf(0, 400)
+    // v4：提醒改成纯静默（只在通知栏留一条），但 v3 建渠道时配了声音和振动，
+    // 渠道一旦创建 App 就改不回来了，只能换 ID 重建；旧渠道全删，免得设置里留一串同名入口。
+    private const val CHANNEL_ID = "course_reminder_v4"
+    private val LEGACY_CHANNEL_IDS = listOf("course_reminder", "course_reminder_v2", "course_reminder_v3")
 
-    /**
-     * 课程提醒的实际震感（0916 线性马达调校）：两下短促的「哒—哒」，
-     * 55ms + 110ms 停顿 + 55ms，末尾 8ms 用 0 振幅主动刹车。
-     * 原来的 400ms 单一长振在 LRA 上又闷又拖尾，改成节奏感更接近系统通知。
-     *
-     * VIBRATION_PATTERN 保持 400ms 不动：ColorOS 要看渠道/通知里的 vibrate 字段
-     * 才把这条通知当成「会震动的通知」，那一层不能碰；实际震感由这里接管。
-     */
-    private val REMINDER_EFFECT = VibrationEffect.createWaveform(
-        longArrayOf(0L, 55L, 110L, 55L, 8L),
-        intArrayOf(0, 200, 0, 255, 0),
-        -1,
-    )
     private const val ACTION_REMIND = "com.hischedule.app.REMIND"
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY = "body"
@@ -70,12 +52,14 @@ object CourseReminder {
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java)
-            // 旧渠道没开震动、且渠道行为无法原地修改，删掉换成 v2（不删会在设置里留两个同名渠道）。
-            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
-            val channel = NotificationChannel(CHANNEL_ID, "课程提醒", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "课前提醒与每日课程汇总"
-                enableVibration(true)
-                vibrationPattern = VIBRATION_PATTERN
+            LEGACY_CHANNEL_IDS.forEach { manager.deleteNotificationChannel(it) }
+            // 静默通知：课程提醒只在通知栏留一条，不响铃、不震动、不弹横幅。
+            // 声音/振动不写任何值（渠道一旦建好就不能再改，写了想静音都改不回来），
+            // IMPORTANCE_LOW 就是系统定义的「静默」，通知栏照常显示。
+            val channel = NotificationChannel(CHANNEL_ID, "课程提醒", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "课前提醒与每日课程汇总（静默）"
+                setSound(null, null)
+                enableVibration(false)
             }
             manager.createNotificationChannel(channel)
         }
@@ -264,6 +248,9 @@ object CourseReminder {
 
     fun show(context: Context, title: String, body: String) {
         if (!canNotify(context)) return
+        // 换渠道 ID 后，闹钟可能在「一次补排都还没跑过」的时候先到：
+        // 先把新渠道补上，否则系统会因为找不到渠道把这条通知直接丢掉。
+        createChannel(context)
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         val pi = PendingIntent.getActivity(
             context,
@@ -271,7 +258,7 @@ object CourseReminder {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             // 自有日历小图标：系统默认的 ic_dialog_info 是「i」气泡，和课表没关系。
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -279,38 +266,16 @@ object CourseReminder {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            // 渠道里已经开了震动，但 ColorOS 只看通知自带的 vibrate 字段来决定震不震，
-            // 不填就一直是「静默通知」，所以这里再显式写一遍。
-            .setVibrate(VIBRATION_PATTERN)
-            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
-            .build()
-        runCatching { NotificationManagerCompat.from(context).notify(title.hashCode(), notification) }
-        vibrate(context)
-    }
-
-    /**
-     * 自己震一下。
-     *
-     * 渠道的震动在国内 ROM 上不可靠：ColorOS 实测通知能弹、声音有，但系统就是不给震动
-     * （渠道 mVibrationEnabled=true、通知 isNoisy=true 依然如此）。所以这里直接调 Vibrator，
-     * 用 [REMINDER_EFFECT] 给出两段清晰的震感；静音模式不震，跟着用户铃声设置走。
-     */
-    private fun vibrate(context: Context) {
-        val audio = context.getSystemService(AudioManager::class.java)
-        if (audio?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
+            // 静默完全由渠道决定（渠道已关声音和振动），这里只要声明低优先级，
+            // 让 8.0 以下的老机型同样不响铃、不震动。
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            builder.setSound(null)
+                .setVibrate(null)
+                .setDefaults(0)
+        }
         runCatching {
-            val effect = REMINDER_EFFECT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(VibratorManager::class.java)?.defaultVibrator?.vibrate(effect, attrs)
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(Vibrator::class.java)?.vibrate(effect, attrs)
-            }
-        }.onFailure { Log.w(TAG, "vibrate failed: ${it.message}") }
+            NotificationManagerCompat.from(context).notify(title.hashCode(), builder.build())
+        }
     }
 }

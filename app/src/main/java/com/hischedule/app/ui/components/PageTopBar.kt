@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.GlassButtonFill
-import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 
 /**
@@ -45,7 +44,6 @@ import com.hischedule.app.ui.theme.TextPrimary
  * 返回键与右侧动作共用同一套液态玻璃材质：左边是 [RoundBackButton] 圆钮，
  * 右边「保存 / 管理 / 完成」是 [LiquidActionButton] 胶囊，配方逐项相同，
  * 同一行不会出现一边玻璃一边实色。顶栏属于导航层，符合 HIG 对玻璃层级的划分。
- * [actionPrimary] 需要「黑块压场」时给胶囊加深色表面，默认走透明玻璃。
  * 顶栏下方不再画分割线：页面底色本身已经把顶栏和内容分开了，
  * 多一条贯穿全宽的线反而把层级压死。
  *
@@ -53,8 +51,6 @@ import com.hischedule.app.ui.theme.TextPrimary
  * 用 [ScrollPage] 把顶栏和内容装在一起，内容才会在上拖时滑进状态栏、
  * 由顶部模糊带糊开；否则内容被顶栏挡在下面，永远得不到那层透视。
  *
- * @param actionPrimary 右侧动作是否为主操作：true 用黑胶囊，false（默认）用白胶囊。
- *        目前各页都用默认值——顶栏里一块纯黑太重，压得整页都往下沉。
  * @param actionIcon 右侧圆形图标按钮（与返回圆钮同一族），传了就优先于 [actionText]。
  * @param backText 左侧返回键改成文字胶囊（如多选模式下的「取消」）。传了就顶替返回圆钮，
  *        材质仍是同一套液态玻璃，只把形状从圆改成胶囊、内容从箭头改成文字。
@@ -69,7 +65,6 @@ fun PageTopBar(
     onBack: () -> Unit,
     actionText: String? = null,
     actionEnabled: Boolean = true,
-    actionPrimary: Boolean = false,
     onAction: () -> Unit = {},
     actionIcon: ImageVector? = null,
     actionIconDescription: String = "",
@@ -177,14 +172,9 @@ fun PageTopBar(
                 LiquidActionButton(
                     text = "",
                     enabled = actionEnabled,
-                    // 需要「黑块压场」时填深色表面；默认填 [GlassButtonFill]，
-                    // 与左上返回圆钮、底部贴底胶囊同一层白玻璃（顶栏以前是透明的，
-                    // 和底部白胶囊同屏时能看出两种颜色）。
-                    surfaceColor = if (actionPrimary) InteractionInk else GlassButtonFill,
-                    contentColor = when {
-                        actionPrimary -> OnInteractionInk
-                        else -> InteractionInk
-                    },
+                    // 与左上返回圆钮、底部贴底胶囊同一层表面（[GlassButtonFill]）。
+                    surfaceColor = GlassButtonFill,
+                    contentColor = InteractionInk,
                     onClick = onAction,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)

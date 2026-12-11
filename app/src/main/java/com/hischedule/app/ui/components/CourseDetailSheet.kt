@@ -5,17 +5,22 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -67,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
@@ -216,24 +222,37 @@ fun CourseDetailSheet(
         }
     }
 
-    // 高度按屏幕比例给：三门课撞一起时整叠能滚到底，不再被切在半空。
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.84f).dp
-
+    // 窗口仍是「内容多大就多大」：一张卡时由 Dialog 自己居中；长内容则长到整屏，
+    // 上限就是屏幕高度（不再只给 84%），所以跨多段的课不会被切，也不会贴顶。
+    val maxHeight = LocalConfiguration.current.screenHeightDp.dp
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        // 关掉系统栏 inset：窗口长到整屏时，卡片可以一直画到状态栏后面。
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         // 遮罩是窗口属性（dim behind），不在 Compose 内容里，卡片自己怎么淡它都不动。
         // 这里只把窗口和它的原始暗度交给外层：退场时按进度写回去。**进场一概不动**——
         // 窗口刚出现时系统已经把遮罩画满了，再写一帧只会先亮再暗。
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        LaunchedEffect(window) {
+        val view = LocalView.current
+        val window = (view.parent as? DialogWindowProvider)?.window
+        val darkTheme = isSystemInDarkTheme()
+        LaunchedEffect(window, darkTheme) {
             if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
                 baseDim = window.attributes.dimAmount.takeIf { it > 0.01f } ?: FALLBACK_WINDOW_DIM
                 dialogWindow = window
             }
         }
 
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
             modifier = Modifier
                 // 0.96 → 1 的放大配淡入：只做淡入会像贴纸，加一点缩放才有「弹出来」的实感。
@@ -243,12 +262,17 @@ fun CourseDetailSheet(
                     scaleX = scale
                     scaleY = scale
                 }
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-                .widthIn(max = 360.dp)
                 .fillMaxWidth()
-                // 整叠一起滚，不各自滚。
+                // 整叠一起滚，不各自滚。高度只按内容长，最多一屏：
+                // 短内容保持居中卡片，长内容长到整屏后仍可滚到底，系统栏留白只避让文字。
                 .heightIn(max = maxHeight)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = statusBarTop + 20.dp,
+                    bottom = navBarBottom + 20.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             groups.forEach { group ->
