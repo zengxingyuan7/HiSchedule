@@ -177,13 +177,14 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
 | `AppTag` | `design/AppTag.kt` | 小标签（「预发布」「当前版本」「测试功能」）。**不要另写 Tag** |
+| `AppIcons` | `design/AppIcons.kt` | **全 App 唯一的图标出处**：24 网格、2dp 描边、圆头圆角（几何取自 Lucide Icons，ISC）。新增图标加在这里，不要在页面里另找一套 |
 | `PageNote` | `design/PageText.kt` | 卡片外的一段灰色说明 |
 | `PageFooterNote` | `design/PageText.kt` | 页面最后一行小字（版权、页脚） |
 | `DialogNote` | `design/PageText.kt` | 弹窗正文的一段说明（13sp 居中）。当「结论」读的那句传 `color = TextPrimary` |
 | `HintSlot` + `CenteredHint` | `design/StatusHint.kt` | 加载中 / 空 / 失败在滚动页里的居中落点 |
 | `ReleaseNotes` | `components/ReleaseNotes.kt` | 更新说明的排版（Markdown 子集） |
 | `FeatureBadge` | `components/FeatureBadge.kt` | 「测试功能」徽章（内部用 `AppTag` 的实现） |
-| `Chevron` / `ChevronStyle` | `components/Chevron.kt` | 唯一的箭头（前进 / 展开 / 收起三个方向） |
+| `Chevron` / `ChevronStyle` | `components/Chevron.kt` | 唯一的箭头（前进 / 展开 / 收起三个方向），几何取 `AppIcons` 的 Lucide `chevron-*` |
 
 ### 反馈与动效
 
@@ -288,7 +289,8 @@ Main 通道是子先父后，第一段位移会白丢一帧。
 - 不用 Material 的 `Button` / `TextButton` / `AlertDialog` / `DropdownMenu` /
   `ModalBottomSheet` / `TopAppBar` / `FloatingActionButton`（全仓 0 处，别再引回来）。
 - 不用独立 `Dialog` 窗口；弹窗一律 `AppDialog`。
-- 不新增第二种胶囊、开关、卡片、标签、箭头。
+- 不新增第二种胶囊、开关、卡片、标签、箭头、图标：图标只从 `AppIcons` 取，
+  线宽 / 网格 / 线帽已定死（2dp / 24 / 圆头），不要在调用处改。
 
 ### 玻璃
 
@@ -375,7 +377,7 @@ Main 通道是子先父后，第一段位移会白丢一帧。
 | `settings/TimetableSettingsScreen.kt` | `CircleIconButton` / `GroupIcon` | `RoundIconButton` / `SettingsStyle.IconSize` |
 | `semester/SemesterScreen.kt` | `RowAction`（整行右侧动作） | 通用行尾动作（待新增） |
 | `semester/SemesterScreen.kt` | `CurrentSemesterBadge` / `BrowsingBadge` | `AppTag` |
-| `components/CourseDetailSheet.kt` | `OtherWeekTag` / `PeriodCapsule` / `EditPill` | `AppTag` / 通用小节胶囊 / `SoftPillButton` |
+| `components/CourseDetailSheet.kt` | `EditPill` | 统一的小动作胶囊（`SoftPillButton` 的紧凑档，待新增） |
 | `settings/ChangelogScreen.kt` | `ExpandArrow` | `Chevron`（`ExpandReveal` 已用同一枚） |
 | `week/WeekScreen.kt` | `BackToWeekPill` | 通用浮动胶囊（待新增） |
 

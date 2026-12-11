@@ -2,14 +2,6 @@ package com.hischedule.app.ui.settings
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Numbers
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,8 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.ui.BrowsingState
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.components.settings.SettingsCard
@@ -55,11 +47,9 @@ fun MineScreen(
     onOpenAbout: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
-    // 这一页的课表信息跟着「正在看的那张」走：课表页停在旧学期时，
-    // 上面三行（课表管理、开学日期、教学周数）显示的就是那张，改也改在那张上。
-    // 只有提醒仍然只认全自动判定的当前课表，不受浏览影响。
-    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
-    val semester = browsing.semester
+    // 这一页的课表信息跟着「当前课表」走：上面三行（课表管理、开学日期、教学周数）
+    // 显示的就是用户选中的那张，改也改在那张上。
+    val semester = vm.selectedSemester.collectAsState().value
 
     // 通知入口右侧摘要：哪些提醒开着就显示哪几项；全关时右侧留空——
     // 原来写一句灰字「已关闭」，看着像又一条状态，其实是把「没有」也摆出来。
@@ -103,7 +93,7 @@ fun MineScreen(
         // 课表与它的几个参数：决定「今天第几周、上哪些课」的一组，放在第一块。
         SettingsCard {
             SettingsNavRow(
-                icon = Icons.Outlined.DateRange,
+                icon = AppIcons.Calendar,
                 // 入口名与课表页顶栏保持一字不差：外面叫什么，进去还是什么。
                 title = "课表管理",
                 // 还没有课表时右侧给个灰色「未创建」，和下面「未设置」一个待遇。
@@ -118,7 +108,7 @@ fun MineScreen(
                 // 属于跨课表都要看一眼的设置项，放在这一页一步可达。
                 SettingsNavRow(
                     // 用旗子而不是日历：上面「课表管理」已经是日历图标，两枚日历挨在一起分不清。
-                    icon = Icons.Outlined.Flag,
+                    icon = AppIcons.Flag,
                     title = "开学日期",
                     // 显示用中文年月日（2026年9月1日），不暴露 LocalDate 的 2026-09-01 横杠写法。
                     value = semester.startDate
@@ -133,7 +123,7 @@ fun MineScreen(
                     // 用「123」而不是周视图：dock 上的「本周」tab 已经是 ViewWeek，
                     // 而 dock 在「我的」页常驻——同一屏两枚一样的图形，会读成同一个东西。
                     // 这一行本来就是讲一个数（共 20 周），数字符号也更贴它的含义。
-                    icon = Icons.Outlined.Numbers,
+                    icon = AppIcons.ListOrdered,
                     title = "教学周数",
                     value = "共 ${semester.totalWeeks} 周",
                     onClick = { onOpenWeeks() },
@@ -141,7 +131,7 @@ fun MineScreen(
                 SettingsDivider()
             }
             SettingsNavRow(
-                icon = Icons.Outlined.Schedule,
+                icon = AppIcons.Clock,
                 title = "上课时间",
                 // 只有一套作息，没有名字可显示；这里报节数，和「教学周数 共 20 周」同一种读法。
                 value = "共 ${settings.periodTimes.size} 节",
@@ -151,7 +141,7 @@ fun MineScreen(
             // 课表显示：开关本身说明一切，右侧就放一枚开关，不再挂箭头。
             // 只有点开关才切换：行本身不挂 onClick，点文字不会误触。
             SettingsSwitchRow(
-                icon = Icons.Outlined.Visibility,
+                icon = AppIcons.Eye,
                 title = "显示非本周课程",
                 checked = showOtherChecked,
                 onCheckedChange = { toggleShowOther() },
@@ -160,7 +150,7 @@ fun MineScreen(
 
         SettingsCard {
             SettingsNavRow(
-                icon = Icons.Outlined.NotificationsActive,
+                icon = AppIcons.BellRinging,
                 title = "课程提醒",
                 badge = "测试功能",
                 value = notificationSummary,
@@ -170,7 +160,7 @@ fun MineScreen(
 
         SettingsCard {
             SettingsNavRow(
-                icon = Icons.Outlined.Info,
+                icon = AppIcons.InfoCircle,
                 title = "关于 Hi 课表",
                 onClick = { onOpenAbout() },
             )

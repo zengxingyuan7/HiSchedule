@@ -26,11 +26,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ViewWeek
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.outlined.ViewWeek
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -78,12 +73,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
-import com.kyant.backdrop.catalog.components.LocalLiquidBottomTabDropLayer
 import com.hischedule.app.scraper.ImportScreen
 import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.NativeImportScreen
 import com.hischedule.app.scraper.SchoolPickerScreen
 import com.hischedule.app.ui.components.CreateSemesterSheet
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.GlassSheetHost
 import com.hischedule.app.ui.components.AppDialogOverlay
 import com.hischedule.app.ui.components.GlassSheetOverlay
@@ -91,6 +86,7 @@ import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.LocalGlassRecordingSuppressed
 import com.hischedule.app.ui.components.GlassRecordingOverride
 import com.hischedule.app.ui.course.AddCourseScreen
+import com.hischedule.app.ui.course.CourseManageScreen
 import com.hischedule.app.ui.semester.SemesterScreen
 import com.hischedule.app.ui.settings.AboutScreen
 import com.hischedule.app.ui.settings.ChangelogScreen
@@ -103,9 +99,9 @@ import com.hischedule.app.ui.settings.MineScreen
 import com.hischedule.app.ui.settings.SemesterWeeksSheet
 import com.hischedule.app.ui.settings.StartDateSheet
 import com.hischedule.app.ui.theme.AppBackground
-import com.hischedule.app.ui.theme.DockInk
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.week.WeekScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -120,7 +116,9 @@ private const val ROUTE_SEMESTERS = "semesters"
 private const val ROUTE_NOTIFICATIONS = "notifications"
 private const val ROUTE_TIMETABLE = "timetableSettings"
 private const val ROUTE_ADD_COURSE = "addCourse"
-private const val ROUTE_COURSE_EDITOR = "courseEditor/{courseId}"
+private const val ROUTE_COURSE_MANAGE = "courseManage"
+/** 课程管理进来的编辑页：整门课的全部时段都铺开（课程卡片只读，不再有「只看一段」的入口）。 */
+private const val ROUTE_COURSE_EDITOR_ALL = "courseEditorAll/{courseId}"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_CHANGELOG = "changelog"
 private const val ROUTE_LICENSES = "licenses"
@@ -162,8 +160,8 @@ private const val TAB_PARALLAX = 0.22f
 private const val MAX_SCHEDULE_JSON_BYTES = 4L * 1024 * 1024
 
 
-/** 修改课程：只带 id 过去，编辑页自己从课程流里取当前值。 */
-private fun courseEditorRoute(id: Long) = "courseEditor/$id"
+/** 课程管理里点一门课：只带 id，编辑页会把整门课的全部时段都铺开。 */
+private fun courseEditorAllRoute(id: Long) = "courseEditorAll/$id"
 
 /**
  * 注册一个二级页。
@@ -238,10 +236,9 @@ fun AppRoot(vm: ScheduleViewModel) {
 
     // 学校选择页选中的学校：选学校传该校（导入页不显示地址栏），自定义传 null（保留地址栏）。
     var importSchool by remember { mutableStateOf<JwSchool?>(null) }
-    // 「我的」页那几项（开学日、周数）和加课入口都跟着正在浏览的那张课表：
-    // 回看旧学期时，开学日/周数显示与修改、手动添课都落进眼前这张旧课表。
-    // （提醒仍只认全自动判定的当前课表，不经过这里。）
-    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
+    // 「我的」页那几项（开学日、周数）和加课入口都跟着当前课表走：
+    // 用户选中哪张，这些就落在哪张上。
+    val selectedSemester by vm.selectedSemester.collectAsState()
     // 切 tab 只写两个状态：选中的 Int + 需要组合的 tab 集合。两者在一次事件里改完，
     // 同一帧就生效，点下去不会出现「先空白一帧再出现内容」。
     // 启动时预热的那一页不要收回 parked：alpha=0 的层在静止时不重绘，没有持续成本，
@@ -514,17 +511,19 @@ fun AppRoot(vm: ScheduleViewModel) {
                             week = {
                                 WeekScreen(
                                     vm = vm,
-                                    onEditCourse = { course ->
-                                        navController.navigate(courseEditorRoute(course.id))
-                                    },
                                     // 顶栏右侧「+」的三个入口：导航和导入起点状态留在 AppRoot，
                                     // 课表页只负责把菜单摆出来、把点击转回来。
                                     onOpenSchoolImport = openSchoolImport,
-                                    // 还没有课表时先建一张：手动添课必须有学期可落（外键），
-                                    // 但不能替他猜一个学期——让用户自己选学年、学期和开学日。
+                                    // 还没有选中课表时先解决「加进哪张」：有课表就带用户去
+                                    // 课表管理挑一张，一张都没有才新建——手动添课必须有学期可落（外键），
+                                    // 但不能替他猜一个学期。
                                     onOpenAddCourse = {
-                                        if (browsing.semester == null) {
-                                            glassSheet.show { close ->
+                                        when {
+                                            selectedSemester != null ->
+                                                navController.navigate(ROUTE_ADD_COURSE)
+                                            vm.semesters.value.orEmpty().isNotEmpty() ->
+                                                navController.navigate(ROUTE_SEMESTERS)
+                                            else -> glassSheet.show { close ->
                                                 CreateSemesterSheet(
                                                     onCreate = { name, startDate ->
                                                         close()
@@ -534,8 +533,6 @@ fun AppRoot(vm: ScheduleViewModel) {
                                                     onDismiss = close,
                                                 )
                                             }
-                                        } else {
-                                            navController.navigate(ROUTE_ADD_COURSE)
                                         }
                                     },
                                     onImportJson = {
@@ -543,6 +540,7 @@ fun AppRoot(vm: ScheduleViewModel) {
                                             arrayOf("application/json", "text/plain", "application/octet-stream"),
                                         )
                                     },
+                                    onOpenCourseManage = { navController.navigate(ROUTE_COURSE_MANAGE) },
                                 )
                             },
                             mine = {
@@ -554,8 +552,8 @@ fun AppRoot(vm: ScheduleViewModel) {
                                     onOpenStartDate = {
                                         glassSheet.show { close ->
                                             StartDateSheet(
-                                                // 和「我的」页那三行同一个口径：给正在看的那张课表改开学日。
-                                                semester = browsing.semester,
+                                                // 和「我的」页那三行同一个口径：改当前课表的开学日。
+                                                semester = selectedSemester,
                                                 onClose = close,
                                                 onConfirm = {
                                                     vm.setStartDate(it)
@@ -567,8 +565,8 @@ fun AppRoot(vm: ScheduleViewModel) {
                                     onOpenWeeks = {
                                         glassSheet.show { close ->
                                             SemesterWeeksSheet(
-                                                // 同上：周数也改正在查看的那张。
-                                                semester = browsing.semester,
+                                                // 同上：周数也改当前课表。
+                                                semester = selectedSemester,
                                                 onClose = close,
                                                 onConfirm = {
                                                     vm.setTotalWeeks(it)
@@ -713,11 +711,22 @@ fun AppRoot(vm: ScheduleViewModel) {
                         subPage(ROUTE_ADD_COURSE) {
                             AddCourseScreen(vm) { navController.popBackStack() }
                         }
-                        composable(ROUTE_COURSE_EDITOR) { entry ->
-                            // 编辑页只认 id；课被别处删掉时 id 找不到，页面按空表单兜底，返回即可。
+                        subPage(ROUTE_COURSE_MANAGE) {
+                            // 整页课程列表：点一门进整门课的详情（全部时段铺开）。
+                            CourseManageScreen(
+                                vm = vm,
+                                onBack = { navController.popBackStack() },
+                                onOpenCourse = { id ->
+                                    navController.navigate(courseEditorAllRoute(id))
+                                },
+                            )
+                        }
+                        composable(ROUTE_COURSE_EDITOR_ALL) { entry ->
                             val id = entry.arguments?.getString("courseId")?.toLongOrNull()
                             SubPage {
-                                AddCourseScreen(vm, editingId = id) { navController.popBackStack() }
+                                AddCourseScreen(vm, editingId = id, allSlots = true) {
+                                    navController.popBackStack()
+                                }
                             }
                         }
                         subPage(ROUTE_ABOUT) {
@@ -807,8 +816,7 @@ fun AppRoot(vm: ScheduleViewModel) {
                 repeat(TAB_COUNT) { index ->
                     LiquidBottomTab(onClick = { selectTab(index) }) {
                         NavIcon(
-                            outlinedIcon = if (index == TAB_WEEK) Icons.Outlined.ViewWeek else Icons.Outlined.Person,
-                            filledIcon = if (index == TAB_WEEK) Icons.Filled.ViewWeek else Icons.Filled.Person,
+                            icon = if (index == TAB_WEEK) AppIcons.CalendarWeek else AppIcons.User,
                             label = if (index == TAB_WEEK) "本周" else "我的",
                         )
                     }
@@ -928,13 +936,13 @@ private val TAB_ITEM_GAP = 2.dp
 
 @Composable
 private fun NavIcon(
-    outlinedIcon: ImageVector,
-    filledIcon: ImageVector,
+    icon: ImageVector,
     label: String,
 ) {
-    // 两份 content 会被画两遍：外层是常态描边黑，内层是只在水滴里可见的采样层。
-    // 采样层整层被 tint 成纯黑，所以填充图标只需换形态，颜色交给组件处理。
-    val icon = if (LocalLiquidBottomTabDropLayer.current) filledIcon else outlinedIcon
+    // 未选中的 icon 与文字都是次级灰（TextSecondary），退到glass后面不抢视线；
+    // 「选中」不靠给整个 tab 换色：dock 的水滴采样层（LiquidBottomTabs）里那份
+    // alpha=0 的副本整层 tint 成 DockInk（黑），所以只有被水滴盖住的那一段变黑，
+    // 水滴滑走之后同一位置又回到灰。
     // dock tab 的尺码与贴底胶囊的 DOCK_PILL_* **有意分开**：2026-12-10 用户要求
     // 「tab 不要改、还原」，改回 21dp + 9sp 之后不要再把这组并进 DockMetrics。
     Column(
@@ -945,7 +953,7 @@ private fun NavIcon(
             imageVector = icon,
             contentDescription = label,
             modifier = Modifier.size(TAB_ITEM_ICON_SIZE),
-            tint = DockInk,
+            tint = TextSecondary,
         )
         Text(
             text = label,
@@ -954,7 +962,7 @@ private fun NavIcon(
                 lineHeight = (TAB_ITEM_LABEL_SIZE.value + 1).sp,
                 fontWeight = FontWeight.Medium,
             ),
-            color = DockInk,
+            color = TextSecondary,
             maxLines = 1,
         )
     }

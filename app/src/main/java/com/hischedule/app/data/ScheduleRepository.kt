@@ -38,10 +38,11 @@ class ScheduleRepository(
         dao.upsertSemester(semester.toEntity())
     }
 
-    suspend fun setCurrentSemester(id: String?) = settings.setCurrentSemester(id)
+    /** 记住用户选中的「当前课表」；null 表示还没选（或选中的那张被删了）。 */
+    suspend fun setSelectedSemester(id: String?) = settings.setSelectedSemester(id)
 
-    /** 记住「正在看」的那张课表：只在课表页/我的页展示用，不影响当前课表与提醒。 */
-    suspend fun setBrowsingSemester(id: String?) = settings.setBrowsingSemester(id)
+    /** 旧版「当前 / 正在看」合并成「当前」的一次性迁移，返回迁移后选中的 id。 */
+    suspend fun migrateSelection(validIds: Set<String>): String? = settings.migrateSelection(validIds)
 
     /** 导入只覆盖当前学期，其他学期不受影响。 */
     suspend fun replaceCourses(semesterId: String, courses: List<Course>) {
@@ -78,7 +79,7 @@ class ScheduleRepository(
         dao.deleteSemester(id)
     }
 
-    /** semesterId -> 课程数，响应式：课程增删或学期重建时自动重发。 */
+    /** semesterId -> 课程门数（按课名去重，多时段只算一门），响应式：课程增删或学期重建时自动重发。 */
     fun courseCounts(): Flow<Map<String, Int>> =
         dao.courseCounts().map { list -> list.associate { it.semesterId to it.count } }
 

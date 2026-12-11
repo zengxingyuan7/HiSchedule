@@ -22,9 +22,10 @@ private val TIME_KEY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH
 
 class SettingsDataStore(private val context: Context) {
     private object Keys {
+        /** 用户选中的「当前课表」id。旧版这里存的是自动判定的结果，见 [migrateSelection]。 */
         val SEMESTER = stringPreferencesKey("current_semester_id")
-        /** 「正在看」的课表；和「当前课表」分开存，退出软件后仍停在用户选的那张。 */
-        val BROWSING = stringPreferencesKey("browsing_semester_id")
+        /** 旧版「正在看」的课表：只用于迁移，迁完即删。 */
+        val LEGACY_BROWSING = stringPreferencesKey("browsing_semester_id")
         val NOTIFY = booleanPreferencesKey("notifications_enabled")
         val CLASS_REMINDER_MINUTES = intPreferencesKey("class_reminder_minutes")
         val DAILY_REMINDER = booleanPreferencesKey("daily_reminder_enabled")
@@ -40,8 +41,7 @@ class SettingsDataStore(private val context: Context) {
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         UserSettings(
-            currentSemesterId = prefs[Keys.SEMESTER],
-            browsingSemesterId = prefs[Keys.BROWSING],
+            selectedSemesterId = prefs[Keys.SEMESTER],
             // 没写过这个 key 时是「关闭」：提醒默认不开，用户自己打开后才会申请通知权限。
             notificationsEnabled = prefs[Keys.NOTIFY] == true,
             classReminderMinutes = prefs[Keys.CLASS_REMINDER_MINUTES]?.takeIf { it in 1..60 } ?: 10,
@@ -62,12 +62,30 @@ class SettingsDataStore(private val context: Context) {
         )
     }
 
-    suspend fun setCurrentSemester(id: String?) = context.dataStore.edit { prefs ->
+    suspend fun setSelectedSemester(id: String?) = context.dataStore.edit { prefs ->
         if (id == null) prefs.remove(Keys.SEMESTER) else prefs[Keys.SEMESTER] = id
     }
 
-    suspend fun setBrowsingSemester(id: String?) = context.dataStore.edit { prefs ->
-        if (id == null) prefs.remove(Keys.BROWSING) else prefs[Keys.BROWSING] = id
+    /**
+     * 一次性迁移：旧版把「正在看」和「当前」分开存，现在合并成一个「当前」。
+     *
+     * 优先沿用用户看过的那张（那是他自己点出来的），没有就沿用旧版自动判定的当前；
+     * 指向已经删掉的学期时清空，让用户重新选。迁移完把这个旧键删掉，只迁一次。
+     * 返回迁移后选中的 id；旧键本来就不存在（新版或新装）时返回 null，调用方读设置即可。
+     */
+    suspend fun migrateSelection(validIds: Set<String>): String? {
+        var chosen: String? = null
+        var migrated = false
+        context.dataStore.edit { prefs ->
+            val browsing = prefs[Keys.LEGACY_BROWSING] ?: return@edit
+            migrated = true
+            val next = listOf(browsing, prefs[Keys.SEMESTER])
+                .firstOrNull { it != null && it in validIds }
+            chosen = next
+            if (next == null) prefs.remove(Keys.SEMESTER) else prefs[Keys.SEMESTER] = next
+            prefs.remove(Keys.LEGACY_BROWSING)
+        }
+        return if (migrated) chosen else null
     }
 
     suspend fun setNotifications(enabled: Boolean) = context.dataStore.edit { it[Keys.NOTIFY] = enabled }

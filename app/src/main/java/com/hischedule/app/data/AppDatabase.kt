@@ -88,7 +88,9 @@ interface ScheduleDao {
     @Query("SELECT * FROM semesters ORDER BY id DESC")
     fun semesters(): Flow<List<SemesterEntity>>
 
-    @Query("SELECT semesterId, COUNT(*) AS count FROM courses GROUP BY semesterId")
+    // 一门课在库里是多行（每个上课时段一行），这里按课名去重数「门」。
+    // 用 COUNT(*) 数出来的是「时段数」：12 门课排了 28 段，删除确认里就会说成 28 门课。
+    @Query("SELECT semesterId, COUNT(DISTINCT name) AS count FROM courses GROUP BY semesterId")
     fun courseCounts(): Flow<List<SemesterCourseCount>>
 
     @Query("SELECT COUNT(*) FROM courses WHERE semesterId = :semesterId")

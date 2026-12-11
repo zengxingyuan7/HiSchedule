@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +45,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.DialogType
 import com.hischedule.app.ui.components.GlassRecordingOverride
 import com.hischedule.app.ui.components.GlassSheetCard
@@ -298,7 +297,7 @@ private fun TermRow(
         ) {
             if (checked) {
                 Icon(
-                    imageVector = Icons.Filled.Check,
+                    imageVector = AppIcons.Check,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(14.dp),

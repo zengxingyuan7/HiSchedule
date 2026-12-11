@@ -17,10 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
@@ -404,7 +403,7 @@ private fun ChannelRow(
             showChevron = false,
             trailing = {
                 Icon(
-                    imageVector = Icons.Filled.UnfoldMore,
+                    imageVector = AppIcons.Selector,
                     contentDescription = null,
                     tint = valueColor,
                     modifier = Modifier.size(18.dp),

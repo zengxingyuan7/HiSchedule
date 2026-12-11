@@ -49,10 +49,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -137,7 +133,7 @@ import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.shortLocation
-import com.hischedule.app.ui.BrowsingState
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.CourseDetailSheet
@@ -215,7 +211,7 @@ private val WEEK_DATE_DIAMETER = 26.dp
  * 屏幕内只看到左半边的圆角和文字。这样整颗按钮贴着右边缘，右手拇指从边上滑进来
  * 第一个碰到的就是它，不用刻意往屏幕中间够。
  *
- * 可见宽度 = 宽度 - overhang = 96dp，装得下「回到本周」四个 14sp 字 + 左右各 12dp 留白。
+ * 可见宽度 = 宽度 - overhang = 104dp，装得下「图标 + 回到本周」四个 14sp 字 + 左右各 12dp 留白。
  * 再大就占掉太多课表，且显得像枚主按钮——它只在离开本周时出现，是低频的回退操作。
  *
  * 翻进 / 翻出本周时从屏幕右缘滑进 / 滑出（见下方 slide）。胶囊本身保持组合，
@@ -225,12 +221,12 @@ private val WEEK_DATE_DIAMETER = 26.dp
  * translationX —— 那三个任一都会触发离屏合成层，backdrop 的阴影首帧按矩形边界合成、
  * 呈方角，之后再弹回圆角（用户实测的「闪一下」）。滑进滑出则透明度恒为 1，圆角始终正确。
  */
-private val BACK_TO_WEEK_WIDTH = 120.dp
+private val BACK_TO_WEEK_WIDTH = 128.dp
 private val BACK_TO_WEEK_HEIGHT = 44.dp
 private val BACK_TO_WEEK_OVERHANG = 24.dp
 
-/** 隐藏时在探出量之外再右移多少：要 > 可见宽度 96dp，才把整颗胶囊推到屏幕外。 */
-private val BACK_TO_WEEK_HIDDEN_SHIFT = 120.dp
+/** 隐藏时在探出量之外再右移多少：要 > 可见宽度 104dp，才把整颗胶囊推到屏幕外。 */
+private val BACK_TO_WEEK_HIDDEN_SHIFT = 128.dp
 
 /**
  * 最后一节课还能再往上滑多远，也就是它停住之后与 dock 上沿之间那道空白。
@@ -359,19 +355,18 @@ private val DividerDash = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))
 @Composable
 fun WeekScreen(
     vm: ScheduleViewModel,
-    onEditCourse: (Course) -> Unit = {},
     // 顶栏右侧「+」的三个入口：动作本身（导航 / 导入）留在 AppRoot，
     // 本页只负责把菜单摆出来、把点击转过去。
     onOpenSchoolImport: () -> Unit = {},
     onOpenAddCourse: () -> Unit = {},
     onImportJson: () -> Unit = {},
+    // 「更多」里的课程管理：整页列表归 AppRoot 导航，本页只管转一下。
+    onOpenCourseManage: () -> Unit = {},
 ) {
-    // 课表页画的是「正在浏览的那张课表」，不是「当前课表」：
-    // 两者只在用户显式设为当前时才同步（见 ScheduleViewModel.browsing）。
+    // 课表页画的就是「当前课表」：用户在课表管理里点哪张，这里就是哪张。
     val semesters by vm.semesters.collectAsState()
-    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
-    val semester = browsing.semester
-    val courses by vm.browsingCourses.collectAsState()
+    val semester by vm.selectedSemester.collectAsState()
+    val courses by vm.selectedCourses.collectAsState()
     val dataReady by vm.dataReady.collectAsState()
     // 本页只关心作息时间。原来整份 settings 都订阅，翻一周就写一次「上次浏览的周次」，
     // 写回 DataStore 又让 settings 重新发射，于是每翻一周整页都要多重组一次。
@@ -433,18 +428,15 @@ fun WeekScreen(
     val periodCount = remember(periodTimes, courses) {
         maxOf(periodTimes.size, courses.maxOfOrNull { it.endPeriod } ?: 0, 1)
     }
-    // 冷启动的头几十毫秒：设置 / 学期还在从库里读，这期间 semester 是 null，算不出当前
-    // 教学周，Pager 只能被建在第 1 页，等学期到了再 scrollToPage 滚到本周——用户看到的
-    // 就是「打开先显示第一周，再跳成本周」。所以学期还没有定论之前连表头带网格都不画，
-    // 只铺一层和 Scaffold 同色的白底（否则会先闪一行「还没有学期」）；定论之后再建 Pager，
-    // 第一帧的落点直接就是本周。
+    // 冷启动的头几十毫秒：设置 / 学期还在从库里读，这期间算不出当前教学周，Pager 只能被建在
+    // 第 1 页，等学期到了再 scrollToPage 滚到本周——用户看到的
+    // 就是「打开先显示第一周，再跳成本周」。所以学期列表还没读到之前连表头带网格都不画，
+    // 只铺一层和 Scaffold 同色的白底；读到之后再建 Pager，第一帧的落点直接就是本周。
     //
-    // 判据用 semesters 而非 semester：「还没读到」和「确实没有学期」都是 null，
-    // 只有 semesters 能分开它们——后者要照常画一周预览，前者得再等一帧。
-    // 下面那些 collect 已经在上面订阅过了，这段等待不是白等：流的首条真实值正是在
-    // 这几十毫秒里到位的。
+    // 判据用 semesters 而非 semester：semester 为 null 还有「还没选过课表」的意思，
+    // 那是要照常画空态预览的；只有 semesters 为 null 才是「还不知道有没有学期」。
     val semesterRows = semesters
-    if (!dataReady || semesterRows == null || (semester == null && semesterRows.isNotEmpty())) {
+    if (!dataReady || semesterRows == null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -563,7 +555,7 @@ fun WeekScreen(
         scope.launch {
             // 一张课表都没有时「更多」整颗不出现，这个入口点不到；这里静默返回，
             // 不弹「还没有课表」——提示要留给用户真的做了动作却没成的场合。
-            val result = vm.exportBrowsingJson() ?: return@launch
+            val result = vm.exportSelectedJson() ?: return@launch
             pendingExportJson = result
             // 文件名沿用学期名，但把文件系统不允许的字符换成下划线。
             val safeName = result.first.replace(Regex("""[\\/:*?"<>|]"""), "_")
@@ -571,25 +563,29 @@ fun WeekScreen(
         }
     }
 
-    LaunchedEffect(semester?.id, todayWeek, browsing.isCurrent) {
-        // 回看 / 预看别的课表时从第 1 周开始：「第几周」和「上次浏览到第几周」
-        // 都是当前课表的说法，套到另一张上只会落到一张旧课表的末几周。
-        if (!browsing.isCurrent) {
-            if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
-            return@LaunchedEffect
+    // 落到哪一周：换到另一张课表时，今天在它范围内就落到本周，否则从第 1 周开始——
+    // 「上次浏览到第几周」是上一张课表的说法，套到另一张上只会落到那张旧课表的末几周。
+    // 只有本次启动时恢复出来的那一张，才把上次的周次接着看。
+    var landedOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(semester?.id, todayWeek) {
+        val id = semester?.id ?: return@LaunchedEffect
+        val target = when {
+            todayWeek != null -> todayWeek
+            !landedOnce && id == vm.startupSelectedId -> vm.settings.first().lastViewedWeek
+            else -> 1
         }
-        // 一次性读回上次浏览的周次，不要把它变成订阅状态：它一变整页就重组。
-        val saved = vm.settings.first().lastViewedWeek
-        val target = (todayWeek ?: saved).coerceIn(1, totalWeeks) - 1
-        if (target != pagerState.currentPage) pagerState.scrollToPage(target)
+        landedOnce = true
+        val page = target.coerceIn(1, totalWeeks) - 1
+        if (page != pagerState.currentPage) pagerState.scrollToPage(page)
     }
     // 只在翻页停稳后记一次，连续切换只写最后一次：滑动过程中不写盘，避免拖慢动画。
-    // 只记当前课表的周次：回看旧课表时写进去，下次打开当前课表会莫名落到那一周。
-    LaunchedEffect(pagerState, browsing.isCurrent) {
+    // 只记「今天正在上的那张」的周次：看一张旧课表时写进去，下次启动会把它当成
+    // 当前课表的周次还原。
+    LaunchedEffect(pagerState, todayWeek) {
         snapshotFlow { pagerState.settledPage }
             .drop(1)
             .collectLatest { page ->
-                if (!browsing.isCurrent) return@collectLatest
+                if (todayWeek == null) return@collectLatest
                 delay(400)
                 vm.setLastViewedWeek(page + 1)
             }
@@ -682,36 +678,42 @@ fun WeekScreen(
             // 不值得为这种边角情况单独弹一句提示。
             val week = selectedWeekState.value
             val data = weekCoursesMap[week]
-            val bitmap = renderWeekImage(
-                spec = WeekImageSpec(
-                    week = week,
-                    monday = weekOneMonday.plusWeeks((week - 1).toLong()),
-                    today = today,
-                    semesterName = shown.name,
-                    coursesByDay = data?.byDay.orEmpty(),
-                    toneMap = exportToneMap,
-                    periodTimes = periodTimes,
-                    periodCount = periodCount,
-                ),
-                styles = imageStyles,
-                look = weekLook,
-                fontResolver = fontResolver,
-            )
-            val fileName = weekImageFileName(shown.name, week)
-            glassSheet?.show { close ->
-                WeekImageSheet(
-                    bitmap = bitmap,
-                    week = week,
-                    fileName = fileName,
-                    onClose = close,
-                    onSave = { name ->
-                        withContext(Dispatchers.IO) {
-                            runCatching { saveWeekImage(context, bitmap, name) }
-                                .getOrDefault(false)
-                        }
-                    },
-                    onSaveFailed = { vm.postMessage("保存失败，请重试") },
-                )
+            // 位图在 Default 线程现画：1080 宽、两千多像素高，加上文字测量和整张网格重画，
+            // 放在点击回调里会白卡一帧。画完再弹面板，这期间菜单已经收起。
+            scope.launch {
+                val bitmap = withContext(Dispatchers.Default) {
+                    renderWeekImage(
+                        spec = WeekImageSpec(
+                            week = week,
+                            monday = weekOneMonday.plusWeeks((week - 1).toLong()),
+                            today = today,
+                            semesterName = shown.name,
+                            coursesByDay = data?.byDay.orEmpty(),
+                            toneMap = exportToneMap,
+                            periodTimes = periodTimes,
+                            periodCount = periodCount,
+                        ),
+                        styles = imageStyles,
+                        look = weekLook,
+                        fontResolver = fontResolver,
+                    )
+                }
+                val fileName = weekImageFileName(shown.name, week)
+                glassSheet?.show { close ->
+                    WeekImageSheet(
+                        bitmap = bitmap,
+                        week = week,
+                        fileName = fileName,
+                        onClose = close,
+                        onSave = { name ->
+                            withContext(Dispatchers.IO) {
+                                runCatching { saveWeekImage(context, bitmap, name) }
+                                    .getOrDefault(false)
+                            }
+                        },
+                        onSaveFailed = { vm.postMessage("保存失败，请重试") },
+                    )
+                }
             }
         }
     }
@@ -807,7 +809,7 @@ fun WeekScreen(
                             highlight = moreHighlight,
                         ) {
                             Icon(
-                                Icons.Filled.MoreVert,
+                                AppIcons.DotsVertical,
                                 contentDescription = "更多操作",
                                 tint = InteractionInk,
                                 modifier = Modifier.size(RoundButtonIconSize),
@@ -820,6 +822,8 @@ fun WeekScreen(
                             // 菜单只负责「把课表拿出去」：保存为图片 / 导出为 JSON（从高频到低频）。
                             AnimatedPopupMenu(
                                 items = listOf(
+                                    // 改课 / 删课的主入口：从整页课程列表进，不再只能在格子里摸。
+                                    PopupMenuItem("课程管理") { onOpenCourseManage() },
                                     PopupMenuItem("保存为图片") { openWeekImage() },
                                     PopupMenuItem("导出为 JSON") { exportScheduleJson() },
                                 ),
@@ -841,7 +845,7 @@ fun WeekScreen(
                         highlight = importHighlight,
                     ) {
                         Icon(
-                            Icons.Filled.Add,
+                            AppIcons.Plus,
                             contentDescription = "导入课表",
                             tint = InteractionInk,
                             modifier = Modifier.size(RoundButtonIconSize),
@@ -856,8 +860,9 @@ fun WeekScreen(
                                 // 手动添课用于补单节课；JSON 导入是换机/别人给备份时的备选。
                                 add(PopupMenuItem("教务导课") { onOpenSchoolImport() })
                                 // 一张课表都没有时「手动添课」无处落课：这一项直接不出现，
-                                // 比点进去再弹一句「还没有课表」干净。
-                                if (semester != null) {
+                                // 比点进去再弹一句「还没有课表」干净。有课表但还没选中时
+                                // 仍然给入口，点进去会先带用户去课表管理挑一张。
+                                if (semester != null || semesters.orEmpty().isNotEmpty()) {
                                     add(PopupMenuItem("手动添课") { onOpenAddCourse() })
                                 }
                                 add(PopupMenuItem("JSON 导入") { onImportJson() })
@@ -1006,8 +1011,8 @@ fun WeekScreen(
                                         )
                                     }
 
-                                    // 还没有学期：周次无从算起，整张表是空的。
-                                    // 顶栏已经写了「课表 / 还没有创建」，这里说的是另一件事——
+                                    // 还没有选中课表：周次无从算起，整张表是空的。
+                                    // 顶栏已经写了「课表 / 还没有选择」，这里说的是另一件事——
                                     // 这张空表本身没有内容，位置跟着课表一起滚走。
                                     // 样式直接复用「本周没有课」那套日历线稿，两句话是同一类注解。
                                     if (semester == null) {
@@ -1015,7 +1020,13 @@ fun WeekScreen(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = CELL_HEIGHT * 2),
-                                            text = "还没有课表",
+                                            // 一张课表都没有 vs 有课表但还没选：两种空态的说法不同，
+                                            // 后者不该说自己「没有课表」。
+                                            text = if (semesters.orEmpty().isEmpty()) {
+                                                "还没有课表"
+                                            } else {
+                                                "还没有选择课表"
+                                            },
                                         )
                                     }
                                 }
@@ -1078,14 +1089,9 @@ fun WeekScreen(
         // 教室 / 老师只讲「这一周真上」的那几行：一周一换地点、换老师的课，
         // 别的周次的教室不该出现在本周的卡片上（关了「显示非本周课程」更是如此）。
         currentWeekIds = selectedWeekIds,
-        // 先关掉卡片再跳课程详情页：卡片是独立窗口，不关会盖在详情页上。
-        // 删除在详情页里做：整门课删、单个时段删都在那里，卡片只看不删。
-        onEdit = { course ->
-            selectedCourses = emptyList()
-            selectedOtherWeekIds = emptySet()
-            selectedWeekIds = emptySet()
-            onEditCourse(course)
-        },
+        // 卡片只讲点开时那一周：周次写这一页的页码，不写整门课的周次区间。
+        week = selectedWeekState.value,
+        // 卡片只读：改课 / 删课都在「课程管理」里做，这里只把这一周的样子讲清楚。
     ) {
         selectedCourses = emptyList()
         selectedOtherWeekIds = emptySet()
@@ -1100,7 +1106,7 @@ fun WeekScreen(
  * 屏幕内只看到左半边的圆角和文字。这样整颗按钮贴着右边缘，右手拇指从边上滑进来
  * 第一个碰到的就是它，不用刻意往屏幕中间够。
  *
- * 可见宽度 = 宽度 - overhang = 96dp，装得下「回到本周」四个 14sp 字 + 左右各 12dp 留白。
+ * 可见宽度 = 宽度 - overhang = 104dp，装得下「图标 + 回到本周」四个 14sp 字 + 左右各 12dp 留白。
  * 再大就占掉太多课表，且显得像枚主按钮——它只在离开本周时出现，是低频的回退操作。
  *
  * 翻进 / 翻出本周时从屏幕右缘滑进 / 滑出（见下方 slide）。胶囊本身保持组合，
@@ -1163,6 +1169,27 @@ private fun BackToWeekPill(
         // 字号收回到 labelLarge(14sp)：离手近的回退胶囊，16sp 显得太抢眼。
         textStyle = MaterialTheme.typography.labelLarge,
         textPadding = PaddingValues(horizontal = 12.dp),
+        // 图标在文字前：环形箭头（重置 / 回到的意思），比日历更像「跳回本周」这个动作。
+        content = { tint ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Refresh,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "回到本周",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tint,
+                    maxLines = 1,
+                )
+            }
+        },
     )
 }
 
@@ -1180,7 +1207,7 @@ private fun BackToWeekPill(
  * 滚动超过 16dp 时表头就已经顶到文字下沿了。
  *
  * 没有学期时课表照样画（一周预览，见 [WeekScreen] 的 totalWeeks），但没有周次可言：
- * 标题改显「课表 / 还没有创建」，结构与「第 X 周 / 课表名」完全同构。
+ * 标题改显「课表 / 还没有选择」，结构与「第 X 周 / 课表名」完全同构。
  * 早先这里整块留空，靠网格中央那行「还没有课表」解释状态；用户反馈「左上角没有字
  * 感觉很空」——顶栏少一块字，整页像没加载完。现在空态提示分两层：
  * 顶栏说「哪一页、什么情况」，网格里那行仍是空表的注解，两句措辞不同，不算重复。
@@ -1196,7 +1223,7 @@ private fun WeekTitle(
     // 有学期但开学日未知（导课没拿到校历）：不显示「第 X 周」，改显一行小字说明。
     showMissingStartDate: Boolean = false,
     // 一张课表都没有：顶栏不能整块空着（用户反馈「左上角没有字感觉很空」）。
-    // 显示「课表 / 还没有创建」，主副两行与有课表时的结构一致。
+    // 显示「课表 / 还没有选择」，主副两行与有课表时的结构一致。
     showNoSemester: Boolean = false,
     // 为 null 表示还没有学期：不可点、无标记；非 null 时点文字/三角都开周次面板。
     onClick: (() -> Unit)? = null,
@@ -1212,9 +1239,9 @@ private fun WeekTitle(
     // 读 LocalDarkTheme 而不是 isSystemInDarkTheme()：后者的 LocalConfiguration
     // 在本 App 里不会随系统 uiMode 更新（见 MainActivity.systemDark）。
     //
-    // 两个颜色提到分支外面：三种标题形态（第 X 周 / 开学日未设置 / 还没有创建）
+    // 两个颜色提到分支外面：三种标题形态（第 X 周 / 开学日未设置 / 还没有选择）
     // 共用同一对结果，任何一行字滑进灰幕都要一起翻色。之前只写在「第 X 周」分支里，
-    // 空课表的「课表 / 还没有创建」和「开学日未设置」滚起来还是黑字（用户指出）。
+    // 空课表的「课表 / 还没有选择」和「开学日未设置」滚起来还是黑字（用户指出）。
     val dark = LocalDarkTheme.current
     val titleColor by animateColorAsState(
         targetValue = if (overTimetable && !dark) OnInteractionInk else InteractionInk,
@@ -1252,7 +1279,7 @@ private fun WeekTitle(
                     // 倒三角是「下拉选择器」的标记（不是全 App 通用的折角箭头）：
                     // 跟文字同色，反白时一起变白，点它和点文字是同一个动作。
                     Icon(
-                        imageVector = Icons.Filled.ArrowDropDown,
+                        imageVector = AppIcons.CaretDown,
                         contentDescription = "选择周次",
                         tint = titleColor,
                         modifier = Modifier
@@ -1284,7 +1311,7 @@ private fun WeekTitle(
             // 一张课表都没有：给页面名 + 一句状态，占据左上角那两块本会空着的高度。
             //
             // 不写「还没有课表」——网格中央那行小字已经是它，同一句话出现两次很明显。
-            // 主标题用「课表」：这一行原本是「第 X 周」的位置，读作「课表：还没有创建」，
+            // 主标题用「课表」：这一行原本是「第 X 周」的位置，读作「课表：还没有选择」，
             // 与「第 14 周：2026-2027 第 1 学期」是同一种句式。
             //
             // 颜色与「第 X 周」共用 titleColor / subtitleColor，滚动时一起反白：
@@ -1297,7 +1324,7 @@ private fun WeekTitle(
                 color = titleColor,
             )
             Text(
-                text = "还没有创建",
+                text = "还没有选择",
                 style = MaterialTheme.typography.bodySmall,
                 color = subtitleColor,
                 maxLines = 1,

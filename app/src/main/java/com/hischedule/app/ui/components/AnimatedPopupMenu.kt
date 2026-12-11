@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,6 +46,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.MenuOverlayFill
@@ -458,7 +457,7 @@ private fun PopupMenuRow(item: PopupMenuItem, rowHeight: Dp) {
             // 勾选标记用全局区别色 Accent：它是「已选中」的意思，和开关的「已开启」同义，
             // 都用同一管颜色，用户不用学第二套语义。其余文字仍是黑，勾只是旁注。
             Icon(
-                Icons.Filled.Check,
+                AppIcons.Check,
                 contentDescription = null,
                 tint = Accent,
                 modifier = Modifier.size(20.dp),
