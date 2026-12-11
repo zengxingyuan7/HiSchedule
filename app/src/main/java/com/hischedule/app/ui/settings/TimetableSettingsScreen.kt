@@ -19,12 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.DurationSheet
 import com.hischedule.app.ui.components.GlassSheet
@@ -85,9 +80,9 @@ private data class PeriodGroup(
 
 /** 上午=日出、下午=当顶的太阳、晚上=月亮，比「早/午/晚」两个字更好认。 */
 private val PERIOD_GROUPS = listOf(
-    PeriodGroup("上午课程节数", 0, Icons.Outlined.WbTwilight),
-    PeriodGroup("下午课程节数", 1, Icons.Outlined.WbSunny),
-    PeriodGroup("晚上课程节数", 2, Icons.Outlined.DarkMode),
+    PeriodGroup("上午课程节数", 0, AppIcons.Sunrise),
+    PeriodGroup("下午课程节数", 1, AppIcons.Sun),
+    PeriodGroup("晚上课程节数", 2, AppIcons.Moon),
 )
 
 /**
@@ -207,7 +202,7 @@ fun TimetableSettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     val count = groupSizes[group.index]
-                    CircleIconButton(Icons.Filled.Remove, "减少") {
+                    CircleIconButton(AppIcons.Minus, "减少") {
                         // 删的永远是这一组的最后一节：先把这一行交给「影子行」去塌陷，
                         // 数据这边立刻更新——剩下的行不用等动画播完才重排。
                         val last = groupIndices(groupSizes, group.index).lastOrNull()
@@ -237,7 +232,7 @@ fun TimetableSettingsScreen(
                         )
                     }
                     Spacer(Modifier.width(14.dp))
-                    CircleIconButton(Icons.Filled.Add, "增加") {
+                    CircleIconButton(AppIcons.Plus, "增加") {
                         val result = addToGroup(periods, groupSizes, group.index, classMinutes, breakMinutes)
                         periods = result.first
                         groupSizes = result.second

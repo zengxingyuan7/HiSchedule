@@ -5,11 +5,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.School
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.settings.SettingsCard
@@ -62,7 +61,7 @@ fun SchoolPickerScreen(
                     title = school.name,
                     subtitle = school.subtitle,
                     tags = school.tags,
-                    icon = Icons.Outlined.School,
+                    icon = AppIcons.School,
                     onClick = { onPickSchool(school) },
                 )
             }

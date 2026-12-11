@@ -185,6 +185,6 @@ private fun DailyReminderSheet(
     )
 }
 
-/** 每日提醒的当前值：只显示时刻，语义固定是「提醒明天」。 */
-private fun dailyTimeLabel(time: LocalTime): String = "每天 ${time.format(TIME_FORMAT)}"
+/** 每日提醒的当前值：选项里也用「每日」，不用「每天」。 */
+private fun dailyTimeLabel(time: LocalTime): String = "每日 ${time.format(TIME_FORMAT)}"
 

@@ -14,9 +14,10 @@ import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.ScheduleJsonException
 import com.hischedule.app.domain.parseScheduleJson
 import com.hischedule.app.domain.planCourseMerge
+import com.hischedule.app.domain.reminderSemesterFor
 import com.hischedule.app.domain.scheduleToJson
+import com.hischedule.app.domain.semesterCoveringToday
 import com.hischedule.app.scraper.JwTermSync
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,21 +28,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
-
-/**
- * 课表页此刻该画哪一张课表，以及它是不是「当前课表」。
- *
- * [isCurrent] 为 false 表示用户只是回看/预看别的学期：这时候提醒、「我的」页里
- * 的开学日与周数都仍然跟着真正的当前课表走，不该被这次浏览带偏。
- */
-data class BrowsingState(
-    val semester: Semester?,
-    val isCurrent: Boolean,
-)
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
@@ -57,6 +46,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private val _dataReady = MutableStateFlow(false)
     val dataReady: StateFlow<Boolean> = _dataReady.asStateFlow()
 
+    /**
+     * 本次进程启动时恢复出来的「当前课表」id。
+     *
+     * 课表页只在它身上还原「上次浏览到第几周」；用户后来自己切到别的课表时一律
+     * 从那张自己的位置开始（今天在范围内就是本周，否则第 1 周）。
+     */
+    var startupSelectedId: String? = null
+        private set
+
     init {
         // 首次打开什么都不建：没有学期就停在空态，由用户自己导课或新建课表。
         //
@@ -66,19 +64,19 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch {
             try {
                 val list = repo.semesters.first()
-                // 先恢复上次「正在看」的那张（存的是 id，退出软件也不会掉），
-                // 再把它第一帧要用的课程读一次——课表页第一帧就停在用户上次看的那张上，
-                // 不会先画当前课表再跳过去。
-                val prefs = repo.userSettings.first()
-                val savedBrowsing = prefs.browsingSemesterId
-                if (savedBrowsing != null && list.none { it.id == savedBrowsing }) {
-                    // 那张已经被删了：清掉记录，回到跟随当前课表。
-                    repo.setBrowsingSemester(null)
-                } else {
-                    browsingSemesterId.value = savedBrowsing
+                // 旧版把「正在看」和「当前」分开存，先迁移成一个「当前」，再恢复它。
+                // 迁移在设置流首次发射之前完成，界面不会先画一张再跳过去。
+                val migrated = repo.migrateSelection(list.map { it.id }.toSet())
+                val saved = migrated ?: repo.userSettings.first().selectedSemesterId
+                val valid = saved?.takeIf { id -> list.any { it.id == id } }
+                if (saved != null && valid == null) {
+                    // 那张已经被删了：清掉记录，停在空态等用户重新选。
+                    repo.setSelectedSemester(null)
                 }
-                val semester = list.find { it.id == savedBrowsing } ?: pickCurrent(list, LocalDate.now())
-                if (semester != null) repo.courses(semester.id).first()
+                selectedSemesterId.value = valid
+                startupSelectedId = valid
+                // 先把它第一帧要用的课程读一次：课表页第一帧就停在用户选的那张上。
+                if (valid != null) repo.courses(valid).first()
             } finally {
                 // 哪怕中途抛错或被取消也要放行：宁可先画一张空表，
                 // 也不能让课表页一直停在白屏上。
@@ -107,7 +105,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     )
 
     /**
-     * 当前课表的「今天」：跨天后当前课表要跟着翻页（下学期开学那天自动接管），
+     * 「今天」：跨天后提醒要跟着换到下一张正在上的课表、表头的日期与今天高亮也要重算，
      * 所以日期本身得是个会变的源，而不是某个回调里读一次的 LocalDate.now()。
      *
      * 前台每分钟对一次表，日期没变就不发新值（不会引起任何重组）；
@@ -116,82 +114,49 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private val today = MutableStateFlow(LocalDate.now())
 
     /**
-     * 当前课表：**全自动判定**，不依赖用户在哪儿点过什么。
+     * 用户选中的「当前课表」id：课表页、「我的」页、加课都按它走，没有别的口径。
      *
-     * 口径见 [pickCurrent]：今天正好落在它「开学日 ~ 开学日 + 教学周数」这段范围里的那张。
-     * 学期一过就自然轮到下一张，不用用户手动切换，也不需要在建课表/导入时写一个「当前」值。
+     * 只存在内存里的这一份负责让「点一下立刻换」，同时落盘（`current_semester_id`），
+     * 退出软件再打开还是这张。null 表示还没选过、或者把选中的那张删了——这时页面停在
+     * 空态，等用户自己选一张，不替他按日期猜一张。
      */
-    val currentSemester: Flow<Semester?> = combine(semesters, today) { list, day ->
-        list?.let { pickCurrent(it, day) }
-    }
+    private val selectedSemesterId = MutableStateFlow<String?>(null)
+
+    /** 当前课表：用户选的那张；id 指向的学期被删掉时是 null。 */
+    val selectedSemester: StateFlow<Semester?> = combine(semesters, selectedSemesterId) { list, id ->
+        list?.firstOrNull { it.id == id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /**
-     * 正在浏览的课表 id：只存在内存里，默认 null（= 跟随当前课表）。
+     * 课前提醒跟着哪张课表：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
      *
-     * 以前「当前课表」和「正在看的课表」是同一个状态：想回看上学期，就得把它切成当前，
-     * 而课前提醒跟着当前课表重排——回看一次，本学期的闹钟就被整套清掉了，还没有任何提示。
-     * 拆开之后：
-     * - 课表管理里点一行只改这里，不动当前课表、不触发闹钟重排；
-     * - 当前课表全自动判定（见 [currentSemester]），跨天/开学时自己翻页，不经过这里；
-     * - 存在 DataStore 里（`browsingSemesterId`）：用户点过哪张就记住哪张，
-     *   退出软件、被系统杀掉再打开，课表页仍停在他看的那张，而不是跳回当前课表。
+     * 见 [reminderSemesterFor]。所以「当前」只剩用户自己点的意思，换一张旧课表
+     * 也不会把本学期的闹钟换掉——旧学期今天早就不在范围内。
      */
-    private val browsingSemesterId = MutableStateFlow<String?>(null)
+    val reminderSemester: StateFlow<Semester?> =
+        combine(semesters, today, selectedSemesterId) { list, day, id ->
+            list?.reminderSemesterFor(id, day)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    /** 切到某张课表「只是查看」：内存里立刻生效，同时落盘，退出软件也不掉。 */
-    private fun setBrowsing(id: String?) {
-        browsingSemesterId.value = id
-        viewModelScope.launch { repo.setBrowsingSemester(id) }
+    /** 切换「当前课表」：内存里立刻生效，同时落盘，退出软件也不掉。 */
+    fun selectSemester(id: String) {
+        selectedSemesterId.value = id
+        viewModelScope.launch { repo.setSelectedSemester(id) }
     }
 
-    /**
-     * 导入之后课表页切到哪张：优先当前课表（今天正在上的那张）；
-     * 今天没有课表在上的话，切到刚导入的这张——用户刚导完，想看的就是它，
-     * 它只是「查看中」，不会被标成当前、也不给它排提醒。
-     */
-    private suspend fun browseAfterImport(fallbackId: String) {
-        val list = repo.semesters.first()
-        setBrowsing(pickCurrent(list)?.id ?: fallbackId)
+    /** 清掉选择：只剩「选中的那张被删了」这一种情况，页面回到空态。 */
+    private fun clearSelection() {
+        selectedSemesterId.value = null
+        viewModelScope.launch { repo.setSelectedSemester(null) }
     }
 
-    /**
-     * 课表页要画的那张课表 + 它是不是当前课表。
-     *
-     * 浏览 id 指向的学期被删掉时自动落回当前课表，不会停在已经不存在的学期上。
-     * 用户点过某张之后，当前课表随时间自动翻页也不会把课表页拽走——除非他又回到「跟随当前」
-     * （浏览 id 为 null 的初始状态）。
-     *
-     * 今天没有任何课表在上的时候 `current` 是 null（见 [pickCurrent]），这时页面不能跟着空：
-     * 退到「最近的一张」给人看，它只算**查看中**，不会被标成当前、也不给它排提醒。
-     */
-    val browsing: Flow<BrowsingState> = combine(semesters, today, browsingSemesterId) { list, day, browseId ->
-        val current = list?.let { pickCurrent(it, day) }
-        val shown = list?.find { it.id == browseId }
-            ?: current
-            ?: list?.maxByOrNull { it.startDate ?: LocalDate.MIN }
-        BrowsingState(shown, shown != null && shown.id == current?.id)
-    }
-
-    /**
-     * 问候语的「数据就绪」信号：设置与学期的首条真实数据到齐（有学期时还会等
-     * 第一份课程列表）。刚启动的头几百毫秒里这些还在从库里读，算出来的问候语
-     * 是时段问候（早上好），数据到位后变成「上课中」就得删掉重打，看起来像
-     * 两句话在打架。问候语等它变 true 再开口，第一句就是最终答案。
-     */
-    val greetingReady: Flow<Boolean> = combine(repo.semesters, today) { list, day ->
-        val semester = pickCurrent(list, day)
-        if (semester != null) repo.courses(semester.id).first()
-        true
-    }
-
-    /** 当前课表的课程：课前提醒、「我的」页里跟课表相关的统计都按它算。 */
-    val currentCourses = currentSemester.flatMapLatest { semester ->
+    /** 当前课表的课程：课表页、加课/改课、「我的」页都按它画。 */
+    val selectedCourses = selectedSemester.flatMapLatest { semester ->
         if (semester == null) flowOf(emptyList()) else repo.courses(semester.id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 正在浏览的那张课表的课程：课表页、添加/修改课程都按它画。 */
-    val browsingCourses = browsing.flatMapLatest { state ->
-        val semester = state.semester
+    /** 提醒用的课程：和 [reminderSemester] 同一张课表。 */
+    val reminderCourses = reminderSemester.flatMapLatest { semester ->
         if (semester == null) flowOf(emptyList()) else repo.courses(semester.id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -224,36 +189,24 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch {
             val id = "$startDate-$name"
             repo.ensureSemester(Semester(id, name, startDate, totalWeeks))
-            // 课表页切到刚建的这张：用户刚建完，想看的就是它。
-            // 新建成功本身不用再提示：列表里立刻多出一行、标着「查看中」，
-            // 当前课表有没有换过去也写在那两行角标上，用户看得见。
-            setBrowsing(id)
+            // 刚建完就把它设为当前：用户想看的就是它。
+            // 新建成功本身不用再提示：列表里立刻多出一行、标着「当前」，课表页也跟着换了。
+            selectSemester(id)
         }
-    }
-
-    /**
-     * 切换「正在看的课表」：只改浏览，不动当前课表，也不触发提醒重排。
-     *
-     * 课表管理里点一行走这里——回看旧学期是纯查看，不该把本学期的闹钟一起换掉。
-     * 记录会落盘：退出软件再打开，课表页仍停在这张。
-     */
-    fun browseSemester(id: String) {
-        setBrowsing(id)
     }
 
     /**
      * 删学期（课表管理里多选之后一次删掉若干张）。
      *
-     * 删除前已经弹过确认框、删完列表立刻重排，「当前」角标也会自己挪——不再另发提示。
+     * 删除前已经弹过确认框、删完列表立刻重排。选中的那张被删掉时清空选择：
+     * 课表页回到空态，由用户重新挑一张，不再替他自动落到别的课表上。
      */
     fun deleteSemesters(ids: List<String>) {
         if (ids.isEmpty()) return
         val targets = ids.toSet()
         viewModelScope.launch {
             targets.forEach { repo.deleteSemester(it) }
-            // 正在看的那张被删掉了：落回（可能刚换过的）当前课表，
-            // 别让浏览 id 悬在一个已经不存在的学期上。
-            if (browsingSemesterId.value in targets) setBrowsing(null)
+            if (selectedSemesterId.value in targets) clearSelection()
         }
     }
 
@@ -284,8 +237,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 repo.ensureSemester(target)
                 // 对账，不清空：手动添的课不在教务里，清掉就是删用户的数据。
                 val plan = repo.mergeCourses(target.id, list.map { it.copy(semesterId = target.id) })
-                // 当前课表由自动判定负责（见 pickCurrent）；这里只决定课表页切到哪张。
-                browseAfterImport(target.id)
+                // 刚导进来的这张就是用户此刻想看的：直接设为当前。
+                selectSemester(target.id)
                 mergeSummary(
                     added = plan.added,
                     updated = plan.updated,
@@ -331,7 +284,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 2. 开学日以**校历**为准（[JwTermSync.Bundle.weekOne]），拿不到就留空（未知），
      *    不再拿「9 月 1 日 / 次年 2 月 1 日」的占位值顶上。
      *
-     * 导入后切到哪张课表由 [pickCurrent] 统一决定，三个导入口同一条规则。
+     * 导入完切到其中「今天正在上」的那张；都不在今天范围内就切到最后导入的一张。
      *
      * 开学日为什么要覆盖：旧代码按「9 月 1 日 / 次年 2 月 1 日」占位，而广海实测
      * 2025-2026 第 2 学期第 1 周是 2026-03-02，占位值整整差一个月，历史学期的
@@ -374,8 +327,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     removed += plan.removed
                     targets += target
                 }
-                // 当前课表由自动判定负责（见 pickCurrent）；这里只决定课表页切到哪张。
-                targets.lastOrNull()?.let { browseAfterImport(it.id) }
+                // 批量导入落完，切到其中「今天正在上」的那张；都不在今天范围内就切到最后导入的一张。
+                targets.let { list ->
+                    (list.semesterCoveringToday() ?: list.lastOrNull())?.let { selectSemester(it.id) }
+                }
                 mergeSummary(added = added, updated = updated, removed = removed)
                     ?.let { "${items.size} 个学期 · $it" }
                     ?: "已是最新"
@@ -387,44 +342,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 onDone(false)
             }
         }
-    }
-
-    /**
-     * 「当前课表」落到哪一张——全 App 唯一一条规则。
-     *
-     * 引入课表的三条路（单学期导入、批量导入、JSON 导入）、新建课表、以及删掉当前课表
-     * 之后的兜底，全部调用这里；课表页点一行只改「正在看」，不经过这里。
-     *
-     * 口径：**今天必须落在某张课表的日期范围内**，那张才是当前课表。
-     * 范围 = 开学日 ~ 开学日 +（教学周数 × 7 天）的前一天，也就是这张课表**正在上**的那几周。
-     * 只比「开学日离今天近不近」是不够的：上完的旧学期只要日期离得近就会一直压着不放；
-     * 反过来，新建一张往年的课表也不该自动变成「当前」——它只是在被查看。
-     *
-     * 没有一张覆盖今天（假期、或者库里只有别的学年）时返回 **null：此时没有当前课表**。
-     * 不拿「下一张要开学的」「最后结束的」来顶替：那种学期并不在今天上课，
-     * 挂上去等于让提醒替一个没在上的学期响，界面上也会把一张往年课表标成「当前」。
-     * 课表页仍然显示用户正在看的那张（标「查看中」），只是提醒不排。
-     *
-     * 唯一的兜底：全库一张带开学日的都没有（导课没取到校历）时，没日期可判，
-     * 退回第一张——否则「有学期却一张都画不出来」比选错更糟。
-     *
-     * 为什么看全库而不是只看这次导入的：导入 2023 年的旧课表不该把当前课表从本学期
-     * 拽走——提醒会跟着跑到一张早就结束的课表上，用户看到的就是「提醒全没了」。
-     * 反过来，导的就是本学期时，今天本来就落在它的范围内，照样会切过去。
-     */
-    private fun pickCurrent(list: List<Semester>, today: LocalDate = LocalDate.now()): Semester? {
-        // 开学日 -> 这张课表覆盖的最后一天（第 totalWeeks 周的周日那一侧）。
-        val dated = list.mapNotNull { s ->
-            s.startDate?.let { start ->
-                Triple(s, start, start.plusWeeks(s.totalWeeks.toLong()).minusDays(1))
-            }
-        }
-        dated
-            .filter { (_, start, end) -> !today.isBefore(start) && !today.isAfter(end) }
-            .maxByOrNull { it.second }
-            ?.let { return it.first }
-        // 今天不在任何一张的范围里：没有当前课表。
-        return if (dated.isEmpty()) list.firstOrNull() else null
     }
 
     /**
@@ -456,14 +373,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             .maxOrNull() ?: 0
 
     /**
-     * 把**正在浏览的**课表连同全部课程序列化成 JSON（分享/导出用）。
-     * 返回 (学期名, JSON 文本)；还没有学期时返回 null，由调用方提示。
+     * 把**当前课表**连同全部课程序列化成 JSON（分享/导出用）。
+     * 返回 (学期名, JSON 文本)；还没有课表时返回 null，由调用方提示。
      *
-     * 导的是屏幕上那一张：回看旧学期时点「导出」，导出的就该是旧学期，
-     * 而不是另一张看不见的当前课表。
+     * 导的是用户选中的那张：他正看着哪张课表，导出的就是哪张。
      */
-    suspend fun exportBrowsingJson(): Pair<String, String>? {
-        val semester = browsing.first().semester ?: return null
+    suspend fun exportSelectedJson(): Pair<String, String>? {
+        val semester = selectedSemester.value ?: return null
         val courses = repo.courses(semester.id).first()
         return semester.name to scheduleToJson(semester, courses)
     }
@@ -473,8 +389,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 开学日以文件为准（文件里没有就留未知），教学周数取「现有与文件中较大者」，
      * 再按课程排到的最晚周撑开，避免导入漏课。
      *
-     * 导入后切到哪张课表由 [pickCurrent] 统一决定，和两个教务导入口
-     * 同一条规则：导一份几年前的文件不该把当前课表（以及提醒）一起拽走。
+     * 导入的这张直接设为当前：用户刚导完，想看的就是它。提醒是否跟着它走另算——
+     * 只有它今天还在学期范围内才排提醒（见 [reminderSemesterFor]）。
      *
      * 身份判定和教务导入共用 [sameTerm]：教务侧有 `jwTermKey` 时按它认，没有才退回
      * 规范化的学期名。两条导入通路各写一套规则，同一个学期迟早会在库里变成两条。
@@ -500,9 +416,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     )
                     repo.ensureSemester(target)
                     repo.replaceCourses(id, imported.courses.map { it.copy(semesterId = id) })
-                    // 当前课表由自动判定负责（见 pickCurrent）；这里只决定课表页切到哪张。
-                    browseAfterImport(target.id)
-                    target.name to imported.courses.size
+                    // 导入的这张设为当前：用户刚导完，想看的就是它。
+                    selectSemester(target.id)
+                    // 按课名去重再数：库里的行是「时段」，12 门课可能排 28 段，
+                    // 直接数行数会报成「已导入 28 门」。
+                    target.name to imported.courses.distinctBy { it.name }.size
                 }
                 .onSuccess { (_, count) ->
                     MessageCenter.post("已导入 $count 门")
@@ -563,33 +481,51 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         }
     }
 
-    /** 一次加多段上课时间的同一门课。 */
+    /**
+     * 手动添课：一次加多段上课时间。
+     *
+     * 同名就是**同一门课**（数据层一门课是「同名多行」，一行一段时间）。所以这里不是
+     * 一股脑插进去：同名课已经在课表里时，新时段并进那门课——颜色、课程性质沿用已有的
+     * 那套，免得同一门课在课表里出现两种色；完全相同的一段（同一天、同节次、同周次）
+     * 直接跳过，不然课表里会多出一条和原来一模一样的记录。
+     */
     fun addCourses(courses: List<Course>) {
         if (courses.isEmpty()) return
         viewModelScope.launch {
             // 课程表有外键约束：semesterId 必须指向真实存在的学期。
             val semester = resolveTargetSemester() ?: return@launch
-            courses.forEach { repo.addCourse(it.copy(semesterId = semester.id)) }
+            val existingByName = repo.courses(semester.id).first().groupBy { it.name }
+            courses.forEach { incoming ->
+                val same = existingByName[incoming.name].orEmpty()
+                val merged = same.firstOrNull()?.let { origin ->
+                    incoming.copy(
+                        colorArgb = origin.colorArgb,
+                        nature = incoming.nature.ifBlank { origin.nature },
+                    )
+                } ?: incoming
+                val duplicate = same.any {
+                    it.dayOfWeek == merged.dayOfWeek &&
+                        it.startPeriod == merged.startPeriod &&
+                        it.endPeriod == merged.endPeriod &&
+                        it.weeksExpr.trim() == merged.weeksExpr.trim()
+                }
+                if (!duplicate) repo.addCourse(merged.copy(semesterId = semester.id))
+            }
         }
     }
 
     /**
-     * 找到课程该落进哪个学期：优先**正在浏览**的那张，其次当前学期，最后第一个学期。
+     * 找到课程该落进哪个学期：就是**用户选中的那张**，别的都不算。
      *
-     * 浏览优先：用户看着哪张课表就在哪张里加课（回看旧学期时补一条旧课，落进当前学期
-     * 会让人在眼前这张课表里找不到刚加的课）。
+     * （用户看着哪张课表就在哪张里加课；没选课表时页面也不会走到这里。）
      *
      * 一个学期都没有时**不再自动建**：宁可提示用户先建一张课表，也不要替他猜
      * 一个学年、猜一个开学日——那种学期看着像真的，周次却是错的，而且用户
      * 无从判断它从哪来。建学期只发生在用户建课表、导课（有校历）这两个口子。
      */
     private suspend fun resolveTargetSemester(): Semester? {
-        val list = repo.semesters.first()
-        browsingSemesterId.value?.let { browse ->
-            list.firstOrNull { it.id == browse }?.let { return it }
-        }
-        // 没有显式浏览目标时，落回全自动判定的当前课表（不再读设置里可能过期的 id）。
-        return pickCurrent(list)
+        val id = selectedSemesterId.value ?: return null
+        return repo.semesters.first().firstOrNull { it.id == id }
     }
 
     fun deleteCourse(course: Course) {
@@ -724,21 +660,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     }
 
     init {
-        // 跨天时刷新「今天」：当前课表跟着翻页（下学期开学那天自动接管），
-        // 表头的日期、今天高亮也都按它重算。定时器只做一次日期比较，不触发重组。
+        // 跨天时刷新「今天」：提醒要跟着换到下一张正在上的课表，表头的日期、
+        // 今天高亮也都按它重算。定时器只做一次日期比较，不触发重组。
         viewModelScope.launch {
             while (true) {
                 delay(60_000)
                 val now = LocalDate.now()
                 if (now != today.value) today.value = now
-            }
-        }
-        // 自动判定的结果写回设置：课前提醒、通知这些模块读的是 settings.currentSemesterId。
-        // 只在真的变了才写，避免 DataStore 无谓地发新值。
-        viewModelScope.launch {
-            currentSemester.collect { semester ->
-                val id = semester?.id
-                if (repo.userSettings.first().currentSemesterId != id) repo.setCurrentSemester(id)
             }
         }
     }

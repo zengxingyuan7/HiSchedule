@@ -24,14 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -61,10 +55,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.Course
+import com.hischedule.app.domain.CourseOrigin
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.WeekExpression
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.domain.findCourseConflicts
-import com.hischedule.app.ui.BrowsingState
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.GlassDock
@@ -103,7 +98,7 @@ import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.WarningInk
 import com.hischedule.app.ui.theme.courseColor
-import kotlinx.coroutines.delay
+
 
 private val DAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -164,18 +159,20 @@ private fun TimeSlot.label(): String {
  *
  * [editingId] 不为空时进入「课程详情」模式：同名课的全部时段都取出来逐段展示，
  * 字段预填，可删时段、可加时段、可删整门课；保存时按行 id 对齐更新 / 新增 / 删除。
+ *
+ * [allSlots] 为 true 时（从「课程管理」进来）表单里直接铺开整门课的全部时段，每段都能改；
+ * 从课表格子点进来仍然是只展开点中的那一段，其余时段折叠着原样带回。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddCourseScreen(
     vm: ScheduleViewModel,
     editingId: Long? = null,
+    allSlots: Boolean = false,
     onBack: () -> Unit,
 ) {
-    // 加课 / 改课都落在**正在浏览**的那张课表上：用户看着哪张就在这里改哪张，
-    // 回看旧学期时补一条旧课，不会悄悄写进另一张看不见的当前课表。
-    val browsing by vm.browsing.collectAsState(initial = BrowsingState(null, true))
-    val semester = browsing.semester
+    // 加课 / 改课都落在当前课表上：用户选中哪张，就在这里改哪张。
+    val semester by vm.selectedSemester.collectAsState()
     val settings by vm.settings.collectAsState()
     // 打开任何底部面板前先收键盘、清焦点：
     // - 键盘还开着时面板和输入法窗口同时做动画，页面每帧都在重排，非常卡；
@@ -190,7 +187,7 @@ fun AddCourseScreen(
     // 节次上限跟着当前作息表走：换了一套 12 节的作息，滚轮也能选到第 12 节。
     val periodCount = settings.periodTimes.size.coerceAtLeast(1)
 
-    val courses by vm.browsingCourses.collectAsState()
+    val courses by vm.selectedCourses.collectAsState()
     val editingCourse = remember(courses, editingId) {
         editingId?.let { id -> courses.firstOrNull { it.id == id } }
     }
@@ -206,11 +203,16 @@ fun AddCourseScreen(
 
     // 从详情卡进来时只编辑点中的那一段：其他时段不进表单，但保存时要原样带回，
     // 少带一段就等于静默删掉（saveCourseSlots 会清掉不在保留名单里的同名行）。
-    val focusIndex = remember(editingRows, editingId) {
-        editingRows.indexOfFirst { it.id == editingId }
+    // 从课程管理进来（[allSlots]）不聚焦任何一段，-1 表示「全部时段都铺在表单里」。
+    val focusIndex = remember(editingRows, editingId, allSlots) {
+        if (allSlots) -1 else editingRows.indexOfFirst { it.id == editingId }
     }
     val hiddenRows = remember(editingRows, focusIndex) {
-        editingRows.filterIndexed { index, _ -> index != focusIndex }
+        if (focusIndex < 0) {
+            emptyList()
+        } else {
+            editingRows.filterIndexed { index, _ -> index != focusIndex }
+        }
     }
 
     var name by remember(editingId) { mutableStateOf(editingCourse?.name.orEmpty()) }
@@ -289,8 +291,9 @@ fun AddCourseScreen(
         if (index in slotNumbers.indices) slotNumbers.removeAt(index)
         if (index in slotKeys.indices) slotKeys.removeAt(index)
         // 手动添课页时段号就是画面上的次序：删掉中间一段后，后面的编号要跟着往前接，
-        // 否则删 2 会留下「时段1 / 时段3」。修改页的编号代表整门课里的原始位置，不动。
-        if (editingCourse == null) {
+        // 否则删 2 会留下「时段1 / 时段3」。修改页的编号代表整门课里的原始位置，不动；
+        // 课程管理（全部时段铺开）也是照着画面数，跟着往前接。
+        if (editingCourse == null || allSlots) {
             for (i in slotNumbers.indices) slotNumbers[i] = i + 1
         }
         leavingSlot = -1
@@ -301,14 +304,11 @@ fun AddCourseScreen(
 
     // 课表里已经用过的地点 / 老师：出现次数多的排前面。点候选直接填进输入框，不用每次手打。
     // 候选只来自当前学期的课程：删掉某门课，它的地点和老师也就跟着消失。
-    val knownNames = remember(courses) { orderedValues(courses.map { it.name }) }
     val knownLocations = remember(courses) { orderedValues(courses.map { it.location }) }
     val knownTeachers = remember(courses) { orderedValues(courses.map { it.teacher }) }
     // 哪个时段的地点 / 老师候选展开了（同一时间只开一个，互斥）。
     var locationHintsFor by remember { mutableStateOf<Int?>(null) }
     var teacherHintsFor by remember { mutableStateOf<Int?>(null) }
-    // 课程名称的候选：名称是整张表单共用的，一个开关就够。
-    var showNameHints by remember { mutableStateOf(false) }
 
     // 哪个时段正在弹周数 / 节数选择面板（null = 没有面板）。
     // 周次 / 节次面板都由 AppRoot 的玻璃宿主来画（必须在页面录制层外面，见 GlassSheet.kt）。
@@ -322,6 +322,17 @@ fun AddCourseScreen(
         "删除「${name.trim().ifBlank { editingCourse?.name.orEmpty() }}」？"
 
     /**
+     * 删整门课的说明。教务来的课删了也可能被下次导入带回来——用户以为删干净了，
+     * 一同步又冒出来，所以这句必须提前说，不能只写「不可恢复」。
+     */
+    fun deleteCourseNote(): String =
+        if (editingCourse?.origin == CourseOrigin.JW) {
+            "所有上课时间会一并移除，且不可恢复。\n这门课来自教务，下次导入可能又出现。"
+        } else {
+            "所有上课时间会一并移除，且不可恢复。"
+        }
+
+    /**
      * 删整门课（**贴底面板**版）：只在底部胶囊那一处用。
      *
      * 行尾那颗「删除」虽然也是删整门课，但触发点在屏幕中部，走的是居中卡片
@@ -333,7 +344,7 @@ fun AddCourseScreen(
             title = deleteCourseTitle(),
             onConfirm = { vm.deleteCourseEntirely(course) { onBack() } },
         ) {
-            DialogNote("所有上课时间会一并移除，且不可恢复。")
+            DialogNote(deleteCourseNote())
         }
     }
 
@@ -385,8 +396,14 @@ fun AddCourseScreen(
         if (editingCourse != null) {
             // 修改模式：表单里只有被点中的那一段（或用户新加的段）。
             // 其他时段不展示、也不能丢：从库里原样带回，一起交给 ViewModel 对齐。
-            val edited = slots.map { s ->
-                editingCourse.copy(
+            val edited = slots.mapIndexed { index, s ->
+                // 每一段都用**它自己那一行**做基准：同名课的时段可能来自不同来源
+                // （教务同步 / 手动添加），id、颜色、备注都在各自行上；拿别的行 copy
+                // 会把它们一起写坏（整行覆盖，不是只改这六个字段）。
+                val base = slotIds.getOrNull(index)
+                    ?.let { rowId -> editingRows.firstOrNull { it.id == rowId } }
+                    ?: editingCourse
+                base.copy(
                     name = name.trim(),
                     teacher = s.teacher.trim(),
                     location = s.location.trim(),
@@ -433,6 +450,21 @@ fun AddCourseScreen(
         }
     }
 
+    /**
+     * 表单里加一段空白时段：添课页的「添加时段」和课程详情页右侧那颗「添加时段」都走这里。
+     *
+     * 新段只进表单，点「保存」才落库——课程详情页也一样，和这一页其他字段同一个生效时机。
+     */
+    fun appendSlot() {
+        closeIme()
+        slots.add(TimeSlot())
+        slotIds.add(null)
+        slotKeys.add(slotKeySource.next())
+        slotNumbers.add(maxOf(slotNumbers.maxOrNull() ?: 0, editingRows.size) + 1)
+        // 新加的是最后一段：让它从 0 高度撑开，上面的卡不会被顶得一顿。
+        enteringSlot = slots.lastIndex
+    }
+
     // imePadding 挂在整页最外层：键盘弹起时内容区被压缩，输入框才滚得上来
     // （TextField 的 bringIntoView 只认布局里真的变矮的区域）。
     //
@@ -451,47 +483,38 @@ fun AddCourseScreen(
         },
         // 与设置页子页同口径：顶栏下方定距 16dp 起排，返回键到第一张卡的距离一致。
         // 底部留白要给那颗浮层胶囊让位（胶囊 64 + 离底 18 + 手势条），和课表管理页的 160dp 同值。
-        // 两个状态都有一颗胶囊：添加页是「添加时段」，详情页是「删除课程」。
+        // 两个状态都是一颗或两颗玻璃胶囊：添加页是「添加时段」，详情页是「删除课程 + 添加时段」。
         contentPadding = PaddingValues(
             top = SettingsStyle.FirstCardGap,
             bottom = 160.dp,
         ),
         bottomBar = {
-            // 底部那颗胶囊按页面状态换内容，位置和尺寸都不动：
-            // - 添加课程页：「添加上课时段」不再跟在表单末尾——时段越加越多，按钮会被顶到
-            //   很远的地方，而「再加一段」恰恰常发生在填完上一段之后；
-            // - 课程详情页：「删除课程」原来是一根通栏横条、跟着表单一起滚，滚到哪看到哪，
-            //   和别的页面底部那颗胶囊也不是同一件东西。2026-12-09 用户要求复用「删除」
-            //   那一颗：同一颗窄胶囊（[DockPillWidth]）、同样钉在底部居中，只是内容色换危险红。
-            // 两态共用一颗 GlassDock 而不是两颗各播显隐：玻璃带自绘阴影，同位置两块玻璃叠着
-            // 交叉淡入会糊成一团（课表管理「新建 ↔ 删除」踩过）。
+            // 底部两态都用这颗玻璃，只是内容不同：
+            // - 添加课程页：一颗「添加时段」，钉在底部居中；
+            // - 课程详情页：「删除课程」在左、「添加时段」在右，同一行两颗——补齐一门课
+            //   剩下的上课时间正是这一页最常做的事，不该只能回列表重新加一门同名的课。
+            // 两种状态都只有一颗时共用同一位（玻璃带自绘阴影，同位置叠两块会糊成一团）；
+            // 详情页是两颗并排，各占一半宽度，不存在叠影。
             val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
             GlassDockSlot(modifier = Modifier.offset(y = imeBottom)) {
-                GlassDock(
-                    text = if (editingCourse == null) "添加时段" else "删除课程",
-                    icon = if (editingCourse == null) {
-                        Icons.Outlined.Add
-                    } else {
-                        Icons.Outlined.DeleteOutline
-                    },
-                    contentColor = if (editingCourse == null) InteractionInk else DangerSoftInk,
-                    modifier = Modifier.width(DockPillWidth),
-                    onClick = {
-                        if (editingCourse == null) {
-                            closeIme()
-                            slots.add(TimeSlot())
-                            slotIds.add(null)
-                            slotKeys.add(slotKeySource.next())
-                            slotNumbers.add(maxOf(slotNumbers.maxOrNull() ?: 0, editingRows.size) + 1)
-                            // 新加的是最后一段：让它从 0 高度撑开，上面的卡不会被顶得一顿。
-                            enteringSlot = slots.lastIndex
-                        } else {
-                            // 删除整门课仍然要走确认：所有时段一次清空，别让手滑直接删没。
-                            // 面板就从这颗胶囊的位置升起来，确认键仍在拇指区，删完直接退出这一页。
-                            confirmDeleteWholeCourseInSheet()
-                        }
-                    },
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (editingCourse != null) {
+                        GlassDock(
+                            text = "删除课程",
+                            icon = AppIcons.Trash,
+                            contentColor = DangerSoftInk,
+                            modifier = Modifier.width(DockPillWidth),
+                            onClick = { confirmDeleteWholeCourseInSheet() },
+                        )
+                    }
+                    GlassDock(
+                        text = "添加时段",
+                        icon = AppIcons.Plus,
+                        contentColor = InteractionInk,
+                        modifier = Modifier.width(DockPillWidth),
+                        onClick = { appendSlot() },
+                    )
+                }
             }
         },
     ) {
@@ -503,37 +526,14 @@ fun AddCourseScreen(
                 InlineTextField(
                     value = name,
                     onValueChange = { name = it },
-                    // 聚焦输入框（键盘弹起）就收起候选，和展开候选先收键盘互为反向。
-                    modifier = Modifier.weight(1f).onFocusChanged {
-                        if (it.isFocused) showNameHints = false
-                    },
-                )
-                HintArrow(expanded = showNameHints) {
-                    showNameHints = !showNameHints
-                    if (showNameHints) {
-                        // 展开已有课程候选就收键盘：用户点箭头是去选，不是继续打字。
-                        closeIme()
-                        locationHintsFor = null
-                        teacherHintsFor = null
-                    }
-                }
-            }
-            // 候选从行下缘长出来，不再「啪」一下占掉半张卡：展开动画和更新日志的折叠行同一套。
-            ExpandReveal(visible = showNameHints) {
-                SuggestionChips(
-                    items = knownNames.filter { it != name.trim() },
-                    emptyHint = "暂无，可直接输入",
-                    horizontalPadding = FormCardRowPadding,
-                    onPick = {
-                        name = it
-                        showNameHints = false
-                    },
+                    modifier = Modifier.weight(1f),
+                    placeholder = "请输入课程名称",
                 )
             }
         }
 
         // 每个时段一张白卡：周期 / 节数 / 教室 / 老师，行与行之间用卡片内那条发丝线断开。
-        // 只有一段时不需要「时段 1」这种编号，整块时段头都不画。
+        // 每段都带一行时段头，第一段就叫「时段1」。
         slots.forEachIndexed { index, slot ->
             // 每个时段是「时段头 + 一张卡」，整块一起长出来 / 收回去：
             // 只包卡片的话，删一段时标题会先没了、卡才慢慢矮下去。
@@ -543,66 +543,65 @@ fun AddCourseScreen(
                     disappearing = index == leavingSlot,
                     onDisappeared = { removeSlotAt(index) },
                 ) {
-                    // 多段（或编辑时只展示一段、其余被折叠）才需要时段头；
-                    // **编辑一门只有一段的课也要露出来**：那颗「删除」是删整门课的入口，
-                    // 藏起来的话用户在这一页只能找到底部胶囊，会以为时段不能删。
-                    if (slots.size > 1 || hiddenRows.isNotEmpty() || editingCourse != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                // 标题比卡片边缩进 4dp（和设置页的分组标题同一口径），
-                                // 右侧删除胶囊对齐卡片边缘。
-                                .padding(
-                                    start = SettingsStyle.ScreenPadding + 4.dp,
-                                    end = SettingsStyle.ScreenPadding,
-                                    top = 4.dp,
-                                    bottom = 8.dp,
-                                )
-                                // 时段头高度定死：删除胶囊比文字行高，多段时每行的标题高度一致。
-                                .heightIn(min = SLOT_HEADER_HEIGHT),
-                            verticalAlignment = Alignment.CenterVertically,
+                    // 时段头一直画：手动添课第一段也露出「时段1」，让人知道这一块是可编号的时段。
+                    // 右端那颗「删除」只在后面还有别的时段时才出现——只有一段时删掉等于空表单，
+                    // 没有意义；编辑一门只有一段的课仍然画它，那是删整门课的入口。
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // 标题比卡片边缩进 4dp（和设置页的分组标题同一口径），
+                            // 右侧删除胶囊对齐卡片边缘。
+                            .padding(
+                                start = SettingsStyle.ScreenPadding + 4.dp,
+                                end = SettingsStyle.ScreenPadding,
+                                top = 4.dp,
+                                bottom = 8.dp,
+                            )
+                            // 时段头高度定死：删除胶囊比文字行高，多段时每行的标题高度一致。
+                            .heightIn(min = SLOT_HEADER_HEIGHT),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // 详情卡进来的课程只展示点中的那一段，标成「当前时段」而不说它是第几段；
+                        // 手动添课与课程管理（全部时段）都照着画面编号。
+                        val showSlotLabel = editingCourse == null || allSlots ||
+                            slotIds.getOrNull(index) == editingId
+                        if (showSlotLabel) {
+                            Text(
+                                text = if (editingCourse == null || allSlots) {
+                                    "时段${slotNumbers.getOrElse(index) { index + 1 }}"
+                                } else {
+                                    "当前时段"
+                                },
+                                // 和设置页分组标题同一档，比表单标签轻，不和删除按钮抢视线。
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextSecondary,
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        // 详情卡模式下隐藏的时段也算在内，所以当前这段即使表单里只有它一个也画出来。
+                        // **只剩一段时这颗「删除」删的是整门课**（它下面那套「只删这一段时间」的
+                        // 文案会说谎），确认卡片见页面末尾。
+                        // 新建页只有一段时不画：那里删了等于空表单，没有意义。
+                        // 右端占位保证行宽行高一致。
+                        Box(
+                            modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
-                            // 详情卡进来的课程只展示点中的那一段，标成「当前时段」而不说它是第几段；
-                            // 手动添课的多段编号不变，详情卡里另加的时段也不冒充「当前」。
-                            val showSlotLabel = editingCourse == null || slotIds.getOrNull(index) == editingId
-                            if (showSlotLabel) {
-                                Text(
-                                    text = if (editingCourse == null) {
-                                        "时段${slotNumbers.getOrElse(index) { index + 1 }}"
-                                    } else {
-                                        "当前时段"
+                            if (slots.size + hiddenRows.size > 1 || editingCourse != null) {
+                                SlotDeletePill(
+                                    onClick = {
+                                        closeIme()
+                                        // 先确认再删：删除不可顺手就来。
+                                        // 触发点在这一行（屏幕中部），用居中卡片；面板贴底反而
+                                        // 让确认键离手指更远。只剩这一段时点它是删整门课——
+                                        // 卡片会写明，别让「只删这一段时间」骗人。
+                                        if (slots.size + hiddenRows.size <= 1) {
+                                            pendingDeleteWhole = true
+                                        } else {
+                                            pendingDeleteSlot = index
+                                        }
                                     },
-                                    // 和设置页分组标题同一档，比表单标签轻，不和删除按钮抢视线。
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = TextSecondary,
                                 )
-                            }
-                            Spacer(Modifier.weight(1f))
-                            // 详情卡模式下隐藏的时段也算在内，所以当前这段即使表单里只有它一个也画出来。
-                            // **只剩一段时这颗「删除」删的是整门课**（它下面那套「只删这一段时间」的
-                            // 文案会说谎），确认卡片见页面末尾。
-                            // 新建页只有一段时不画：那里删了等于空表单，没有意义。
-                            // 右端占位保证行宽行高一致。
-                            Box(
-                                modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                if (slots.size + hiddenRows.size > 1 || editingCourse != null) {
-                                    SlotDeletePill(
-                                        onClick = {
-                                            closeIme()
-                                            // 先确认再删：删除不可顺手就来。
-                                            // 触发点在这一行（屏幕中部），用居中卡片；面板贴底反而
-                                            // 让确认键离手指更远。只剩这一段时点它是删整门课——
-                                            // 卡片会写明，别让「只删这一段时间」骗人。
-                                            if (slots.size + hiddenRows.size <= 1) {
-                                                pendingDeleteWhole = true
-                                            } else {
-                                                pendingDeleteSlot = index
-                                            }
-                                        },
-                                    )
-                                }
                             }
                         }
                     }
@@ -646,6 +645,8 @@ fun AddCourseScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.End,
                             )
+                        } else {
+                            RowHint("请选择周次")
                         }
                     }
 
@@ -688,6 +689,8 @@ fun AddCourseScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.End,
                             )
+                        } else {
+                            RowHint("请选择上课节次")
                         }
                     }
 
@@ -699,6 +702,7 @@ fun AddCourseScreen(
                             modifier = Modifier.weight(1f).onFocusChanged {
                                 if (it.isFocused) locationHintsFor = null
                             },
+                            placeholder = "请输入教室地点",
                         )
                         // 箭头常驻：课表里还没有地点时也要能点开，展开后给一句「直接输入即可」。
                         HintArrow(expanded = locationHintsFor == index) {
@@ -730,6 +734,7 @@ fun AddCourseScreen(
                             modifier = Modifier.weight(1f).onFocusChanged {
                                 if (it.isFocused) teacherHintsFor = null
                             },
+                            placeholder = "请输入任课老师",
                         )
                         HintArrow(expanded = teacherHintsFor == index) {
                             teacherHintsFor = if (teacherHintsFor == index) null else index
@@ -777,20 +782,20 @@ fun AddCourseScreen(
             onDismiss = { pendingDeleteSlot = null },
             onConfirm = {
                 pendingDeleteSlot = null
-                if (editing) {
-                    // 修改页删完即落库退出，这一页马上就不在了，直接删、不播动画。
+                if (editing && !allSlots) {
+                    // 从课表格子进来的修改页删完即落库退出，这一页马上就不在了，直接删、不播动画。
                     removeSlotAt(index)
                     saveNow()
                 } else {
-                    // 手动添课页：先让这一段原地收起，播完（onDisappeared）再从表单里划掉，
-                    // 免得整页内容瞬间上移一格。
+                    // 手动添课页 / 课程管理：先让这一段原地收起，播完（onDisappeared）再从表单里划掉。
+                    // 课程管理的删除也只改表单，等用户点「保存」才写库——和这一页其他字段一致。
                     leavingSlot = index
                 }
             },
         ) {
             DialogNote(
                 // 手动断行：让折行落在句号后，别把「保存后」这种词拆到两行。
-                if (editing) {
+                if (editing && !allSlots) {
                     "只删这一段时间，其他时段保留。\n删除后立即生效，无法撤销。"
                 } else {
                     "只从这次表单里划掉，其余时段照旧。\n保存后才会写进课表。"
@@ -811,7 +816,7 @@ fun AddCourseScreen(
                 editingCourse?.let { vm.deleteCourseEntirely(it) { onBack() } }
             },
         ) {
-            DialogNote("所有上课时间会一并移除，且不可恢复。")
+            DialogNote(deleteCourseNote())
         }
     }
 
@@ -820,7 +825,7 @@ fun AddCourseScreen(
         // 表单里那行提示照旧保留，但真正拦住手快的是这张卡。
         AppConfirmDialog(
             title = "时间与已有课程冲突",
-            icon = Icons.Outlined.Warning,
+            icon = AppIcons.AlertTriangle,
             iconTint = WarnInk,
             onDismiss = { pendingConflictSave = false },
             primaryLabel = "仍然保存",
@@ -897,6 +902,24 @@ private fun SlotDeletePill(onClick: () -> Unit) {
 }
 
 /**
+ * 行尾灰色提示：那一行还空着时露一句示例，填进内容后自动让位。
+ *
+ * 右对齐、和已填的值同一列，但灰比值的灰再浅一档——用户扫一眼就知道这行要填什么，
+ * 又不会把提示当成已经填好的内容。
+ */
+@Composable
+private fun RowHint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextSecondary.copy(alpha = 0.7f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.End,
+    )
+}
+
+/**
  * 行尾箭头：点它才展开「课表里已有的地点 / 老师」，不点就是普通输入框。
  *
  * 和更新日志的折叠行是同一套语言：收起时朝右（「这里还有内容，点进去」），
@@ -947,7 +970,8 @@ private fun HintArrow(expanded: Boolean, onClick: () -> Unit) {
 /**
  * 候选胶囊：把课表里已经存在的地点 / 老师铺在输入行下面，点一下直接填进去。
  *
- * 这块出现在输入行下方，键盘一弹就会被盖住，所以组合出来之后主动滚到可见位置。
+ * 展开后**不主动滚动**：用户点箭头只是「多一个选择」，视角该停在他手指按的位置；
+ * 自动滚到候选处会把上半张表单拽走，填到一半的字段突然换位。
  */
 @Composable
 private fun SuggestionChips(
@@ -956,13 +980,6 @@ private fun SuggestionChips(
     horizontalPadding: Dp = 20.dp,
     onPick: (String) -> Unit,
 ) {
-    val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(Unit) {
-        // 等键盘起来、可滚动区域缩完再滚，否则滚到的位置是键盘弹之前的。
-        delay(280)
-        runCatching { bringIntoView.bringIntoView() }
-    }
-
     if (items.isEmpty()) {
         Text(
             text = emptyHint,
@@ -970,7 +987,6 @@ private fun SuggestionChips(
             color = TextSecondary.copy(alpha = 0.8f),
             modifier = Modifier
                 .fillMaxWidth()
-                .bringIntoViewRequester(bringIntoView)
                 .padding(start = horizontalPadding, end = horizontalPadding, bottom = 16.dp),
         )
         return
@@ -979,7 +995,6 @@ private fun SuggestionChips(
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .bringIntoViewRequester(bringIntoView)
             .padding(start = horizontalPadding, end = horizontalPadding, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

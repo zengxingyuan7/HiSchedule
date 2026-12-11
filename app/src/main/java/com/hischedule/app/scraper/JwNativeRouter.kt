@@ -7,7 +7,8 @@ import java.net.URL
  * 通道选择：进导课页时自己判断现在该走「校园网」还是「WEBVPN」（学校校外入口）。
  *
  * 用户不该为了导课先搞清楚自己连的是校园网还是流量——这件事几百毫秒就能问出来。
- * 判定顺序照抄参考实现（`GDOU-haida-schedule` 的 `probeGdouNetworkRoute`）：
+ * 判定顺序照抄参考实现（`GDOU-haida-schedule` 的 `probeGdouNetworkRoute`，GPL-3.0，
+ * 原项目 © aoligei233666）：本文件是对其行为的 Kotlin 重写，许可同为 GPL-3.0。
  *
  *  1. `GET netcheck.gdou.edu.cn/go.php?code=jw`，**不跟随重定向**：
  *     - `Location` 指向 `wfw.gdou.edu.cn` → 直接判校外（一两百毫秒就出结果，

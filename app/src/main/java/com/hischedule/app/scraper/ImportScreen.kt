@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -49,6 +47,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseMergePreview
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.AppConfirmDialog
@@ -650,7 +649,7 @@ fun ImportScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Icon(
                                     // 上下两个尖角：点的东西在下面，不是「前进/后退」。
-                                    imageVector = Icons.Outlined.UnfoldMore,
+                                    imageVector = AppIcons.Selector,
                                     contentDescription = "切换入口",
                                     tint = TextSecondary,
                                     modifier = Modifier.size(18.dp),

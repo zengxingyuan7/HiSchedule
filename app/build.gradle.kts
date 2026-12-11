@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 20
-        // 1.1.0 正式版：没有渠道后缀，会被判为正式版（见 update/Updater.parseVersion），
+        versionCode = 21
+        // 1.2.0 正式版：没有渠道后缀，会被判为正式版（见 update/Updater.parseVersion），
         // 正式与预览两条通道都会收到；预览版用户按版本号排在同基号 beta 之上，能直接升上来。
-        versionName = "1.1.0"
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -87,7 +87,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.compose.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.room.ktx)

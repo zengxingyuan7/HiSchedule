@@ -923,7 +923,8 @@ data class JwNativeChannel(
 
     /**
      * 跳转地址修正。**这一支的每条规则都是从参考实现（`GDOU-haida-schedule` 的
-     * `gdouEndpoints.ts`）逐条搬过来的**，别再凭直觉简化：
+     * `gdouEndpoints.ts`，GPL-3.0，原项目 © aoligei233666）逐条搬过来的**，
+     * 本文件与其许可同为 GPL-3.0；改动处见各条注释。别再凭直觉简化：
      *
      * 1. `http://` 一律升 https：CAS 有时给 http 的 Location，校外反代的 http 回跳会直接失败。
      * 2. 校外通道把**裸教务地址**包回微门户：CAS 票据的 Location 永远是裸

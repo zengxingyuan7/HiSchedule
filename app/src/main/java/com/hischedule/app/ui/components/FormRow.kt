@@ -1,6 +1,8 @@
 package com.hischedule.app.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -21,6 +25,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.settings.SettingsStyle
@@ -93,11 +98,15 @@ fun FormRow(
 }
 
 /**
- * 行内的输入框：右对齐、无边框。空值时右侧留白，不显示任何占位文字。
+ * 行内的输入框：右对齐、无边框。空值时右侧可以有一句浅灰占位（[placeholder]）。
  *
  * 字号比左侧标签小一档（bodyLarge 16 → bodyMedium 14），颜色默认走次级灰：
  * 一行里「标签」是这条要填什么，「值」是已经填进去的内容，右侧整体退后半档，
  * 一列扫下来先读到的是左侧的标签。需要强调时由调用方传 [valueColor] 覆盖。
+ *
+ * @param placeholder 空值时贴着右端的提示词，例如「请输入课程名称」。它画在输入框里面、
+ *        不占宽度也不吃触摸——点提示词就是点输入框，直接就进入输入状态。
+ *        聚焦后自动隐藏，免得和光标叠在一起。
  */
 @Composable
 fun InlineTextField(
@@ -112,7 +121,10 @@ fun InlineTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     // 还没轮到填的时候（例：验证码没发出去之前）压成更浅的一档，且不可编辑。
     enabled: Boolean = true,
+    placeholder: String? = null,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -126,6 +138,22 @@ fun InlineTextField(
         visualTransformation = visualTransformation,
         // 光标统一用 App 区别色蓝（和搜索框、地址栏一致），不用主题黑。
         cursorBrush = SolidColor(Accent),
+        interactionSource = interaction,
         modifier = modifier,
+        decorationBox = { inner ->
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                if (placeholder != null && value.isEmpty() && !focused) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = valueColor.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                    )
+                }
+                inner()
+            }
+        },
     )
 }

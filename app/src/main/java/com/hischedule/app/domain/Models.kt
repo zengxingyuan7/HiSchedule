@@ -165,14 +165,17 @@ enum class UpdateChannel {
 }
 
 data class UserSettings(
-    val currentSemesterId: String? = null,
     /**
-     * 「正在看」的课表（课表管理里点的那张）。
+     * 「当前课表」：用户在课表管理里点中的那张，全 App 只有这一个口径。
      *
-     * 和 [currentSemesterId] 是两件事：当前课表由「今天落在哪张课表的日期范围内」自动判定、
-     * 决定课前提醒；这个只是课表页/我的页此刻展示哪一张，用户点过就记住，退出软件再打开也不掉。
+     * 不再按日期自动推断——用户点哪张就是哪张，退出软件也记住。null 表示还没选
+     * （新装、或者把选中的那张删掉了），这时课表页是空态，等用户自己选一张。
+     *
+     * 课前提醒不直接跟它走：只有它今天确实在学期范围内才排提醒，否则落回
+     * 「今天正在上的那张」（见 [reminderSemesterFor]），所以换成一张旧课表不会
+     * 把本学期的闹钟清掉。
      */
-    val browsingSemesterId: String? = null,
+    val selectedSemesterId: String? = null,
     /**
      * 默认学期是否已经创建过（首次打开自动建的那次，或之后任何途径出现过学期）。
      * 只用来控制「自动建默认学期」只发生一次：之后用户把学期删光，不再自作主张重建。
@@ -281,6 +284,28 @@ fun currentTeachingWeek(semester: Semester?, today: LocalDate = LocalDate.now())
     val week = teachingWeekOf(semester, today) ?: return null
     return week.takeIf { it in 1..semester.totalWeeks }
 }
+
+/** 今天是否落在这张课表的日期范围内：开学日 ~ 第 totalWeeks 周的最后一天。开学日未知时为 false。 */
+fun Semester.covers(date: LocalDate): Boolean {
+    val start = startDate ?: return false
+    return !date.isBefore(start) && !date.isAfter(start.plusWeeks(totalWeeks.toLong()).minusDays(1))
+}
+
+/** 今天正在上的那张课表：多张重叠时取开学最晚的（越晚开学越是「当下这张」）。 */
+fun List<Semester>.semesterCoveringToday(today: LocalDate = LocalDate.now()): Semester? =
+    filter { it.covers(today) }.maxByOrNull { it.startDate ?: LocalDate.MIN }
+
+/**
+ * 课前提醒该跟着哪张课表：用户选中的那张只要今天还在它的范围内就用它，
+ * 否则落到「今天正在上的那张」；都没有就返回 null（不排提醒）。
+ *
+ * 这样「当前」只剩用户自己点的意思，而换一张旧课表也不会把本学期的闹钟换掉——
+ * 旧学期今天早就不在范围内，提醒仍然跟着今天真正在上课的那张。
+ */
+fun List<Semester>.reminderSemesterFor(
+    selectedId: String?,
+    today: LocalDate = LocalDate.now(),
+): Semester? = firstOrNull { it.id == selectedId && it.covers(today) } ?: semesterCoveringToday(today)
 
 /** 相对第一周周一的周次，早于第一周返回 null；不裁剪到 totalWeeks，便于区分「刚过完」和「刚要开始」。 */
 private fun teachingWeekOf(semester: Semester, today: LocalDate): Int? {

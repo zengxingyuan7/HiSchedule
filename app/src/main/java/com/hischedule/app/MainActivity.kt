@@ -133,9 +133,11 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context, vm: Sched
 /** settings / 课程 / 学期任一变化后重排课前闹钟。只重组自己，不波及 AppRoot。 */
 @Composable
 private fun ReminderRescheduleEffect(appContext: android.content.Context, vm: ScheduleViewModel) {
-    // 只跟**当前课表**：课表页回看别的学期不该把本学期的闹钟重排掉（见 BrowsingState）。
-    val courses by vm.currentCourses.collectAsState()
-    val semester by vm.currentSemester.collectAsState(initial = null)
+    // 跟「提醒该跟着的那张课表」：选中的那张今天还在学期范围内就用它，否则用今天
+    // 正在上的那张（见 ScheduleViewModel.reminderSemester）。所以换一张旧课表时
+    // 这里算出来的还是同一张、同一批课，闹钟不会被清掉再排一遍。
+    val courses by vm.reminderCourses.collectAsState()
+    val semester by vm.reminderSemester.collectAsState()
     LaunchedEffect(vm, courses, semester) {
         var last: UserSettings? = null
         vm.settings.collect { settings ->

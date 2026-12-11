@@ -22,14 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.automirrored.outlined.Login
-import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material.icons.outlined.MailOutline
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,6 +48,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.domain.CourseMergePreview
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.ConfirmDialog
 import com.hischedule.app.ui.components.ExpandReveal
@@ -743,11 +736,11 @@ fun NativeImportScreen(
         else -> user.isNotBlank() && password.isNotBlank()
     }
     val primaryIcon = when {
-        importing || scanning || busy || restoring || probing -> Icons.Outlined.Sync
-        reauth != null && reauthSent -> Icons.Outlined.VerifiedUser
-        reauth != null -> Icons.Outlined.MailOutline
-        resumed -> Icons.Outlined.Sync
-        else -> Icons.AutoMirrored.Outlined.Login
+        importing || scanning || busy || restoring || probing -> AppIcons.Refresh
+        reauth != null && reauthSent -> AppIcons.ShieldCheck
+        reauth != null -> AppIcons.Mail
+        resumed -> AppIcons.Refresh
+        else -> AppIcons.Login
     }
 
     ScrollPage(
@@ -766,7 +759,7 @@ fun NativeImportScreen(
                     // 「导入课表」是用户在这里做的事，不该占标题位。
                     title = "教务系统",
                     onBack = onBack,
-                    actionIcon = Icons.Outlined.MoreHoriz,
+                    actionIcon = AppIcons.Dots,
                     actionIconDescription = "更多",
                     onActionIcon = {
                         dismissKeyboard()
@@ -909,7 +902,7 @@ fun NativeImportScreen(
                     // 表示「这里可以展开选一个」），18dp、颜色与左侧结论文字完全一致。
                     // 原来用右尖括号，读起来像「进下一页」，而这里只是原地弹菜单。
                     Icon(
-                        imageVector = Icons.Filled.UnfoldMore,
+                        imageVector = AppIcons.Selector,
                         contentDescription = "切换通道",
                         tint = TextSecondary,
                         modifier = Modifier.size(18.dp),
@@ -1071,7 +1064,7 @@ fun NativeImportScreen(
                         ) {
                             if (reauthMethodId == method.id) {
                                 Icon(
-                                    imageVector = Icons.Filled.Check,
+                                    imageVector = AppIcons.Check,
                                     contentDescription = null,
                                     tint = Accent,
                                     modifier = Modifier.size(18.dp),

@@ -18,6 +18,7 @@ import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.domain.WeekExpression
+import com.hischedule.app.domain.reminderSemesterFor
 import com.hischedule.app.domain.semesterWeekOneMonday
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -241,7 +242,9 @@ object CourseReminder {
         val repo = com.hischedule.app.data.ScheduleRepository.get(context)
         val settings = repo.userSettings.first()
         val semesters = repo.semesters.first()
-        val semester = settings.currentSemesterId?.let { id -> semesters.find { it.id == id } }
+        // 和前台同一条口径：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
+        // 不写死在 settings 里存的那个 id 上——那个 id 可能指向一张早就结束的学期。
+        val semester = semesters.reminderSemesterFor(settings.selectedSemesterId)
         val courses = semester?.let { repo.courses(it.id).first() }.orEmpty()
         schedule(context, semester, settings, courses)
     }

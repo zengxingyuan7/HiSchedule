@@ -3,8 +3,6 @@ package com.hischedule.app.ui.components
 import android.view.Window
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,20 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Place
-import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -47,7 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -59,12 +50,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +68,11 @@ import androidx.core.view.WindowCompat
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
+import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppRadius
+import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTag
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.WeekExpression
@@ -83,7 +80,6 @@ import com.hischedule.app.domain.confirmationHint
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.CourseTones
-import com.hischedule.app.ui.theme.IdleCell
 import com.hischedule.app.ui.theme.DimmedCourseTone
 import com.hischedule.app.ui.theme.courseTone
 import com.hischedule.app.ui.theme.Divider
@@ -99,41 +95,33 @@ private val WEEKDAYS_FULL = listOf("周一", "周二", "周三", "周四", "周�
 private const val FALLBACK_WINDOW_DIM = 0.6f
 
 /* 黑白灰：卡片里除了黑、白、中性灰不再出现第二种颜色。 */
-/** 信息块底色：比卡片沉一档的中性灰。 */
-private val TileBg: Color
-    @Composable get() = IdleCell
-/** 图标、标签这类次要信息：次级文字色。 */
-private val MutedGray: Color
-    @Composable get() = TextSecondary
-/** 提示语：再淡一档。 */
-private val HintGray: Color
-    @Composable get() = TextSecondary.copy(alpha = 0.8f)
 
 /**
  * 课程详情卡。
  *
- * 版式：首行「（非本周标签）课名 + 修改」→ 性质 → 周次 → 时段（可多行）
- * → 分隔线 → 教室、老师、备注三行带图标的明细。
+ * 版式：首行「课名 + 修改」→ 时间（星期 + 节次为主，钟点跟随，可多段）
+ * → 周次 · 性质 → 分隔线 → 教室 / 老师 / 备注三行图标 + 值 → 提示。
+ * 文字只分两档：主信息 `TextPrimary`，其余 `TextSecondary`，层级靠字号和字重，
+ * 不再用 `copy(alpha)` 叠出第三档灰。
  *
- * 这里只看不删：删除整门课、删某个时段都在「课程详情」页里做（参考添加课程界面的
- * 时段列表，每段数据完整展示、逐段可删），卡片上不放删除按钮，避免手滑。
- *
- * [otherWeekIds] 里的行是「这一周不上」的：这一整门课都落在里面时，卡片换灰调、色点变灰，
- * 课名前挂「非本周」浅灰小标——开着「显示非本周课程」时点到的灰块就是这种。
+ * 这里只看不删：删除整门课、删某个时段都在「课程管理 → 整门课详情」里做，卡片上不放动作按钮。
+
+ * [otherWeekIds] 里的行是「这一周不上」的：这一整门课都落在里面时，卡片换灰调，
+ * 课名前挂「非本周」`AppTag`——开着「显示非本周课程」时点到的灰块就是这种。
  * 同一格里本周课和其他周的非本周课撞在一起时，两张卡各自判断，不会互相带偏。
  *
- * 配色是纯黑白灰：卡片白底、标题近黑、修改是描边胶囊、信息块浅灰底 + 深灰字，
- * 次要信息（图标 / 标签 / 提示）用中灰压下去。不取这门课的课程色——
- * 课程色只留给课表格子，详情卡保持中性，长文字读起来更稳。
+ * 配色是纯黑白灰：卡片白底、标题近黑，主信息近黑、次要信息中灰。
+ * 不取这门课的课程色——课程色只留给课表格子和左侧色带，详情卡保持中性，
+ * 长文字读起来更稳。
  *
  * [courses] 只能是「点中的那一个时段」的行：可能混着同一门课的多行（单周一条、双周一条，
- * 或导入时同一格重复的两条），同名就合到一张卡里，周次取并集，时段写这一格的那一段。
+ * 或导入时同一格重复的两条），同名就合到一张卡里，时段写这一格的那一段。
  * 课名不同的各占一张卡，卡上不再挂「同一时间的另一门课」标签。
  * 同一门课在别的星期、别的节次的段由调用方另行处理，不在这里摊开。
  *
- * 周次和时段讲的是「这一格整学期的样子」，教室 / 老师 / 备注讲的是「这一周」：
- * 只取 [currentWeekIds] 里的行。按周次换教室、换老师的课（第10周线上、第13周换楼）
- * 不会在本周的卡片上列出别的周次的地点。
+ * **卡片只讲那一周**：周次写 [week]（第几周），不写整门课的周次区间；
+ * 教室 / 老师 / 备注也只取 [currentWeekIds] 里的行，不再退回同格其它行兜底。
+ * 按周次换教室、换老师的课（第10周线上、第13周换楼）只显示这一周的地点。
  */
 @Composable
 fun CourseDetailSheet(
@@ -150,8 +138,8 @@ fun CourseDetailSheet(
     // 别的周次的地点不该出现在本周的卡片里。
     // 为空（或点的本来就是非本周灰块）时退回用整组行。
     currentWeekIds: Set<Long> = emptySet(),
-    // 右上角「修改」：把当前这门课交给上层去开课程详情页。
-    onEdit: (Course) -> Unit = {},
+    // 点开卡片时正在看第几周：卡片只讲这一周，周次就写这个数字，不再列整门课的周次区间。
+    week: Int? = null,
     onDismiss: () -> Unit,
 ) {
     // 独立窗口的 Dialog 没有系统进出场动画：选中一清空就 return，窗口会「啪」地消失。
@@ -281,6 +269,7 @@ fun CourseDetailSheet(
                 val groupOtherWeek = group.courses.all { it.id in snapshot.otherWeekIds }
                 CourseDetailCard(
                     group = group,
+                    week = week,
                     totalWeeks = totalWeeks,
                     periodTimes = periodTimes,
                     // 同一门课的卡片取和课表格子一样的色；非本周统一用灰调。
@@ -288,7 +277,6 @@ fun CourseDetailSheet(
                            else toneMap[group.name] ?: courseTone(group.name, CourseTones),
                     isOtherWeek = groupOtherWeek,
                     currentWeekIds = snapshot.currentWeekIds,
-                    onEdit = onEdit,
                 )
             }
         }
@@ -314,222 +302,202 @@ private class DetailSnapshot(
     val currentWeekIds: Set<Long>,
 )
 
-/** 一个时段：星期、节次、钟点，以及多段课时这一段自己的周次（和整门课不同时才写）。 */
+/** 一个时段：星期、节次、钟点。 */
 private data class TimeSlot(
     val day: String,
     val periods: String,
     val clock: String?,
-    val weeks: String?,
 ) {
-    /** 胶囊文字：效果图里的「周二 1-8节」。 */
+    /** 时间行开头的文字：「周二 1-8节」。 */
     val periodLabel: String get() = "$day ${periods.removePrefix("第")}"
 }
 
-/** 单张课程卡：课名与「修改」同一行，非本周课时课名前挂浅灰小标。 */
+/** 单张课程卡：课名加「非本周」小标，只读；改课统一走「课程管理」。 */
 @Composable
 private fun CourseDetailCard(
     group: CourseGroup,
+    week: Int?,
     totalWeeks: Int,
     periodTimes: List<PeriodTime>,
     tone: CourseTone,
     isOtherWeek: Boolean,
     currentWeekIds: Set<Long>,
-    onEdit: (Course) -> Unit,
 ) {
-    // 点中的那段代表这张卡：修改、性质、备注都取它。
-    val primary = group.courses.first()
-    // 这一周真上的行：教室里写三个地点，多半就是这门课按周次换教室
-    // （第10周线上、第13周换楼），那不是「本周有三个教室」。
-    // 非本周灰块没有本周行，退回整组，卡片上已有「非本周」小标说明情况。
+    // 只讲这一周：这一周真上的行（非本周灰块没有本周行，退回整组）。
+    // 教室 / 老师 / 备注一律只取这几行，不再退回同格其它行（单周 / 双周另一条）——
+    // 卡片说的是「这一节课」，不是「这门课平均长什么样」。
     val detailRows = if (isOtherWeek || currentWeekIds.isEmpty()) {
         group.courses
     } else {
         group.courses.filter { it.id in currentWeekIds }.ifEmpty { group.courses }
     }
-    // 某一列在本周这几行里全空（导进来的数据缺列，比如换楼那一段没写老师），
-    // 才退回整组取同样的字段：宁可显示这门课的老师，也别写「未填写」——
-    // 那看起来像把这门课的老师删了。教室同理。
-    fun pick(field: (Course) -> String): String {
-        val own = joinedValues(detailRows.map(field))
-        return if (own == "未填写") joinedValues(group.courses.map(field)) else own
-    }
-    // 整门课的周次 = 所有时段并起来。这才是「这门课哪些周上」，
-    // 单周 / 双周两条记录并完正好是连续区间。
-    val allWeeks = group.courses
-        .flatMap { WeekExpression.parse(it.weeksExpr, totalWeeks) }
-        .toSet()
-    val weeksShown = WeekExpression.format(allWeeks, totalWeeks)
-    // 时段按「星期 + 节次 + 钟点」结构化拆开：周次单独一行，节次做成胶囊，钟点另起一行。
-    // 同一段（同一天、同样节次钟点）的多行先合并——单周一条、双周一条本来就是同一段。
-    val uniqueSlots = group.courses
+    fun pick(field: (Course) -> String): String? =
+        joinedValues(detailRows.map(field)).ifBlank { null }
+    // 时段按「星期 + 节次 + 钟点」拆开：同一段（同一天、同样节次钟点）的多行
+    // 先合并——单周一条、双周一条本来就是同一段。
+    val timeSlots = group.courses
         .map { course ->
-            course to Triple(
-                WEEKDAYS_FULL.getOrElse(course.dayOfWeek - 1) { "—" },
-                periodText(course),
-                clockText(course, periodTimes),
+            TimeSlot(
+                day = WEEKDAYS_FULL.getOrElse(course.dayOfWeek - 1) { "—" },
+                periods = periodText(course),
+                clock = clockText(course, periodTimes),
             )
         }
-        .distinctBy { it.second }
-    val singleSlot = uniqueSlots.size == 1
-    val timeSlots = uniqueSlots.map { (course, parts) ->
-        val own = WeekExpression.format(
-            WeekExpression.parse(course.weeksExpr, totalWeeks),
-            totalWeeks,
-        )
-        // 多段时这一段自己的周次若和整门课并集不同，补在钟点行尾（典型单周 / 双周）。
-        TimeSlot(
-            day = parts.first,
-            periods = parts.second,
-            clock = parts.third,
-            weeks = if (!singleSlot && own.isNotBlank() && own != weeksShown) weeksText(own) else null,
-        )
-    }
+        .distinctBy { Triple(it.day, it.periods, it.clock) }
 
     // 卡片底色、灰描边、左侧课程色带交给 DetailCardSurface 一次画完：色带画在描边之上，
     // 且沿圆角弯曲，不会被 1dp 灰边盖住、也不会在圆角前断掉。
     CompositionLocalProvider(LocalContentColor provides TextPrimary) {
     DetailCardSurface(tone = tone) {
         Column(
-            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 16.dp),
+            modifier = Modifier.padding(AppSpacing.Lg),
         ) {
-            // 一行装下「课程色点 + 课名 +（非本周）小标 + 修改」：课名占满剩余宽度，
-            // 可换行；非本周小标跟在课名后面，修改胶囊挂在行尾。
+            // 课程色只保留左侧色带，标题前不再放色点：同一门课不需要两个颜色入口。
+            // 卡片是只读的：改动统一走「课程管理」，这里不再放「修改」入口。
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(tone.ink),
-                )
-                Spacer(Modifier.width(8.dp))
-                // 课名和「非本周」小标包在一组里占满剩余宽度：小标紧跟课名，修改胶囊留在行尾。
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = group.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontSize = 17.sp,
+                Text(
+                    text = group.name,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = AppType.Title,
                         letterSpacing = 0.sp,
                         lineHeight = 23.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (isOtherWeek) {
-                        Spacer(Modifier.width(8.dp))
-                        OtherWeekTag()
-                    }
+                    ),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isOtherWeek) {
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                    AppTag("非本周")
                 }
-                Spacer(Modifier.width(10.dp))
-                EditPill(onClick = { onEdit(primary) })
             }
+            // 性质并入周次一行：它们属于同一层「这门课的上下文」，
+            // 不再单独占一枚灰标签，也不再和课名抢视线。
             val nature = (detailRows + group.courses)
                 .firstNotNullOfOrNull { it.nature.takeIf(String::isNotBlank) }
-            if (nature != null) {
-                Spacer(Modifier.height(7.dp))
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = TileBg,
-                    contentColor = TextSecondary,
-                ) {
-                    Text(
-                        text = nature,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.sp,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
-                }
-            }
-
-            // 分隔线：设置页同款发丝线（按 1 物理像素算，不是写死的 1dp——
-            // 这台机器密度 3.x，1dp 会被画成 3 像素，像一条实线把卡片割成两块）。
-            Spacer(Modifier.height(8.dp))
-            val hairline = with(LocalDensity.current) { (1f / density).dp }
-            HorizontalDivider(thickness = hairline, color = Divider)
-
-            // 周次和第一个时段的节次胶囊同一行（严格对齐效果图）：周次深色在前，
-            // 节次浅灰胶囊紧跟其后；钟点另起一行淡灰。多段课时后续段的节次补在各自钟点行前。
-            Spacer(Modifier.height(11.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (weeksShown.isNotBlank()) {
-                    Text(
-                        text = weeksText(weeksShown),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 13.sp,
-                        letterSpacing = 0.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                timeSlots.firstOrNull()?.let { slot ->
-                    Spacer(Modifier.width(8.dp))
-                    PeriodCapsule(slot.periodLabel)
-                }
-            }
-            timeSlots.forEachIndexed { index, slot ->
-                if (slot.clock == null && index == 0) return@forEachIndexed
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = buildString {
-                        if (index > 0) append("${slot.periodLabel} · ")
-                        append(slot.clock.orEmpty())
-                        slot.weeks?.let { append(" · $it") }
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.5.sp,
-                    letterSpacing = 0.sp,
-                    lineHeight = 18.sp,
-                    color = MutedGray,
+            // 本周的卡只写「第几周」；非本周的卡写这门课的**全部周次**——
+            // 那一节这周本来就不上，写「第 N 周」等于说了句废话，用户要的是「它到底哪些周上」。
+            val weeksShown = if (isOtherWeek) {
+                WeekExpression.format(
+                    group.courses.flatMap { WeekExpression.parse(it.weeksExpr, totalWeeks) }.toSet(),
+                    totalWeeks,
                 )
+            } else {
+                ""
             }
-
-            Spacer(Modifier.height(15.dp))
-
-            // 教室、老师两列并排：图标 + 标签在上，值在下，比原来的三列横排更聚拢。
-            Row(modifier = Modifier.fillMaxWidth()) {
-                DetailCell(
-                    icon = Icons.Outlined.Place,
-                    label = "教室",
-                    value = pick { it.location },
-                    modifier = Modifier.weight(1f),
-                )
-                DetailCell(
-                    icon = Icons.Outlined.Person,
-                    label = "老师",
-                    value = pick { it.teacher },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
+            val meta = listOfNotNull(
+                if (isOtherWeek) weeksText(weeksShown).takeIf(String::isNotBlank)
+                else week?.let { "第${it}周" },
+                nature,
+            ).joinToString(" · ")
+            val location = pick { it.location }
+            val teacher = pick { it.teacher }
             val note = detailRows.firstNotNullOfOrNull { it.note.takeIf(String::isNotBlank) }
-            if (note != null) {
-                Spacer(Modifier.height(10.dp))
-                DetailLine(
-                    icon = Icons.Outlined.StickyNote2,
-                    label = "备注",
-                    value = note,
+            val hint = detailRows.firstNotNullOfOrNull { it.confirmationHint() }
+            val hasDetail = location != null || teacher != null || note != null || hint != null
+
+            // 时间是一个整体：星期 + 节次为主，钟点跟随；多段课逐段一行，
+            // 不再拆成「周次深色 + 节次胶囊 + 钟点淡灰」三层。
+            timeSlots.forEachIndexed { index, slot ->
+                Spacer(Modifier.height(if (index == 0) AppSpacing.Sm else AppSpacing.Xs))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = slot.periodLabel,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = AppType.RowTitle,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary,
+                        ),
+                    )
+                    slot.clock?.let { clock ->
+                        Spacer(Modifier.width(AppSpacing.Sm))
+                        Text(
+                            text = clock,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = AppType.BodySmall,
+                                lineHeight = 18.sp,
+                                color = TextSecondary,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = AppType.BodySmall,
+                        lineHeight = 18.sp,
+                        color = TextSecondary,
+                    ),
                 )
             }
 
-            detailRows.firstNotNullOfOrNull { it.confirmationHint() }?.let { hint ->
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.5.sp,
-                    letterSpacing = 0.sp,
-                    lineHeight = 15.sp,
-                    color = HintGray,
-                )
+            if (hasDetail) {
+                // 分隔线：设置页同款发丝线（按 1 物理像素算，不是写死的 1dp——
+                // 这台机器密度 3.x，1dp 会被画成 3 像素，像一条实线把卡片割成两块）。
+                // 位置从「标题下」下移到「时间 / 地点」之间，才是真正的语义分组。
+                Spacer(Modifier.height(AppSpacing.Md))
+                val hairline = with(LocalDensity.current) { (1f / density).dp }
+                HorizontalDivider(thickness = hairline, color = Divider)
+                Spacer(Modifier.height(AppSpacing.Md))
+
+                // 教室 / 老师 / 备注统一成图标 + 值的一行：不再重复写两个小字标签，
+                // 重要程度只靠色阶和字重区分——教室主色，老师 / 备注次级色。
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
+                    location?.let { value ->
+                        DetailRow(
+                            icon = AppIcons.MapPin,
+                            label = "教室",
+                            value = value,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = AppType.Body,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary,
+                            ),
+                        )
+                    }
+                    teacher?.let { value ->
+                        DetailRow(
+                            icon = AppIcons.User,
+                            label = "老师",
+                            value = value,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = AppType.Body,
+                                lineHeight = 20.sp,
+                                color = TextSecondary,
+                            ),
+                        )
+                    }
+                    note?.let { value ->
+                        DetailRow(
+                            icon = AppIcons.Note,
+                            label = "备注",
+                            value = value,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = AppType.BodySmall,
+                                lineHeight = 18.sp,
+                                color = TextSecondary,
+                            ),
+                        )
+                    }
+                    hint?.let { value ->
+                        Text(
+                            text = value,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = AppType.Footnote,
+                                lineHeight = 18.sp,
+                                color = TextSecondary,
+                            ),
+                        )
+                    }
+                }
             }
             }
         }
@@ -542,16 +510,18 @@ private fun DetailCardSurface(
     tone: CourseTone,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val radius = 24.dp
+    val radius = AppRadius.Card
     val shape = RoundedCornerShape(radius)
-    // 颜色要在 Composable 作用域取，drawBehind 的 DrawScope 不是 Composable 上下文。
+    // 颜色要在 Composable 作用域取，drawWithCache 的 CacheDrawScope 不是 Composable 上下文。
     val cardColor = MaterialTheme.colorScheme.surface
     val dividerColor = Divider
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .drawBehind {
+            .drawWithCache {
+                // 卡片轮廓、色带面积、布尔运算结果都只跟尺寸与圆角有关，缓存在这一层：
+                // 面板展开/收起的每一帧不再重建 Path、android.graphics.Paint 和 getFillPath。
                 val r = radius.toPx()
                 // 卡片自己的圆角轮廓：白底、描边、色带都基于它算。
                 val cardPath = Path().apply {
@@ -565,25 +535,27 @@ private fun DetailCardSurface(
                         ),
                     )
                 }
-                val barArea = courseBarArea(cornerRadius = r)
-                // 1) 卡片白底——把色带覆盖的区域减掉再画。
-                //    白底和色带贴着同一条圆角边界时，抗锯齿会让边界像素里残留一半白，
-                //    色带叠上去就成了一圈浅色亮边（弯尾拐弯处最明显）。减掉之后边界像素里
-                //    只剩色带和背景，收尾是干净的深色。
-                drawPath(
-                    path = Path.combine(PathOperation.Difference, cardPath, barArea),
-                    color = cardColor,
-                )
-                // 2) 1dp 灰描边（贴着裁切边界画，正好被 clip 裁成内半圈）
-                drawRect(
-                    color = dividerColor,
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-                // 3) 课程色带：中间一段贴左边缘笔直走，两端各接一段半径比卡片圆角更大的弧。
-                //    弧比圆角平缓，色带从直段末端起就一点点往卡片外偏，被卡片自己的圆角
-                //    裁得越来越细，最后收成尖消失在边界上——纯几何，不用透明度。
-                //    画在灰描边之上，盖住左侧那段灰边。
-                drawPath(path = barArea, color = tone.ink)
+                val barArea = courseBarArea(density = this, size = size, cornerRadius = r)
+                // 白底——把色带覆盖的区域减掉再画。
+                // 白底和色带贴着同一条圆角边界时，抗锯齿会让边界像素里残留一半白，
+                // 色带叠上去就成了一圈浅色亮边（弯尾拐弯处最明显）。减掉之后边界像素里
+                // 只剩色带和背景，收尾是干净的深色。
+                val cardWithoutBar = Path.combine(PathOperation.Difference, cardPath, barArea)
+                val borderWidth = 1.dp.toPx()
+                onDrawBehind {
+                    // 1) 卡片白底（已挖掉色带）
+                    drawPath(path = cardWithoutBar, color = cardColor)
+                    // 2) 1dp 灰描边（贴着裁切边界画，正好被 clip 裁成内半圈）
+                    drawRect(
+                        color = dividerColor,
+                        style = Stroke(width = borderWidth),
+                    )
+                    // 3) 课程色带：中间一段贴左边缘笔直走，两端各接一段半径比卡片圆角更大的弧。
+                    //    弧比圆角平缓，色带从直段末端起就一点点往卡片外偏，被卡片自己的圆角
+                    //    裁得越来越细，最后收成尖消失在边界上——纯几何，不用透明度。
+                    //    画在灰描边之上，盖住左侧那段灰边。
+                    drawPath(path = barArea, color = tone.ink)
+                }
             },
     ) {
         Column(content = content)
@@ -611,10 +583,10 @@ private const val BAR_TAIL_SWEEP = 80f
  * 用 [android.graphics.Paint.getFillPath] 把描边换算成实心轮廓，好让它能和卡片轮廓做布尔运算——
  * 白底要减掉这块面积，边界像素里才不会混进白色。
  */
-private fun DrawScope.courseBarArea(cornerRadius: Float): Path {
+private fun courseBarArea(density: Density, size: Size, cornerRadius: Float): Path {
     // 宽度取整像素：5dp 在某些密度下是 17.5px，内缘正好压在半个像素上，
     // 抗锯齿会把那条边抹成一条淡色细线（看着像白边）。取整后边缘就干净了。
-    val barWidth = BarWidth.toPx().roundToInt().toFloat()
+    val barWidth = with(density) { BarWidth.toPx().roundToInt().toFloat() }
     val r = cornerRadius
     // 外缘往卡片外多探 1px：边界完全交给卡片裁切，色带自己的抗锯齿不参与。
     val outerEdge = -1f
@@ -667,49 +639,9 @@ private fun clockText(course: Course, periodTimes: List<PeriodTime>): String? {
     else "${start.toString().take(5)}–${end.toString().take(5)}"
 }
 
-/** 多段课的教室 / 老师可能不一样：去重后换行列出，别只显示第一段。 */
+/** 多段课的教室 / 老师可能不一样：去重后换行列出，别只显示第一段；全空时返回空串。 */
 private fun joinedValues(values: List<String>): String =
-    values.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        .joinToString("\n")
-        .ifBlank { "未填写" }
-
-/** 「非本周」小标：浅灰底 + 中灰字，和节次胶囊同一套，提示这门课本周不上。 */
-@Composable
-private fun OtherWeekTag() {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = TileBg,
-        contentColor = TextSecondary,
-    ) {
-        Text(
-            text = "非本周",
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
-            letterSpacing = 0.sp,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
-}
-
-/** 右上角的「修改」：纯文字描边胶囊，不再用实心黑块抢课名的视线。 */
-@Composable
-private fun EditPill(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(percent = 50),
-        color = Color.Transparent,
-        contentColor = MutedGray,
-        border = BorderStroke(1.dp, Divider),
-    ) {
-        Text(
-            text = "修改",
-            style = MaterialTheme.typography.labelMedium,
-            fontSize = 11.sp,
-            letterSpacing = 0.sp,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-        )
-    }
-}
+    values.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString("\n")
 
 /**
  * 详情卡排序：周次早的排上面（取表达式里的最早一周，没写周次的按兜底全周算，
@@ -723,8 +655,8 @@ internal fun sortCoursesForDetail(courses: List<Course>, totalWeeks: Int): List<
     )
 
 /**
- * 周次展示文案：把 display 的「3-5,7-9周」写成「第3-5周｜第7-9周」，
- * 「13周」写成「第13周」，「1-16周(单)」写成「第1-16周(单)」。
+ * 周次展示文案：把 [WeekExpression.format] 的「3-5,7-9周」写成「第3-5周｜第7-9周」，
+ * 「13周」写成「第13周」，「1-16周(单)」写成「第1-16周(单)」。非本周的卡才用。
  */
 private fun weeksText(shown: String): String {
     if (shown.isBlank()) return ""
@@ -737,95 +669,33 @@ private fun weeksText(shown: String): String {
         }
 }
 
-/** 节次胶囊：周次那一行紧跟在后面的浅灰小块。 */
+/**
+ * 详情行：图标 + 值。
+ *
+ * 标签只留给无障碍（[label]），界面上不再重复写「教室 / 老师」两个小字；
+ * 重要程度靠 [style] 的色阶与字重分层：教室用主色，老师 / 备注用次级色。
+ */
 @Composable
-private fun PeriodCapsule(text: String) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = TileBg,
-        contentColor = TextSecondary,
+private fun DetailRow(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    style: TextStyle,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 11.sp,
-            letterSpacing = 0.sp,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-    }
-}
-
-/** 两列布局里的一格：图标 + 标签一行小灰字，值单独一行近黑。 */
-@Composable
-private fun DetailCell(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier = modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MutedGray,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 11.5.sp,
-                letterSpacing = 0.sp,
-                color = MutedGray,
-            )
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.sp,
-            letterSpacing = 0.sp,
-            lineHeight = 18.sp,
-            color = TextPrimary,
-        )
-    }
-}
-
-/** 「教室  xxx」一行：图标 + 标签用中灰，值用近黑，靠明度差分层。 */
-@Composable
-private fun DetailLine(
-    icon: ImageVector,
-    label: String,
-    value: String,
-) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
-            tint = MutedGray,
-            modifier = Modifier
-                .size(15.dp)
-                .padding(top = 1.dp),
+            contentDescription = label,
+            tint = TextSecondary,
+            modifier = Modifier.size(14.dp),
         )
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.widthIn(min = 30.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 11.5.sp,
-                letterSpacing = 0.sp,
-                lineHeight = 17.sp,
-                color = MutedGray,
-            )
-        }
+        Spacer(Modifier.width(AppSpacing.Sm))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.5.sp,
-            letterSpacing = 0.sp,
-            lineHeight = 17.sp,
-            color = TextPrimary,
+            style = style,
             modifier = Modifier.weight(1f),
         )
     }

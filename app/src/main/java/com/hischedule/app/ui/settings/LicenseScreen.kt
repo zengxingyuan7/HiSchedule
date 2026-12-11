@@ -45,7 +45,8 @@ enum class LicenseDoc(
 ) {
     GPL_3_0("gpl-3.0", "GPL-3.0 许可证", "licenses/gpl-3.0.txt"),
     APACHE_2_0("apache-2.0", "Apache 许可证 2.0", "licenses/apache-2.0.txt"),
-    MIT("mit", "MIT 许可证", "licenses/mit.txt");
+    MIT("mit", "MIT 许可证", "licenses/mit.txt"),
+    ISC("isc", "ISC 许可证", "licenses/isc.txt");
 
     companion object {
         /** 路由参数反查。参数被系统回收后可能为空，退回 GPL —— 那是本应用自己的许可，最不会出错。 */
@@ -137,7 +138,21 @@ fun LicenseScreen(
                 value = "MIT",
                 onClick = { onOpenText(LicenseDoc.MIT) },
             )
+            SettingsDivider()
+            SettingsRow(
+                title = "Lucide Icons",
+                subtitle = "界面图标的线条几何",
+                value = "ISC",
+                onClick = { onOpenText(LicenseDoc.ISC) },
+            )
         }
+
+        // 参考实现不是依赖包，但它也是别人的作品：GPL-3.0 §5 要求保留来源与改动说明，
+        // 而导课的 CAS / 微门户流程确实是照着它重写的，所以单独写一句，不塞进组件表里冒充依赖。
+        PageNote(
+            text = "教务系统登录（CAS / 微门户）流程参考了开源项目 GDOU-haida-schedule（GPL-3.0）。" +
+                "本项目同样以 GPL-3.0 发布，对应源码可在上方「源码」一行取得。",
+        )
 
         // 页脚沿关于页的收尾：只在最后回答「这些字从哪来」，不再重复许可名。
         PageFooterNote(text = "许可证正文随应用一同分发，断网也可查看")
