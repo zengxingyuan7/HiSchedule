@@ -1,6 +1,5 @@
 package com.hischedule.app.ui.course
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -43,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -65,9 +61,6 @@ import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.GlassDock
 import com.hischedule.app.ui.components.DockPillWidth
 import com.hischedule.app.ui.components.GlassDockSlot
-import com.hischedule.app.ui.components.Chevron
-import com.hischedule.app.ui.components.ChevronStyle
-import com.hischedule.app.ui.components.ChevronDirection
 import com.hischedule.app.ui.components.ConfirmDialog
 import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.FormRow
@@ -127,6 +120,15 @@ private data class TimeSlot(
 /** 节数还没选过：新增时段的初始状态，day / start / end 都是 0。 */
 private val TimeSlot.isUnset: Boolean
     get() = day == 0 || start == 0 || end == 0
+
+/**
+ * 这一时段一个字都没填：只是「添加时段」按出来的一副空壳。
+ *
+ * 删它不必再问一次——里面没有能丢的东西，弹一张「删除时段2？」的卡片只是把人拦下来。
+ * 只要动过任何一处（选了节次、勾了周次、填了地点或老师），就退回二次确认。
+ */
+private val TimeSlot.isBlankDraft: Boolean
+    get() = isUnset && weeksExpr.isBlank() && location.isBlank() && teacher.isBlank()
 
 /**
  * 时段行的稳定身份发号器。
@@ -521,6 +523,7 @@ fun AddCourseScreen(
         FormCard {
             FormRow(
                 label = "课程名称",
+                inputRow = true,
                 horizontalPadding = FormCardRowPadding,
             ) {
                 InlineTextField(
@@ -591,12 +594,16 @@ fun AddCourseScreen(
                                 SlotDeletePill(
                                     onClick = {
                                         closeIme()
-                                        // 先确认再删：删除不可顺手就来。
+                                        // 先确认再删：删除不可顺手就来。唯一例外是这一时段
+                                        // 还是副空壳（见 isBlankDraft），那时没有东西可丢。
                                         // 触发点在这一行（屏幕中部），用居中卡片；面板贴底反而
                                         // 让确认键离手指更远。只剩这一段时点它是删整门课——
                                         // 卡片会写明，别让「只删这一段时间」骗人。
                                         if (slots.size + hiddenRows.size <= 1) {
                                             pendingDeleteWhole = true
+                                        } else if (slots[index].isBlankDraft) {
+                                            // 空时段没有可丢的东西，直接收起，不再弹确认。
+                                            leavingSlot = index
                                         } else {
                                             pendingDeleteSlot = index
                                         }
@@ -646,7 +653,7 @@ fun AddCourseScreen(
                                 textAlign = TextAlign.End,
                             )
                         } else {
-                            RowHint("请选择周次")
+                            RowHint("请选择课程周期")
                         }
                     }
 
@@ -690,69 +697,66 @@ fun AddCourseScreen(
                                 textAlign = TextAlign.End,
                             )
                         } else {
-                            RowHint("请选择上课节次")
+                            RowHint("请选择课程节数")
                         }
                     }
 
                     CardDivider()
-                    FormRow(label = "教室地点", horizontalPadding = FormCardRowPadding) {
+                    FormRow(label = "教室地点", inputRow = true, horizontalPadding = FormCardRowPadding) {
                         InlineTextField(
                             value = slot.location,
                             onValueChange = { slots[index] = slots[index].copy(location = it) },
+                            // 聚焦即展开「课表里已有的地点」，失焦收起来：
+                            // 候选跟着输入框走，不用先点一颗箭头再看输入框。
+                            // 失焦只在「收起的正是这一行」时才写 null：多时段表单里焦点从
+                            // 上一个地点的输入框挪到下一个时，两个焦点事件谁先到不保证。
                             modifier = Modifier.weight(1f).onFocusChanged {
-                                if (it.isFocused) locationHintsFor = null
+                                if (it.isFocused) {
+                                    locationHintsFor = index
+                                    teacherHintsFor = null
+                                } else if (locationHintsFor == index) {
+                                    locationHintsFor = null
+                                }
                             },
                             placeholder = "请输入教室地点",
                         )
-                        // 箭头常驻：课表里还没有地点时也要能点开，展开后给一句「直接输入即可」。
-                        HintArrow(expanded = locationHintsFor == index) {
-                            locationHintsFor = if (locationHintsFor == index) null else index
-                            if (locationHintsFor != null) {
-                                closeIme()
-                                teacherHintsFor = null
-                            }
-                        }
                     }
                     ExpandReveal(visible = locationHintsFor == index) {
                         SuggestionChips(
                             items = knownLocations.filter { it != slot.location.trim() },
                             horizontalPadding = FormCardRowPadding,
                             emptyHint = "暂无，可直接输入",
-                            onPick = {
-                                slots[index] = slots[index].copy(location = it)
-                                locationHintsFor = null
-                            },
+                            // 选完不收起：候选本来就是「边填边换一个」，收起再想改就得先失焦
+                            // 再点回来（焦点没变时不会触发新的展开）。选中的那一项会从列表里消失。
+                            onPick = { slots[index] = slots[index].copy(location = it) },
                         )
                     }
 
                     CardDivider()
-                    FormRow(label = "任课老师", horizontalPadding = FormCardRowPadding) {
+                    FormRow(label = "任课老师", inputRow = true, horizontalPadding = FormCardRowPadding) {
                         InlineTextField(
                             value = slot.teacher,
                             onValueChange = { slots[index] = slots[index].copy(teacher = it) },
                             imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                            // 同上一行：聚焦展开、失焦收起，行尾不再挂箭头。
                             modifier = Modifier.weight(1f).onFocusChanged {
-                                if (it.isFocused) teacherHintsFor = null
+                                if (it.isFocused) {
+                                    teacherHintsFor = index
+                                    locationHintsFor = null
+                                } else if (teacherHintsFor == index) {
+                                    teacherHintsFor = null
+                                }
                             },
                             placeholder = "请输入任课老师",
                         )
-                        HintArrow(expanded = teacherHintsFor == index) {
-                            teacherHintsFor = if (teacherHintsFor == index) null else index
-                            if (teacherHintsFor != null) {
-                                closeIme()
-                                locationHintsFor = null
-                            }
-                        }
                     }
                     ExpandReveal(visible = teacherHintsFor == index) {
                         SuggestionChips(
                             items = knownTeachers.filter { it != slot.teacher.trim() },
                             horizontalPadding = FormCardRowPadding,
                             emptyHint = "暂无，可直接输入",
-                            onPick = {
-                                slots[index] = slots[index].copy(teacher = it)
-                                teacherHintsFor = null
-                            },
+                            // 同「教室地点」：选完不收起，选中的那一项从列表里消失。
+                            onPick = { slots[index] = slots[index].copy(teacher = it) },
                         )
                     }
                     }
@@ -920,57 +924,12 @@ private fun RowHint(text: String) {
 }
 
 /**
- * 行尾箭头：点它才展开「课表里已有的地点 / 老师」，不点就是普通输入框。
- *
- * 和更新日志的折叠行是同一套语言：收起时朝右（「这里还有内容，点进去」），
- * 展开时原地转 90° 朝下。和同一张卡里「课程周期 / 课程节数」那几颗「>」同向同色。
- *
- * 两处细节决定它和别的箭头能不能连成一条竖线：
- * - 触控区是 40dp 的方框，但箭头**贴着方框右缘**（`CenterEnd`）而不是居中。
- *   居中会让它比 [FormRow] 自带的箭头往左缩 5dp（30dp 箭头在 40dp 框里各让 5dp），
- *   一页扫下来箭头一列是歪的。
- * - 点击不给圆形水波：圆钮压在输入行右边，涟漪会在白卡上闪一块圆灰。
- *   反馈改成按下时箭头自己淡一点（颜色透明度，不建图层）。
- */
-@Composable
-private fun HintArrow(expanded: Boolean, onClick: () -> Unit) {
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(180),
-        label = "hintArrow",
-    )
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = tween(90),
-        label = "hintArrowPress",
-    )
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.CenterEnd,
-    ) {
-        Chevron(
-            direction = ChevronDirection.Right,
-            // 与同行「课程周期 / 课程节数」的「>」同色，整页箭头只有一种灰。
-            // 按下时只调颜色的透明度，不动 alpha 图层：图层会把这颗自绘箭头单独合成一层。
-            tint = ChevronStyle.Tint.copy(alpha = 1f - 0.45f * press),
-            contentDescription = if (expanded) "收起已有选项" else "展开已有选项",
-            modifier = Modifier.rotate(rotation),
-        )
-    }
-}
-
-/**
  * 候选胶囊：把课表里已经存在的地点 / 老师铺在输入行下面，点一下直接填进去。
  *
- * 展开后**不主动滚动**：用户点箭头只是「多一个选择」，视角该停在他手指按的位置；
+ * 只在对应输入框获得焦点时展开（行尾不再挂箭头）：候选是「边打字边挑」的辅助，
+ * 不属于这一行的常驻结构——常驻的箭头会让整页每一行都以「>」结尾，读起来像是非点不可。
+ *
+ * 展开后**不主动滚动**：用户点进输入框只是开始打字，视角该停在他手指按的位置；
  * 自动滚到候选处会把上半张表单拽走，填到一半的字段突然换位。
  */
 @Composable

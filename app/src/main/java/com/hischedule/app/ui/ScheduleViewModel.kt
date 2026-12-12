@@ -2,6 +2,7 @@ package com.hischedule.app.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.Context
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseMergePreview
@@ -17,7 +18,10 @@ import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.reminderSemesterFor
 import com.hischedule.app.domain.scheduleToJson
 import com.hischedule.app.domain.semesterCoveringToday
+import com.hischedule.app.scraper.JwExamGradeSync
+import com.hischedule.app.scraper.JwTerm
 import com.hischedule.app.scraper.JwTermSync
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +33,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -656,6 +661,72 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch {
             // 同 setStartDate：周数也改正在查看的那张。
             resolveTargetSemester()?.let { repo.setSemesterWeeks(it.id, weeks) }
+        }
+    }
+
+    /**
+     * 考试安排：本地缓存，进页面先画它，点刷新才去教务要新数据。
+     *
+     * 不做「进页面自动抓」：这两个接口都要求一份有效的教务会话，没登录过的人会被
+     * 弹一句「请先去导入课表登录」——刚打开页面就顶一条提示很吵，所以只让刷新按钮触发。
+     */
+    val exams = repo.exams.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val grades = repo.grades.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _examsSyncing = MutableStateFlow(false)
+    val examsSyncing: StateFlow<Boolean> = _examsSyncing.asStateFlow()
+
+    private val _gradesSyncing = MutableStateFlow(false)
+    val gradesSyncing: StateFlow<Boolean> = _gradesSyncing.asStateFlow()
+
+    /** 刷新考试安排：抓一次、整表覆盖本地缓存，结果用一条轻提示回报。 */
+    fun refreshExams(context: Context) {
+        if (_examsSyncing.value) return
+        _examsSyncing.value = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    // 用当前课表的学期问考试（没有 `jwTermKey` 的手建学期退回按日期猜的学期）。
+                    val term = selectedSemester.value?.jwTermKey
+                        ?.split('-')
+                        ?.takeIf { it.size == 2 }
+                        ?.let { JwTerm(it[0], it[1]) }
+                        ?: JwTerm.guess()
+                    JwExamGradeSync.withSession(context) { session ->
+                        JwExamGradeSync.fetchExams(session, term)
+                    }
+                }
+            }
+            _examsSyncing.value = false
+            result.onSuccess { list ->
+                repo.replaceExams(list)
+                MessageCenter.post(if (list.isEmpty()) "没有查到考试安排" else "已更新 ${list.size} 场考试")
+            }.onFailure { error ->
+                MessageCenter.post("获取考试失败：${error.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    /** 刷新成绩：一次拿全部学期，整表覆盖。 */
+    fun refreshGrades(context: Context) {
+        if (_gradesSyncing.value) return
+        _gradesSyncing.value = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    JwExamGradeSync.withSession(context) { session ->
+                        JwExamGradeSync.fetchGrades(session)
+                    }
+                }
+            }
+            _gradesSyncing.value = false
+            result.onSuccess { list ->
+                repo.replaceGrades(list)
+                MessageCenter.post(if (list.isEmpty()) "没有查到成绩" else "已更新 ${list.size} 条成绩")
+            }.onFailure { error ->
+                MessageCenter.post("获取成绩失败：${error.message ?: "未知错误"}")
+            }
         }
     }
 

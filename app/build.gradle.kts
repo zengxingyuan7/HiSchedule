@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 21
-        // 1.2.0 正式版：没有渠道后缀，会被判为正式版（见 update/Updater.parseVersion），
-        // 正式与预览两条通道都会收到；预览版用户按版本号排在同基号 beta 之上，能直接升上来。
-        versionName = "1.2.0"
+        versionCode = 22
+        // 1.3.0-beta1 预发布：带 `-betaN` 后缀，只会推给「预发布通道」；
+        // 与 1.2.0 同签名，覆盖安装不丢数据。
+        versionName = "1.3.0-beta1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

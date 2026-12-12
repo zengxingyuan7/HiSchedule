@@ -1,0 +1,389 @@
+package com.hischedule.app.scraper
+
+import android.content.Context
+import com.hischedule.app.domain.Exam
+import com.hischedule.app.domain.Grade
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.IOException
+import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.LocalTime
+
+/**
+ * 考试安排 / 学生成绩：用**已经登录过的教务会话**直接调正方那两个查询接口。
+ *
+ * 接口、参数与解析口径都照搬参考实现（`GDOU-haida-schedule` 的 `gdouEndpoints.ts` /
+ * `examParser.ts` / `gradeParser.ts`，GPL-3.0，原项目 © aoligei233666）；本文件是对其
+ * 行为的 Kotlin 重写，许可同为 GPL-3.0。只做「海大正方」这一套，别的学校没有入口。
+ *
+ * 会话从哪来：不要求用户在这两页重新输密码。先看进程里的 [JwNativeSessions] 有没有
+ * 一套还带着 CAS 票据的会话（从导课页登录过就有了），没有再拿 [JwTicketStore] 里
+ * 加密落盘的票据静默换一次教务会话——和导课页的「续期」是同一条路。
+ * 两条都没有才报「请先去导入课表登录一次」：登录是导课页的活，这两页只做只读查询。
+ */
+object JwExamGradeSync {
+
+    /** 正方不同版本挂在三个路径上（`gnmkdm` 也不一样）：按顺序试，第一个通的就用。 */
+    private val EXAM_PATHS = listOf(
+        "/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105",
+        "/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358110",
+        "/kwgl/kscx_cxXsksxx.html?doType=query&gnmkdm=N358105",
+    )
+
+    private val GRADE_PATHS = listOf(
+        "/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005",
+        "/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005",
+    )
+
+    // ---------------------------------------------------------------- 会话
+
+    /**
+     * 借一个可用的教务会话跑 [block]。
+     *
+     * 失败一律抛 [IOException]，message 已经是可以直接显示的中文（和导课页同一套写法）。
+     */
+    fun <T> withSession(context: Context, block: (JwNativeSession) -> T): T {
+        // 现在只有广东海洋大学登记了原生通道；别的学校这两页没有入口。
+        val school = JwSchools.all.firstOrNull { it.routes.isNotEmpty() }
+            ?: throw IOException("当前学校暂不支持考试 / 成绩查询")
+        val channel = JwNativeRouter.resolve(school.routes)
+        val account = JwAccountStore.activeUser(context)
+            .ifBlank { JwAccountStore.list(context).firstOrNull()?.user.orEmpty() }
+        if (account.isBlank()) throw IOException("请先在「导入课表」登录")
+
+        val session = JwNativeSessions.of(channel)
+        if (JwNativeSessions.authedUser(channel) == account && session.hasTicket()) {
+            return block(session)
+        }
+        val saved = JwTicketStore.load(context, channel.casLoginUrl, account)
+            ?: throw IOException("登录已过期，请重新登录")
+        session.importCookies(saved)
+        return when (val outcome = session.completeService()) {
+            is JwNativeSession.LoginOutcome.Ok -> {
+                JwNativeSessions.setAuthedUser(channel, account)
+                block(session)
+            }
+
+            is JwNativeSession.LoginOutcome.NeedReauth ->
+                throw IOException("请重新登录教务")
+
+            is JwNativeSession.LoginOutcome.NeedCaptcha ->
+                throw IOException("请重新登录教务")
+
+            is JwNativeSession.LoginOutcome.Failed -> {
+                // 票被服务端否掉就一起删干净：留着它再去拉登录页只会被 302 回首页。
+                // 网络抖动 / HTTP 5xx 则把票留着，下次还能再试。
+                if (outcome.ticketInvalid) {
+                    JwTicketStore.clear(context, channel.casLoginUrl, account)
+                    session.clearCookies()
+                    JwNativeSessions.reset(channel)
+                }
+                throw IOException(outcome.message)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 考试
+
+    /** 取一个学期的考试安排。[term] 决定 `xnm` / `xqm` 两个参数。 */
+    fun fetchExams(session: JwNativeSession, term: JwTerm): List<Exam> {
+        val now = System.currentTimeMillis()
+        val body = form(
+            "xnm" to term.xnm,
+            "xqm" to term.xqm,
+            "ksmcdmb_id" to "",
+            "kch" to "",
+            "kc" to "",
+            "ksrq" to "",
+            "kkbm_id" to "",
+            "_search" to "false",
+            "nd" to now.toString(),
+            "queryModel.showCount" to "100",
+            "queryModel.currentPage" to "1",
+            "queryModel.sortName" to "",
+            "queryModel.sortOrder" to "asc",
+            "time" to "0",
+        )
+        val text = postAny(session, EXAM_PATHS, body)
+        if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+            throw IOException("登录已过期，请重新登录")
+        }
+        return parseExams(text)
+    }
+
+    /** 解析正方 `/kwgl/kscx_cxXsksxxIndex.html?doType=query` 的 JSON。 */
+    fun parseExams(json: String): List<Exam> {
+        val list = rows(json) ?: return emptyList()
+        val seen = LinkedHashSet<String>()
+        val exams = mutableListOf<Exam>()
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val courseName = first(item, "kcmc")
+            if (courseName.isBlank()) continue
+
+            val kssj = first(item, "kssj")
+            val ksrq = first(item, "ksrq")
+            val qzsj = first(item, "qzsj")
+            val time = parseExamTime(kssj, ksrq, qzsj)
+            val fallback = listOf(ksrq, qzsj).filter { it.isNotBlank() }.joinToString(" ")
+            val rawTime = kssj.ifBlank { fallback }.ifBlank {
+                time.date?.let { date ->
+                    if (time.start != null && time.end != null) {
+                        "$date(${time.start}-${time.end})"
+                    } else {
+                        date.toString()
+                    }
+                }.orEmpty()
+            }
+            val location = first(item, "cdmc", "jsmc", "ksdd").ifBlank { "考场待公布" }
+            val seat = first(item, "zwh", "jsz")
+            val examType = listOf(first(item, "ksfs"), first(item, "ksxzmc"))
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+                .ifBlank { first(item, "ksmc") }
+                .ifBlank { "期末考试" }
+
+            val dedup = "$courseName|$rawTime|$location|$seat"
+            if (!seen.add(dedup)) continue
+
+            exams += Exam(
+                id = "exam-$i",
+                courseName = courseName,
+                courseCode = first(item, "kch", "kch_id"),
+                examType = examType,
+                date = time.date,
+                start = time.start,
+                end = time.end,
+                rawTime = rawTime.ifBlank { "时间待公布" },
+                location = location,
+                seat = seat,
+                campus = first(item, "cdxqmc", "xqmc"),
+                invigilator = first(item, "jklsmc", "xm"),
+            )
+        }
+        return exams
+    }
+
+    private class ExamTime(val date: LocalDate?, val start: LocalTime?, val end: LocalTime?)
+
+    /**
+     * 从「2026-06-18(09:00-11:00)」「2026年06月18日 14:30~16:30」这类自由文本里抠日期与时段。
+     *
+     * 解析不出来就留 null（界面显示原文）——**不拿当前时间补**：补出来的倒计时全是错的。
+     */
+    private fun parseExamTime(kssj: String, ksrq: String, qzsj: String): ExamTime {
+        val combined = "$kssj $ksrq $qzsj"
+            .replace('（', '(')
+            .replace('）', ')')
+            .replace('：', ':')
+            .replace('–', '-')
+            .replace('—', '-')
+            .replace("年", "-")
+            .replace("月", "-")
+            .replace("日", " ")
+            .trim()
+
+        val date = DATE_RE.find(combined)?.let { match ->
+            val year = match.groupValues[1].toIntOrNull() ?: return@let null
+            val month = match.groupValues[3].toIntOrNull() ?: return@let null
+            val day = match.groupValues[4].toIntOrNull() ?: return@let null
+            runCatching { LocalDate.of(year, month, day) }.getOrNull()
+        }
+        val times = TIME_RE.find(combined)
+        val start = times?.let { toLocalTime(it.groupValues[1], it.groupValues[2]) }
+        val end = times?.let { toLocalTime(it.groupValues[3], it.groupValues[4]) }
+        return ExamTime(date, start, end)
+    }
+
+    private fun toLocalTime(hour: String, minute: String): LocalTime? =
+        runCatching { LocalTime.of(hour.toInt(), minute.toInt()) }.getOrNull()
+
+    // ---------------------------------------------------------------- 成绩
+
+    /** 一次拿全部学期：`xnm` / `xqm` 留空，正方会把这个学生的成绩都返回。 */
+    fun fetchGrades(session: JwNativeSession): List<Grade> {
+        val body = form(
+            "xnm" to "",
+            "xqm" to "",
+            "_search" to "false",
+            "nd" to System.currentTimeMillis().toString(),
+            "queryModel.showCount" to "5000",
+            "queryModel.currentPage" to "1",
+            "queryModel.sortName" to "",
+            "queryModel.sortOrder" to "asc",
+            "time" to "0",
+        )
+        val text = postAny(session, GRADE_PATHS, body)
+        if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+            throw IOException("登录已过期，请重新登录")
+        }
+        return parseGrades(text)
+    }
+
+    /** 解析正方 `/cjcx/cjcx_cxXsgrcj.html?doType=query` 的 JSON。 */
+    fun parseGrades(json: String): List<Grade> {
+        val list = rows(json) ?: return emptyList()
+        val seen = LinkedHashSet<String>()
+        val grades = mutableListOf<Grade>()
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val courseName = first(item, "kcmc")
+            if (courseName.isBlank()) continue
+
+            val courseCode = first(item, "kch", "kch_id")
+            val credit = first(item, "xf").toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+
+            val scoreText = first(item, "cj", "bfzcj")
+            val scoreRaw = first(item, "bfzcj", "cj").toDoubleOrNull()
+            val mapped = TEXT_SCORES[scoreText]
+            val score = scoreRaw ?: mapped?.score
+
+            val gpaRaw = first(item, "jd").toDoubleOrNull()
+            // 教务没给绩点时本机按分数折算（60 分起每 10 分 1 个绩点），等级制用对照表。
+            val gpa = when {
+                gpaRaw != null && gpaRaw >= 0 -> gpaRaw
+                mapped != null -> mapped.gpa
+                score != null -> scoreToGpa(score)
+                else -> 0.0
+            }
+            val passed = when {
+                gpaRaw != null && gpaRaw >= 0 -> gpaRaw > 0 || (score ?: 0.0) >= 60
+                mapped != null -> mapped.passed
+                else -> (score ?: 0.0) >= 60
+            }
+
+            val academicYear = academicYearOf(item)
+            val semester = semesterOf(item)
+            val termKey = "$academicYear 第${semester}学期"
+            val examNature = first(item, "ksxz", "ksxzmc").ifBlank { "正常考试" }
+
+            val dedup = "$courseCode|$termKey|$examNature|$scoreText"
+            if (!seen.add(dedup)) continue
+
+            grades += Grade(
+                id = "grade-$i-$courseCode-$termKey",
+                courseName = courseName,
+                courseCode = courseCode,
+                termKey = termKey,
+                termOrder = termOrderOf(academicYear, semester),
+                credit = credit,
+                scoreText = scoreText.ifBlank { "-" },
+                score = score,
+                gpa = gpa,
+                category = first(item, "kcxzmc", "kclbmc").ifBlank { "普通课程" },
+                examNature = examNature,
+                teacher = first(item, "jsxm"),
+                passed = passed,
+            )
+        }
+        return grades.sortedWith(
+            compareByDescending<Grade> { it.termOrder }.thenByDescending { it.credit },
+        )
+    }
+
+    /** 「2024-2025 第1学期」这种展示名里的学年；教务给 `xnmmc` 时直接用它。 */
+    private fun academicYearOf(item: JSONObject): String {
+        val name = first(item, "xnmmc")
+        if (name.contains('-')) return name
+        val year = first(item, "xnm").toIntOrNull()
+        return if (year != null && year > 2000) "$year-${year + 1}" else name.ifBlank { "当前学年" }
+    }
+
+    /** 学期序号 1/2/3：`xqmmc` 是「第几学期」，`xqm` 是正方内部码（3/12/16）。 */
+    private fun semesterOf(item: JSONObject): String {
+        val name = first(item, "xqmmc")
+        if (name == "1" || name == "2" || name == "3") return name
+        return when (first(item, "xqm")) {
+            "3" -> "1"
+            "12" -> "2"
+            "16" -> "3"
+            else -> name.ifBlank { "1" }
+        }
+    }
+
+    /** 排序值：学年起始年 × 10 + 第几学期，越大越新。 */
+    private fun termOrderOf(academicYear: String, semester: String): Int {
+        val start = academicYear.take(4).toIntOrNull() ?: 0
+        val term = semester.toIntOrNull() ?: 0
+        return start * 10 + term
+    }
+
+    /** 60 分以下 0 绩点，100 分满绩 5.0，中间线性。 */
+    private fun scoreToGpa(score: Double): Double {
+        if (score < 60) return 0.0
+        if (score >= 100) return 5.0
+        return Math.round((score - 50) / 10 * 100) / 100.0
+    }
+
+    private class TextScore(val score: Double, val gpa: Double, val passed: Boolean)
+
+    /** 等级制成绩的折算表（与参考实现逐项一致）。 */
+    private val TEXT_SCORES: Map<String, TextScore> = mapOf(
+        "优秀" to TextScore(95.0, 4.5, true),
+        "优" to TextScore(95.0, 4.5, true),
+        "良好" to TextScore(85.0, 3.5, true),
+        "良" to TextScore(85.0, 3.5, true),
+        "中等" to TextScore(75.0, 2.5, true),
+        "中" to TextScore(75.0, 2.5, true),
+        "及格" to TextScore(65.0, 1.5, true),
+        "合格" to TextScore(80.0, 3.0, true),
+        "通过" to TextScore(80.0, 3.0, true),
+        "免修" to TextScore(85.0, 3.5, true),
+        "不及格" to TextScore(50.0, 0.0, false),
+        "不合格" to TextScore(50.0, 0.0, false),
+        "未通过" to TextScore(50.0, 0.0, false),
+        "缺考" to TextScore(0.0, 0.0, false),
+        "缓考" to TextScore(0.0, 0.0, false),
+    )
+
+    // ---------------------------------------------------------------- 工具
+
+    private val DATE_RE = Regex("""(\d{4})([-/.])(\d{1,2})\2(\d{1,2})""")
+
+    private val TIME_RE = Regex(
+        """(\d{1,2}):(\d{2})(?::\d{2})?\s*[-~至]\s*(\d{1,2}):(\d{2})(?::\d{2})?""",
+    )
+
+    /** 正方这两个接口在 `items` / `rows` 里返回列表，个别版本直接给数组。 */
+    private fun rows(json: String): JSONArray? {
+        val root = runCatching { JSONTokener(json).nextValue() }.getOrNull() ?: return null
+        return when (root) {
+            is JSONArray -> root
+            is JSONObject -> root.optJSONArray("items") ?: root.optJSONArray("rows")
+            else -> null
+        }
+    }
+
+    private fun first(item: JSONObject, vararg keys: String): String {
+        keys.forEach { key ->
+            if (!item.has(key)) return@forEach
+            val text = item.optString(key).trim()
+            if (text.isNotEmpty() && text != "null") return text
+        }
+        return ""
+    }
+
+    private fun form(vararg fields: Pair<String, String>): String =
+        fields.joinToString("&") { (key, value) ->
+            URLEncoder.encode(key, "UTF-8") + "=" + URLEncoder.encode(value, "UTF-8")
+        }
+
+    /**
+     * 同一份表单依次打 [paths]，第一个拿得到响应的就用。
+     *
+     * 只有「路径不对」（404 / 405）这类异常才换下一个；会话失效由
+     * [JwNativeSession.postApi] 自己重新握手，通不了时它抛的那条错误会原样带上去。
+     */
+    private fun postAny(session: JwNativeSession, paths: List<String>, body: String): String {
+        var last: Throwable? = null
+        paths.forEach { path ->
+            val text = runCatching { session.postApi(path, body) }
+                .onFailure { last = it }
+                .getOrNull()
+            if (text != null) return text
+        }
+        throw IOException(last?.message ?: "教务接口没有返回数据")
+    }
+}

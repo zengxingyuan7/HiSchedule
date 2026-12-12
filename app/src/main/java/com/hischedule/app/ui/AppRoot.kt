@@ -87,6 +87,8 @@ import com.hischedule.app.ui.components.LocalGlassRecordingSuppressed
 import com.hischedule.app.ui.components.GlassRecordingOverride
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.course.CourseManageScreen
+import com.hischedule.app.ui.exam.ExamScreen
+import com.hischedule.app.ui.grade.GradeScreen
 import com.hischedule.app.ui.semester.SemesterScreen
 import com.hischedule.app.ui.settings.AboutScreen
 import com.hischedule.app.ui.settings.ChangelogScreen
@@ -102,6 +104,7 @@ import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.today.TodayScreen
 import com.hischedule.app.ui.week.WeekScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -120,16 +123,20 @@ private const val ROUTE_COURSE_MANAGE = "courseManage"
 /** 课程管理进来的编辑页：整门课的全部时段都铺开（课程卡片只读，不再有「只看一段」的入口）。 */
 private const val ROUTE_COURSE_EDITOR_ALL = "courseEditorAll/{courseId}"
 private const val ROUTE_ABOUT = "about"
+/** 今日页右上角的两颗按钮：考试 / 成绩，都是只读的教务数据页。 */
+private const val ROUTE_EXAMS = "exams"
+private const val ROUTE_GRADES = "grades"
 private const val ROUTE_CHANGELOG = "changelog"
 private const val ROUTE_LICENSES = "licenses"
 
 /** 许可证正文页：只带一个许可标识（gpl-3.0 / apache-2.0 / mit），正文从 assets 读。 */
 private const val ROUTE_LICENSE_TEXT = "license/{doc}"
 
-/** tab 序号。 */
-private const val TAB_WEEK = 0
-private const val TAB_MINE = 1
-private const val TAB_COUNT = 2
+/** tab 序号。今日在最左，是打开软件的第一屏。 */
+private const val TAB_TODAY = 0
+private const val TAB_WEEK = 1
+private const val TAB_MINE = 2
+private const val TAB_COUNT = 3
 
 /**
  * 当前 tab 是否在前台。两个 tab 常驻组合树，后台页照样会收到 settings 等流的变化；
@@ -216,23 +223,25 @@ fun AppRoot(vm: ScheduleViewModel) {
 
     // 当前 tab 只存在一个 Int 里，不再走导航栈：切 tab 只是换显示对象，
     // 页面不会被销毁重建，所以没有整页重新组合的开销。
-    var tabIndex by rememberSaveable { mutableIntStateOf(TAB_WEEK) }
+    var tabIndex by rememberSaveable { mutableIntStateOf(TAB_TODAY) }
     // 选择面板的宿主：面板必须从录制层外面画出来（否则玻璃会采到自己，见 GlassSheet.kt），
     // 各页面只负责 show 一段内容进来。
     val glassSheet = remember { GlassSheetHost() }
     // 已经进入过组合的 tab。放进快照状态：切 tab 时和 tabIndex 一起写，同一帧生效。
-    // 周课表从第一帧起就参与组合与绘制（alpha=0，看不见），因为它是冷启动后最可能被
-    // 点开的一页：让它在启动那一帧里把「首次布局 + 首次绘制文字」的成本一起付掉，
+    // 等一周课表（今日页旁边最可能被点开的一页）从第一帧起就参与组合与绘制（alpha=0，看不见）：
+    // 让它在启动那一帧里把「首次布局 + 首次绘制文字」的成本一起付掉，
     // 用户点进来时就只剩一次很轻的显示切换。付在启动里比付在点击里便宜得多。
     //
-    // 初值跟着 tabIndex 走，不写死 TAB_WEEK：这个集合是普通 remember，而 tabIndex 是
+    // 初值带上 tabIndex，不写死 TAB_WEEK：这个集合是普通 remember，而 tabIndex 是
     // rememberSaveable——Activity 因配置变更重建、或从后台被回收后恢复，tabIndex 可以
     // 恢复成「我的」而集合只剩「本周」。两者错开一步就是：选中的那页压根没进组合
     // （TabSlot 第一行 `if (!composed) return`）→ 整屏空白，只剩 dock 还亮着「我的」。
-    var composedTabs by remember { mutableStateOf(setOf(tabIndex)) }
+    var composedTabs by remember { mutableStateOf(setOf(tabIndex, TAB_WEEK)) }
     // 预热页同理：初值跟着 tabIndex，否则重建后「正在显示的那页」会被当成 alpha=0 的预热层
-    // 压在底下——tab 高亮正常，内容却看不见。
-    var warmingTab by remember { mutableIntStateOf(tabIndex) }
+    // 压在底下——tab 高亮正常，内容却看不见。首屏（今日）显示时，预热的是本周页。
+    var warmingTab by remember {
+        mutableIntStateOf(if (tabIndex == TAB_TODAY) TAB_WEEK else tabIndex)
+    }
 
     // 学校选择页选中的学校：选学校传该校（导入页不显示地址栏），自定义传 null（保留地址栏）。
     var importSchool by remember { mutableStateOf<JwSchool?>(null) }
@@ -508,6 +517,14 @@ fun AppRoot(vm: ScheduleViewModel) {
                             tabIndex = { tabIndex },
                             composedTabs = composedTabs,
                             warmingTab = warmingTab,
+                            today = {
+                                TodayScreen(
+                                    vm = vm,
+                                    // 右上角两颗按钮：考试 / 成绩。入口只放在今日页，别处不再重复。
+                                    onOpenExams = { navController.navigate(ROUTE_EXAMS) },
+                                    onOpenGrades = { navController.navigate(ROUTE_GRADES) },
+                                )
+                            },
                             week = {
                                 WeekScreen(
                                     vm = vm,
@@ -729,6 +746,12 @@ fun AppRoot(vm: ScheduleViewModel) {
                                 }
                             }
                         }
+                        subPage(ROUTE_EXAMS) {
+                            ExamScreen(vm = vm, onBack = { navController.popBackStack() })
+                        }
+                        subPage(ROUTE_GRADES) {
+                            GradeScreen(vm = vm, onBack = { navController.popBackStack() })
+                        }
                         subPage(ROUTE_ABOUT) {
                             AboutScreen(
                                 vm = vm,
@@ -763,14 +786,12 @@ fun AppRoot(vm: ScheduleViewModel) {
             }
         }
 
-        // dock 宽度按「三 tab 时代单个格子的宽度」反推：每格宽度保持不变，
-        // 少一个 tab 就只让整条变窄，而不是把剩下两个图标拉开、水滴撑大。
-        // 以后把今日页加回来时，TAB_COUNT 变回 3，宽度会自动恢复成原来的整条。
+        // dock 宽度按「单格宽度固定」的口径算：每格宽度保持不变，tab 数量变化时只让整条
+        // 变宽 / 变窄，而不是把图标拉开、水滴撑大。现在三个 tab（今日 / 本周 / 我的），
+        // TAB_COUNT 就是 3，下面的 /3f 与它对齐；以后增删 tab 时改 TAB_COUNT 即可。
         //
         // 160dp 是两侧共留的边距（原来是 144dp）。dock 高度缩到 56 之后，
-        // 如果宽度不动，两个格子会显得又宽又扁、图标像是被摊开贴在一条长条上。
-        // 加大这 16dp 让整条收窄约 11dp（390dp 屏上 166dp → 156dp），
-        // 单格 74dp 仍宽于 48dp 的按钮，胶囊的圆头也还站得住。
+        // 如果宽度不动，格子会显得又宽又扁、图标像是被摊开贴在一条长条上。
         val dockWidth = with(LocalConfiguration.current) {
             ((screenWidthDp.dp - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
         }
@@ -816,8 +837,16 @@ fun AppRoot(vm: ScheduleViewModel) {
                 repeat(TAB_COUNT) { index ->
                     LiquidBottomTab(onClick = { selectTab(index) }) {
                         NavIcon(
-                            icon = if (index == TAB_WEEK) AppIcons.CalendarWeek else AppIcons.User,
-                            label = if (index == TAB_WEEK) "本周" else "我的",
+                            icon = when (index) {
+                                TAB_TODAY -> AppIcons.Sun
+                                TAB_WEEK -> AppIcons.CalendarWeek
+                                else -> AppIcons.User
+                            },
+                            label = when (index) {
+                                TAB_TODAY -> "今日"
+                                TAB_WEEK -> "本周"
+                                else -> "我的"
+                            },
                         )
                     }
                 }
@@ -839,21 +868,28 @@ fun AppRoot(vm: ScheduleViewModel) {
 }
 
 /**
- * 两个 tab 的容器。选中项通过 lambda 延迟读取，让「换 tab」引起的失效只发生在这个
+ * 三个 tab 的容器。选中项通过 lambda 延迟读取，让「换 tab」引起的失效只发生在这个
  * 小容器里 —— 否则 AppRoot 整个函数体（Scaffold、NavHost、dock）都要跟着重组一遍。
  *
- * 两个页面从启动起就一直放在这里，谁被选中只是 alpha / 层级不同，没有组合与销毁。
+ * 三个页面从启动起就一直放在这里，谁被选中只是 alpha / 层级不同，没有组合与销毁。
  */
 @Composable
 private fun TabHost(
     tabIndex: () -> Int,
     composedTabs: Set<Int>,
     warmingTab: Int,
+    today: @Composable () -> Unit,
     week: @Composable () -> Unit,
     mine: @Composable () -> Unit,
 ) {
     val selected = tabIndex()
     Box(Modifier.fillMaxSize()) {
+        TabSlot(
+            composed = composedTabs.contains(TAB_TODAY),
+            visible = selected == TAB_TODAY,
+            warming = warmingTab == TAB_TODAY,
+            content = today,
+        )
         TabSlot(
             composed = composedTabs.contains(TAB_WEEK),
             visible = selected == TAB_WEEK,

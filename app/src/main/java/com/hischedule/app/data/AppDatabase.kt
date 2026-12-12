@@ -13,6 +13,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -65,6 +66,53 @@ data class CourseEntity(
     val origin: String = "manual",
 )
 
+/**
+ * 一场考试（教务「考试安排」抓下来的缓存）。
+ *
+ * 不挂学期外键：考试可能排在一个 App 里还没有课表的学期上，绑外键会让那条记录存不进来。
+ * 每次刷新整表覆盖，所以主键只需要在这一次抓取里唯一（`exam-0`、`exam-1`…）。
+ */
+@Entity(tableName = "exams", primaryKeys = ["id"])
+data class ExamEntity(
+    val id: String,
+    val courseName: String,
+    val courseCode: String,
+    val examType: String,
+    /** ISO 日期（`2026-06-18`），解析不出来时是空串。 */
+    val date: String,
+    val startTime: String,
+    val endTime: String,
+    val rawTime: String,
+    val location: String,
+    val seat: String,
+    val campus: String,
+    val invigilator: String,
+)
+
+/**
+ * 一条成绩（教务「学生成绩」抓下来的缓存）。
+ *
+ * 同样不挂学期外键：成绩跨很多个学期，其中大部分在 App 里根本没有课表。
+ * 学期只按教务给的展示名 + 排序值存下来（`termKey` / `termOrder`）。
+ */
+@Entity(tableName = "grades", primaryKeys = ["id"])
+data class GradeEntity(
+    val id: String,
+    val courseName: String,
+    val courseCode: String,
+    val termKey: String,
+    val termOrder: Int,
+    val credit: Double,
+    val scoreText: String,
+    /** 等级制（优秀 / 及格）没有数值分时为 null。 */
+    val score: Double?,
+    val gpa: Double,
+    val category: String,
+    val examNature: String,
+    val teacher: String,
+    val passed: Boolean,
+)
+
 /** 一套作息时间表：节次序列化为 "节号|开始|结束;..."。 */
 @Entity(tableName = "schedule_templates", primaryKeys = ["id"])
 data class ScheduleTemplateEntity(
@@ -101,6 +149,37 @@ interface ScheduleDao {
 
     @Query("SELECT * FROM schedule_templates ORDER BY createdAt DESC")
     fun templates(): Flow<List<ScheduleTemplateEntity>>
+
+    @Query("SELECT * FROM exams")
+    fun exams(): Flow<List<ExamEntity>>
+
+    @Query("DELETE FROM exams")
+    suspend fun clearExams()
+
+    @Upsert
+    suspend fun upsertExams(exams: List<ExamEntity>)
+
+    /** 整表覆盖：刷新拿到的就是全量，留着上次的行只会多出已经改期的旧记录。 */
+    @Transaction
+    suspend fun replaceExams(exams: List<ExamEntity>) {
+        clearExams()
+        upsertExams(exams)
+    }
+
+    @Query("SELECT * FROM grades")
+    fun grades(): Flow<List<GradeEntity>>
+
+    @Query("DELETE FROM grades")
+    suspend fun clearGrades()
+
+    @Upsert
+    suspend fun upsertGrades(grades: List<GradeEntity>)
+
+    @Transaction
+    suspend fun replaceGrades(grades: List<GradeEntity>) {
+        clearGrades()
+        upsertGrades(grades)
+    }
 
     @Upsert
     suspend fun upsertTemplate(template: ScheduleTemplateEntity)
@@ -142,8 +221,10 @@ interface ScheduleDao {
         SemesterEntity::class,
         CourseEntity::class,
         ScheduleTemplateEntity::class,
+        ExamEntity::class,
+        GradeEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -281,6 +362,37 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v11 → v12：新增考试、成绩两张缓存表。
+         *
+         * 只有建表，不动已有数据：两份数据都是「刷新时整表覆盖」的派生缓存，
+         * 升级后第一屏是空态，用户点一次刷新就回来了。
+         */
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `exams` (" +
+                        "`id` TEXT NOT NULL, `courseName` TEXT NOT NULL, " +
+                        "`courseCode` TEXT NOT NULL, `examType` TEXT NOT NULL, " +
+                        "`date` TEXT NOT NULL, `startTime` TEXT NOT NULL, " +
+                        "`endTime` TEXT NOT NULL, `rawTime` TEXT NOT NULL, " +
+                        "`location` TEXT NOT NULL, `seat` TEXT NOT NULL, " +
+                        "`campus` TEXT NOT NULL, `invigilator` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `grades` (" +
+                        "`id` TEXT NOT NULL, `courseName` TEXT NOT NULL, " +
+                        "`courseCode` TEXT NOT NULL, `termKey` TEXT NOT NULL, " +
+                        "`termOrder` INTEGER NOT NULL, `credit` REAL NOT NULL, " +
+                        "`scoreText` TEXT NOT NULL, `score` REAL, `gpa` REAL NOT NULL, " +
+                        "`category` TEXT NOT NULL, `examNature` TEXT NOT NULL, " +
+                        "`teacher` TEXT NOT NULL, `passed` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "hischedule.db")
                 .addMigrations(
@@ -294,6 +406,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_8_9,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
+                    MIGRATION_11_12,
                 )
                 .build()
                 .also { instance = it }

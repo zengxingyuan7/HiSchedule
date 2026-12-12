@@ -179,6 +179,8 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `AppTag` | `design/AppTag.kt` | 小标签（「预发布」「当前版本」「测试功能」）。**不要另写 Tag** |
 | `AppIcons` | `design/AppIcons.kt` | **全 App 唯一的图标出处**：24 网格、2dp 描边、圆头圆角（几何取自 Lucide Icons，ISC）。新增图标加在这里，不要在页面里另找一套 |
 | `PageNote` | `design/PageText.kt` | 卡片外的一段灰色说明 |
+| `EmptyScheduleHint` | `components/EmptyScheduleHint.kt` | 课表类空态：细线日历 + 一句 13sp 灰字（「今天没有课」「本周没有课」「还没有课表」）。加载中 / 失败别用它 |
+| `EmptyHint` | `components/EmptyHint.kt` | 通用空态：**属于这一页的** `AppIcons` 线稿 + 一句 13sp 灰字（考试页 `SquarePen`、成绩页 `ChartColumn`）。课表类空态仍用 `EmptyScheduleHint`；加载中 / 失败用 `HintSlot` |
 | `PageFooterNote` | `design/PageText.kt` | 页面最后一行小字（版权、页脚） |
 | `DialogNote` | `design/PageText.kt` | 弹窗正文的一段说明（13sp 居中）。当「结论」读的那句传 `color = TextPrimary` |
 | `HintSlot` + `CenteredHint` | `design/StatusHint.kt` | 加载中 / 空 / 失败在滚动页里的居中落点 |

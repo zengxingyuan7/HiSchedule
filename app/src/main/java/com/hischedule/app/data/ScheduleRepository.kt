@@ -7,6 +7,8 @@ import com.hischedule.app.domain.CourseOrigin
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.DEFAULT_TEMPLATE_ID
 import com.hischedule.app.domain.DEFAULT_TEMPLATE_NAME
+import com.hischedule.app.domain.Exam
+import com.hischedule.app.domain.Grade
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.planCourseMerge
@@ -33,6 +35,24 @@ class ScheduleRepository(
 
     fun courses(semesterId: String): Flow<List<Course>> =
         dao.courses(semesterId).map { list -> list.map(CourseEntity::toDomain) }
+
+    /** 考试：按开考时间从早到晚，没有日期的排在最后（「时间待定」不该挤在最前）。 */
+    val exams: Flow<List<Exam>> = dao.exams().map { list ->
+        list.map(ExamEntity::toDomain).sortedWith(
+            compareBy<Exam> { it.date ?: LocalDate.MAX }
+                .thenBy { it.start ?: LocalTime.MAX },
+        )
+    }
+
+    /** 成绩：按学期从新到旧，同学期按学分从大到小。 */
+    val grades: Flow<List<Grade>> = dao.grades().map { list ->
+        list.map(GradeEntity::toDomain)
+            .sortedWith(compareByDescending<Grade> { it.termOrder }.thenByDescending { it.credit })
+    }
+
+    suspend fun replaceExams(exams: List<Exam>) = dao.replaceExams(exams.map(Exam::toEntity))
+
+    suspend fun replaceGrades(grades: List<Grade>) = dao.replaceGrades(grades.map(Grade::toEntity))
 
     suspend fun ensureSemester(semester: Semester) {
         dao.upsertSemester(semester.toEntity())
@@ -253,4 +273,67 @@ private fun Course.toEntity() = CourseEntity(
     endPeriod = endPeriod,
     note = note,
     origin = origin.code,
+)
+
+private fun ExamEntity.toDomain() = Exam(
+    id = id,
+    courseName = courseName,
+    courseCode = courseCode,
+    examType = examType,
+    // 空串 = 那次没解析出日期 / 时间；解析失败就留 null，界面显示 rawTime 原文。
+    date = runCatching { LocalDate.parse(date) }.getOrNull(),
+    start = runCatching { LocalTime.parse(startTime) }.getOrNull(),
+    end = runCatching { LocalTime.parse(endTime) }.getOrNull(),
+    rawTime = rawTime,
+    location = location,
+    seat = seat,
+    campus = campus,
+    invigilator = invigilator,
+)
+
+private fun Exam.toEntity() = ExamEntity(
+    id = id,
+    courseName = courseName,
+    courseCode = courseCode,
+    examType = examType,
+    date = date?.toString().orEmpty(),
+    startTime = start?.toString().orEmpty(),
+    endTime = end?.toString().orEmpty(),
+    rawTime = rawTime,
+    location = location,
+    seat = seat,
+    campus = campus,
+    invigilator = invigilator,
+)
+
+private fun GradeEntity.toDomain() = Grade(
+    id = id,
+    courseName = courseName,
+    courseCode = courseCode,
+    termKey = termKey,
+    termOrder = termOrder,
+    credit = credit,
+    scoreText = scoreText,
+    score = score,
+    gpa = gpa,
+    category = category,
+    examNature = examNature,
+    teacher = teacher,
+    passed = passed,
+)
+
+private fun Grade.toEntity() = GradeEntity(
+    id = id,
+    courseName = courseName,
+    courseCode = courseCode,
+    termKey = termKey,
+    termOrder = termOrder,
+    credit = credit,
+    scoreText = scoreText,
+    score = score,
+    gpa = gpa,
+    category = category,
+    examNature = examNature,
+    teacher = teacher,
+    passed = passed,
 )
