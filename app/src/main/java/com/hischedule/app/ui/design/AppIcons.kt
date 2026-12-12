@@ -121,6 +121,27 @@ object AppIcons {
         )
     }
 
+    /** 考试：一张纸 + 一支笔（Lucide square-pen），读作「答题」，不是「列表 / 待办」。 */
+    val SquarePen: ImageVector by lazy {
+        strokeIcon(
+            "square-pen",
+            "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7",
+            "M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62" +
+                "l.84-2.873a2 2 0 0 1 .505-.853z",
+        )
+    }
+
+    /** 成绩：柱状图（Lucide chart-column）。成绩是「分数 / 统计」，不是毕业帽。 */
+    val ChartColumn: ImageVector by lazy {
+        strokeIcon(
+            "chart-column",
+            "M3 3v16a2 2 0 0 0 2 2h16",
+            "M18 17V9",
+            "M13 17V5",
+            "M8 17v-3",
+        )
+    }
+
     val User: ImageVector by lazy {
         strokeIcon(
             "user",

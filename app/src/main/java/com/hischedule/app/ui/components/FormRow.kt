@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,13 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 表单行：左边标签、右边内容，右侧可带箭头。行高与设置页单行一致，
  * 取 [SettingsStyle.RowHeight]，不随行尾部件的尺寸浮动。
  *
+ * 右侧那根对齐线由两种行共同决定：
+ * - 带箭头的行（`chevron = true`）：箭头贴在最右边；
+ * - 键盘输入行（`inputRow = true`）：什么也不画，但**留出和箭头等宽的一列**，
+ *   让输入值和提示词的右边缘停在箭头行的值那一条线上。
+ * 其余行（选择器、菜单这类非键盘输入）不留空列，内容直接贴到最右边——
+ * 它们右边没有东西，硬留 30dp 会读成「这里缺了个箭头」。
+ *
  * 行内不画分隔线——整页每行一条线会让表单看起来碎成一格一格。
  * 需要分组时由页面自己插一条缩进线；放进白卡里的页面（AddCourseScreen）改用卡片间的分组，
  * 行与行之间是卡片内那条发丝线，见 [horizontalPadding]。
@@ -48,6 +56,7 @@ import com.hischedule.app.ui.theme.TextSecondary
 fun FormRow(
     label: String,
     chevron: Boolean = false,
+    inputRow: Boolean = false,
     onClick: (() -> Unit)? = null,
     horizontalPadding: Dp = 20.dp,
     content: @Composable RowScope.() -> Unit,
@@ -88,11 +97,20 @@ fun FormRow(
                 content = content,
             )
         }
-        if (chevron) {
-            Chevron(
-                direction = ChevronDirection.Right,
-                tint = ChevronStyle.Tint,
-            )
+        // 行尾那一列：箭头行放箭头，键盘输入行留空，两者同宽，右侧内容才对得齐。
+        // 非键盘输入行不占这一列（内容直接贴最右），理由见上面 KDoc。
+        if (chevron || inputRow) {
+            Box(
+                modifier = Modifier.width(ChevronStyle.Size),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                if (chevron) {
+                    Chevron(
+                        direction = ChevronDirection.Right,
+                        tint = ChevronStyle.Tint,
+                    )
+                }
+            }
         }
     }
 }

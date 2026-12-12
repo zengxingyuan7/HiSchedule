@@ -954,6 +954,7 @@ fun NativeImportScreen(
                             if (!state.isFocused) typedSinceFocus = false
                         },
                     keyboardType = KeyboardType.Number,
+                    placeholder = "请输入学号",
                 )
             }
             // 输入状态下列出账号簿，像搜索建议一样贴着学号这一行长出来：
@@ -999,6 +1000,7 @@ fun NativeImportScreen(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done,
                     visualTransformation = PasswordVisualTransformation(),
+                    placeholder = "请输入密码",
                 )
             }
             if (captchaBitmap != null) {

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -137,6 +136,7 @@ import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.CourseDetailSheet
+import com.hischedule.app.ui.components.EmptyScheduleHint
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.components.LiquidActionButton
 import com.hischedule.app.ui.components.LocalGlassSheetHost
@@ -1002,7 +1002,7 @@ fun WeekScreen(
                                         // 读起来像页面中段弹了个提示，而不是「这一周没课」的注解。
                                         // 开着「显示非本周课程」且这周围满了灰块时就不写这句话了：
                                         // 灰块本身就说明了状态，文字压在灰块上反而看不清。
-                                        NoCourseThisWeekHint(
+                                        EmptyScheduleHint(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = CELL_HEIGHT * 2),
@@ -1016,7 +1016,7 @@ fun WeekScreen(
                                     // 这张空表本身没有内容，位置跟着课表一起滚走。
                                     // 样式直接复用「本周没有课」那套日历线稿，两句话是同一类注解。
                                     if (semester == null) {
-                                        NoCourseThisWeekHint(
+                                        EmptyScheduleHint(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = CELL_HEIGHT * 2),
@@ -2311,68 +2311,10 @@ private fun Course.overlaps(other: Course): Boolean =
     startPeriod <= other.endPeriod && endPeriod >= other.startPeriod
 
 /**
- * 本周没有课：课表里有课，只是这一周不上。
- *
- * 形态照系统空状态排：一枚细线符号 + 一句 13sp 中等字重，不加卡片、不加按钮、不做浮层。
- * 位置贴在表头下方两节，而不是网格正中 —— 整张表居中会落到第六节附近，读起来像页面
- * 中段弹了个系统提示；贴着表头，它才是「这一周这张表」的注解。
+ * 一个空态注解都不在这里写了：日历线稿 + 一句话收在
+ * [com.hischedule.app.ui.components.EmptyScheduleHint]，「本周没有课」「今天没有课」
+ * 「还没有课表」共用同一套长相。
  */
-@Composable
-private fun NoCourseThisWeekHint(
-    modifier: Modifier = Modifier,
-    // 同一套样式（日历线稿 + 13sp 中粗灰字）也用在「还没有课表」上，
-    // 两句话在页面里是同一类注解，只有文案不同。
-    text: String = "本周没有课",
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // 日历线稿自己画，不用 Material 的 CalendarMonth：那一枚是实心填充、24dp 起步，
-        // 放在一整片留白里比字还重，和首页那个日历线稿也不是同一套笔触。
-        val hintColor = TextSecondary.copy(alpha = 0.55f)
-        Canvas(Modifier.size(width = 18.dp, height = 18.dp)) {
-            val stroke = 1.2.dp.toPx()
-            val color = hintColor
-            // 框体整体下移，给上方两条装订环留位置——Canvas 会裁掉画到边界外的部分。
-            val top = 3.6.dp.toPx()
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(stroke / 2f, top),
-                size = Size(size.width - stroke, size.height - top - stroke / 2f),
-                cornerRadius = CornerRadius(3.5.dp.toPx()),
-                style = Stroke(width = stroke),
-            )
-            // 表头横线：把日历和「一块板」区分开的那一条。
-            val headerY = top + 4.8.dp.toPx()
-            drawLine(
-                color = color,
-                start = Offset(stroke / 2f, headerY),
-                end = Offset(size.width - stroke / 2f, headerY),
-                strokeWidth = stroke,
-            )
-            // 两条装订环，从框顶往上探出 2.4dp。
-            listOf(5.4.dp.toPx(), size.width - 5.4.dp.toPx()).forEach { x ->
-                drawLine(
-                    color = color,
-                    start = Offset(x, top - 2.4.dp.toPx()),
-                    end = Offset(x, top + 2.4.dp.toPx()),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = TextSecondary,
-        )
-    }
-}
 
 
 // ── 课表图片：导出、预览、保存 ─────────────────────────────────────────────
