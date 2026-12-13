@@ -1,7 +1,5 @@
 package com.hischedule.app.ui.settings
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -26,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -34,10 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.update.Updater
 import com.hischedule.app.update.openUrl
-import com.hischedule.app.ui.components.Chevron
-import com.hischedule.app.ui.components.ChevronDirection
-import com.hischedule.app.ui.components.ChevronStyle
-import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ReleaseNotes
 import com.hischedule.app.ui.components.ScrollPage
@@ -45,9 +37,6 @@ import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.design.AppTag
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
-import com.hischedule.app.ui.components.settings.SettingsCard
-import com.hischedule.app.ui.components.settings.SettingsDivider
-import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AccentPale
@@ -65,9 +54,10 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 为什么值得做成页面而不是一个链接：这是「我这一版多了什么」的常用入口，
  * 跳浏览器要等首页、Cookie 提示、可能被墙的图片，回来还得再点一次返回。
  *
- * 版式是「当前版本展开 + 历史版本折叠」：一个 Release 的正文动辄二十来行，
- * 六个版本全铺开就是四屏，用户最想看的「这一版改了什么」和半年前的版本一样重。
- * 所以首卡固定当前版本、始终展开，其余压成一行版本号，点开才长出正文。
+ * 版式只讲**当前版本**：装的是哪一版，就只显示这一版的说明，历史版本不在页内铺开。
+ * 用户点进「更新日志」几乎只想确认「我这一版多了什么」，而一个 Release 的正文动辄二十来行，
+ * 六个版本全铺开就是四屏，半年前的改动和这一版一样重。要翻历史就去 GitHub Releases，
+ * 页尾留了一个出口，页内不再自己造第二个目录。
  */
 @Composable
 fun ChangelogScreen(onBack: () -> Unit) {
@@ -79,9 +69,6 @@ fun ChangelogScreen(onBack: () -> Unit) {
     var failed by remember { mutableStateOf(false) }
     // 点「重试」时 +1，LaunchedEffect 以它为 key 重跑一次请求。
     var attempt by remember { mutableIntStateOf(0) }
-    // 手风琴：同一时刻只允许一行展开。放开成多选的话，用户连点三行页面又回到四屏，
-    // 折叠就白做了。存版本号而不是下标，列表刷新后展开的还是同一版。
-    var expandedVersion by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(attempt) {
         loading = true
@@ -96,8 +83,8 @@ fun ChangelogScreen(onBack: () -> Unit) {
     // 顶栏固定、列表滑进状态栏后变模糊（见 ScrollPage）：日志条目多，翻起来最需要这个。
     ScrollPage(
         topBar = { PageTopBar(title = "更新日志", onBack = onBack) },
-        // 左右留白不交给 ScrollPage：历史版本那块用 SettingsCard，它自己带 16dp 缩进，
-        // 两边都加就会变成 32dp。所以卡片各自带内边距，这里只管上下。
+        // 左右留白不交给 ScrollPage：版本卡自己带 [SettingsStyle.ScreenPadding] 缩进，
+        // 两边都加就会变成双倍。所以卡片各自带内边距，这里只管上下。
         contentPadding = PaddingValues(
             top = SettingsStyle.FirstCardGap,
             bottom = 28.dp,
@@ -116,46 +103,28 @@ fun ChangelogScreen(onBack: () -> Unit) {
             }
             list.isNullOrEmpty() -> HintSlot { CenteredHint("还没有发布记录") }
             else -> {
-                // 当前版本排最前、始终展开；找不到（比如本地开发包没发 Release）就退回最新一版。
-                val current = list.firstOrNull { it.versionName == currentVersion } ?: list.first()
-                val history = list.filterNot { it.versionName == current.versionName }
+                // 只找「当前装着的这一版」，不退回最新一版：拿别人的版本顶上来，
+                // 等于把另一版的改动说成你这一版的。
+                val current = list.firstOrNull { it.versionName == currentVersion }
 
-                ReleaseCard(
-                    release = current,
-                    isCurrent = current.versionName == currentVersion,
-                    modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
-                )
-
-                if (history.isNotEmpty()) {
-                    // 折叠行不用一叠小卡，改成一张卡里多行 + 发丝分割线：
-                    // 六块浮起的卡片叠在一起太重，行式列表才像「一个目录」。
-                    SettingsCard(
-                        title = "历史版本",
-                        dividerStart = SettingsStyle.DividerStartNoIcon,
-                    ) {
-                        history.forEachIndexed { index, release ->
-                            HistoryEntry(
-                                release = release,
-                                expanded = expandedVersion == release.versionName,
-                                onToggle = {
-                                    expandedVersion =
-                                        if (expandedVersion == release.versionName) null
-                                        else release.versionName
-                                },
-                            )
-                            if (index != history.lastIndex) SettingsDivider()
-                        }
-                    }
+                if (current != null) {
+                    ReleaseCard(
+                        release = current,
+                        modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
+                    )
+                } else {
+                    // 本地开发包，或者刚升了版本号还没发 Release：这一版没有说明可看。
+                    HintSlot { CenteredHint("这一版还没有发布说明") }
                 }
 
                 // 少数说明里带图片和链接，这里只渲染文字；要原样看就去网页。
-                // 历史折叠之后这是唯一的「看全部」出口，所以居中，不再贴在左边缘当脚注。
+                // 页内只剩这一版，历史全在 GitHub，所以这是唯一的「看别的版本」出口，居中。
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "在 GitHub 上查看全部版本",
+                        text = "在 GitHub 上查看历史版本",
                         fontSize = 13.sp,
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
@@ -169,75 +138,10 @@ fun ChangelogScreen(onBack: () -> Unit) {
     }
 }
 
-/**
- * 历史版本的一行：版本号 + 预发布标签 + 日期 + 箭头，点一下在原地展开正文。
- *
- * 行本身直接复用 [SettingsRow]：按压灰、行高、图标槽、箭头尺寸全都和其它设置页一致，
- * 不用在这里再写一套「按下变灰」的手感。箭头换成可旋转的自绘版本，展开时转 90°。
- */
-@Composable
-private fun HistoryEntry(
-    release: Updater.ReleaseInfo,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-) {
-    // 说明为空的版本没什么可展开的：不给箭头、也不可点，免得点出一片空白。
-    val hasNotes = release.notes.isNotEmpty()
-    val date = releaseDateLabel(release.publishedAt)
-
-    Column {
-        SettingsRow(
-            title = "v${displayVersion(release.versionName)}",
-            tags = if (Updater.isStableVersion(release.versionName)) {
-                emptyList()
-            } else {
-                listOf("预发布")
-            },
-            value = date.ifEmpty { null },
-            showChevron = false,
-            trailing = if (hasNotes) {
-                { ExpandArrow(expanded = expanded) }
-            } else {
-                null
-            },
-            onClick = if (hasNotes) onToggle else null,
-        )
-        // 展开动画走 [ExpandReveal]：手动添课的候选行也是这一套，时长和方向统一。
-        ExpandReveal(visible = expanded && hasNotes) {
-            ReleaseNotes(
-                notes = release.notes,
-                modifier = Modifier.padding(
-                    start = SettingsStyle.RowPaddingStart,
-                    end = SettingsStyle.RowPaddingEnd,
-                    bottom = 14.dp,
-                ),
-            )
-        }
-    }
-}
-
-/** 折叠行的箭头：收起时指向右，展开时转 90° 指向下。 */
-@Composable
-private fun ExpandArrow(expanded: Boolean) {
-    val angle by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(180),
-        label = "changelog-arrow",
-    )
-    Chevron(
-        direction = ChevronDirection.Right,
-        tint = ChevronStyle.Tint,
-        modifier = Modifier
-            .size(SettingsStyle.ChevronSize)
-            .rotate(angle),
-    )
-}
-
 /** 一版一张卡：版本号 + 标记 + 日期，下面是说明。 */
 @Composable
 private fun ReleaseCard(
     release: Updater.ReleaseInfo,
-    isCurrent: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -253,10 +157,9 @@ private fun ReleaseCard(
                     fontWeight = FontWeight.SemiBold,
                     color = TextPrimary,
                 )
-                if (isCurrent) {
-                    Spacer(Modifier.width(8.dp))
-                    AppTag(text = "当前版本", container = AccentPale, content = Accent)
-                }
+                // 页内只剩这一版，标签仍然留着：它回答「这是我正在用的那版，还是最新发布的那版」。
+                Spacer(Modifier.width(8.dp))
+                AppTag(text = "当前版本", container = AccentPale, content = Accent)
                 if (!Updater.isStableVersion(release.versionName)) {
                     Spacer(Modifier.width(6.dp))
                     AppTag(text = "预发布")

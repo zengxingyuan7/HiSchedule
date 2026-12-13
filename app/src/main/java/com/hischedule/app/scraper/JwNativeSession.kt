@@ -28,7 +28,8 @@ private const val WFW_JW_SSO_SERVICE =
  * 为什么值得这么做（用户 2026-12-09 的要求）：
  *  - 登录界面完全在 App 内（学号 / 密码 / 图片验证码 / 二次认证动态码），不用露网页，
  *    也就没有 WebView 渲染那堆问题（100vh 塌缩、撕裂闪屏、白屏）；
- *  - 换别人的账号导课只是换一组账号密码，不用再清 Cookie、不用等页面跳转；
+ *  - 换别人的账号导课只是换一组账号密码（本机只记一个账号，改学号密码即可），
+ *    不用等页面跳转；
  *  - 密码加密、表单提交、票据换取都是本机算出来的，页面改样式不影响登录。
  *
  * 协议要点（2026-12-09 实抓 `wfw.gdou.edu.cn/authserver/login` + 实测假账号验证）：
@@ -789,19 +790,33 @@ class JwNativeSession(private val channel: JwNativeChannel) {
     // ---------------------------------------------------------------- 教务接口
 
     /**
-     * 在已登录的会话里 POST 教务接口（课表 / 校历都走这里）。
+     * 在已登录的会话里 POST 教务接口（课表 / 校历 / 空教室都走这里）。
      *
      * [path] 以 `/` 开头，会拼到 [JwNativeChannel.apiBase] 后面；校外通道的 base 已经带着
      * `https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn` 这一串包裹前缀。
+     *
+     * [refererPath] 换掉默认的课表页 Referer：空教室这类「查询页 + 查询接口」成对的功能，
+     * 接口那边认的是它自己的页面地址。默认值保持不变，老调用处不用动。
      */
-    fun postApi(path: String, body: String): String {
+    fun postApi(path: String, body: String, refererPath: String? = null): String =
+        apiCall(path, body, refererPath)
+
+    /**
+     * GET 一个教务页面并返回 HTML：空教室的校区 / 楼栋 / 教室类别是从查询页的
+     * `<select>` 里读出来的，接口本身不提供这份清单。
+     */
+    fun getPage(path: String, refererPath: String? = null): String =
+        apiCall(path, null, refererPath)
+
+    private fun apiCall(path: String, form: String?, refererPath: String?): String {
         val url = channel.apiBase.trimEnd('/') + path
-        val referer = channel.apiBase.trimEnd('/') + "/kbcx/xskbcxMobile_cxXskbcxIndex.html"
+        val referer = channel.apiBase.trimEnd('/') +
+            (refererPath ?: "/kbcx/xskbcxMobile_cxXskbcxIndex.html")
         repeat(2) { attempt ->
             val r = raw(
                 url,
-                method = "POST",
-                form = body,
+                method = if (form == null) "GET" else "POST",
+                form = form,
                 referer = referer,
                 extra = mapOf("X-Requested-With" to "XMLHttpRequest"),
             )
@@ -820,9 +835,9 @@ class JwNativeSession(private val channel: JwNativeChannel) {
                 val renewed = handoff(channel.serviceUrl)
                 if (renewed is LoginOutcome.Ok) return@repeat
             }
-            throw java.io.IOException("登录已过期，请重新登录")
+            throw JwSessionExpiredException("登录已过期，请重新登录")
         }
-        throw java.io.IOException("登录已过期，请重新登录")
+        throw JwSessionExpiredException("登录已过期，请重新登录")
     }
 
     // ---------------------------------------------------------------- 工具
@@ -991,7 +1006,7 @@ private const val WFW_ROOT = "https://wfw.gdou.edu.cn"
  * 同一份会话在页面之间复用：Cookie 和「扫描时抓到的课表 JSON」都留在内存里，
  * 用户从登录卡走进学期面板、再点导入，不用重打一遍教务（也不会因为多打几次被限流）。
  *
- * 进程结束就没了 —— 密码存在本地，下次进来重新登录（换人只要换账号）。
+ * 进程结束就没了 —— 学号密码存在本地，下次进来重新登录一次。
  */
 object JwNativeSessions {
 

@@ -70,8 +70,8 @@ data class CourseEntity(
  * 一场考试（教务「考试安排」抓下来的缓存）。
  *
  * 不挂学期外键：考试可能排在一个 App 里还没有课表的学期上，绑外键会让那条记录存不进来。
- * 归属只记 [semesterId] 这个普通列：刷新一次**只覆盖该学期的行**，别的学期那批留着；
- * 页面按当前课表过滤，所以切学期不会看到串学期的一批考试。
+ * 归属只记教务的学期名 [termKey] 与排序值 [termOrder]——和 [GradeEntity] 同一套写法，
+ * 页面按「学年 / 学期」切换，一次刷新就能覆盖历年。
  */
 @Entity(tableName = "exams", primaryKeys = ["id"])
 data class ExamEntity(
@@ -88,8 +88,10 @@ data class ExamEntity(
     val seat: String,
     val campus: String,
     val invigilator: String,
-    /** 所属课表（Semester.id）。v13 之前的旧缓存没有这一列，迁移时整表清掉。 */
-    val semesterId: String = "",
+    /** 教务的学期展示名：「2026-2027 第1学期」。v14 之前的旧缓存按课表 id 归属，迁移时整表清掉。 */
+    val termKey: String = "",
+    /** 排序值：学年 × 10 + 第几学期，越大越新。 */
+    val termOrder: Int = 0,
 )
 
 /**
@@ -157,23 +159,25 @@ interface ScheduleDao {
     @Query("SELECT * FROM schedule_templates ORDER BY createdAt DESC")
     fun templates(): Flow<List<ScheduleTemplateEntity>>
 
-    @Query("SELECT * FROM exams WHERE semesterId = :semesterId")
-    fun exams(semesterId: String): Flow<List<ExamEntity>>
+    @Query("SELECT * FROM exams")
+    fun exams(): Flow<List<ExamEntity>>
 
-    @Query("DELETE FROM exams WHERE semesterId = :semesterId")
-    suspend fun clearExams(semesterId: String)
+    @Query("DELETE FROM exams")
+    suspend fun clearExams()
 
     @Upsert
     suspend fun upsertExams(exams: List<ExamEntity>)
 
     /**
-     * 按学期覆盖：刷新拿到的就是该学期的全量，留着上次的行只会多出已经改期的旧记录。
+     * 整表覆盖：刷新一次就把历年的考试一起拿回来，所以「这一届的跟上一次一样」这条
+     * 不再按学期判——直接清空重写，改期 / 换考场留下的旧行不会残留。
      *
-     * 只删这一学期的：别的学期的考试是各自刷出来的缓存，不该被这次刷新顺手清掉。
+     * 代价是某次刷新只成功了一部分学期时，没抓到的那些会一起消失；调用方按整体成败决定
+     * 要不要落库（见 `ScheduleViewModel.refreshExams`：只要有一条请求抛错就整批不写）。
      */
     @Transaction
-    suspend fun replaceExams(semesterId: String, exams: List<ExamEntity>) {
-        clearExams(semesterId)
+    suspend fun replaceExams(exams: List<ExamEntity>) {
+        clearExams()
         upsertExams(exams)
     }
 
@@ -235,7 +239,7 @@ interface ScheduleDao {
         ExamEntity::class,
         GradeEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -427,6 +431,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 考试：归属从「课表 id」改成教务的学期名 + 排序值。
+         *
+         * 旧行只知道自己挂在哪张课表上，换算不出是教务的哪个学期（手建课表更是没有对应关系），
+         * 所以整表清掉，下次刷新重新写——这张表本来就是派生缓存，不是用户数据。
+         * 用一个 nullable 列的补丁走不通：SQLite 不能把 NOT NULL 列改成另一种含义，
+         * 干脆 DROP + CREATE，表结构以当前 [ExamEntity] 为准。
+         */
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `exams`")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `exams` (" +
+                        "`id` TEXT NOT NULL, `courseName` TEXT NOT NULL, `courseCode` TEXT NOT NULL, " +
+                        "`examType` TEXT NOT NULL, `date` TEXT NOT NULL, `startTime` TEXT NOT NULL, " +
+                        "`endTime` TEXT NOT NULL, `rawTime` TEXT NOT NULL, `location` TEXT NOT NULL, " +
+                        "`seat` TEXT NOT NULL, `campus` TEXT NOT NULL, `invigilator` TEXT NOT NULL, " +
+                        "`termKey` TEXT NOT NULL DEFAULT '', `termOrder` INTEGER NOT NULL DEFAULT 0, " +
+                        "PRIMARY KEY(`id`))"
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "hischedule.db")
                 .addMigrations(
@@ -442,6 +469,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
                 )
                 .build()
                 .also { instance = it }

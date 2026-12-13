@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,8 +30,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,8 +94,10 @@ import com.hischedule.app.ui.components.GlassSheetOverlay
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.LocalGlassRecordingSuppressed
 import com.hischedule.app.ui.components.GlassRecordingOverride
+import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.course.CourseManageScreen
+import com.hischedule.app.ui.emptyroom.EmptyRoomScreen
 import com.hischedule.app.ui.exam.ExamScreen
 import com.hischedule.app.ui.grade.GradeScreen
 import com.hischedule.app.ui.semester.SemesterScreen
@@ -106,6 +111,7 @@ import com.hischedule.app.ui.settings.TimetableSettingsScreen
 import com.hischedule.app.ui.settings.MineScreen
 import com.hischedule.app.ui.settings.SemesterWeeksSheet
 import com.hischedule.app.ui.settings.StartDateSheet
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
@@ -131,6 +137,8 @@ private const val ROUTE_ABOUT = "about"
 /** 今日页右上角的两颗按钮：考试 / 成绩，都是只读的教务数据页。 */
 private const val ROUTE_EXAMS = "exams"
 private const val ROUTE_GRADES = "grades"
+/** 空教室：按周次 / 星期 / 节次问教务「哪间教室这几节没人用」。 */
+private const val ROUTE_EMPTY_ROOMS = "emptyRooms"
 private const val ROUTE_CHANGELOG = "changelog"
 private const val ROUTE_LICENSES = "licenses"
 
@@ -154,6 +162,7 @@ private val RESTORABLE_ROUTES = setOf(
     ROUTE_COURSE_MANAGE,
     ROUTE_EXAMS,
     ROUTE_GRADES,
+    ROUTE_EMPTY_ROOMS,
 )
 
 /** 落点按哪个路由记：许可正文归到许可列表（正文页本身带参数，记下来没法原样回去）。 */
@@ -350,6 +359,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 导课用的学校：入口进去时定死为唯一那所已适配学校；「⋯ → 手动网页导入」会换成
     // 原始 school（网页页自己切校园网 / WEBVPN）。null 只会在进程回收恢复时出现。
     var importSchool by remember { mutableStateOf<JwSchool?>(null) }
+    // 从考试 / 成绩页的「去登录」提示跳来导课时，记下来源路由：导完（或仅登录就返回）
+    // 要回这一页并补刷一次。null 表示常规导课入口，照旧回周课表、不动来源页。
+    var importReturnRoute by remember { mutableStateOf<String?>(null) }
     // 「我的」页那几项（开学日、周数）和加课入口都跟着当前课表走：
     // 用户选中哪张，这些就落在哪张上。
     val selectedSemester by vm.selectedSemester.collectAsState()
@@ -383,16 +395,45 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 只会让胶囊闪一下，直接忽略。`currentSnackbarData != null` 这个判断不能省——
     // 上一条自然走完后 showing 里仍留着旧文案，那时再发同一句必须照常显示。
     LaunchedEffect(Unit) {
-        var showing: Pair<String, Job>? = null
-        vm.messages.collect { text ->
-            if (showing?.first == text && snackbarState.currentSnackbarData != null) {
+        var showing: Pair<UiMessage, Job>? = null
+        vm.messages.collect { message ->
+            if (showing?.first == message && snackbarState.currentSnackbarData != null) {
                 return@collect
             }
             showing?.second?.cancel()
             snackbarState.currentSnackbarData?.dismiss()
             // 存 Job 而不是裸 launch：下一次进来要取消的是「这一条的计时」，
             // 不是整个收集循环（这个循环要跟着 App 活到底）。
-            showing = text to launch { snackbarState.showSnackbar(text) }
+            //
+            // 带动作的消息多挂一个文字按钮，点击后 showSnackbar 返回 ActionPerformed：
+            // 在这里执行动作，而不是在胶囊渲染处直接导航——那边拿不到协程作用域，
+            // 也让「提示归提示、动作归动作」两件事分开。
+            showing = message to launch {
+                val label = when (message.action) {
+                    UiMessageAction.ReLogin -> "去登录"
+                    else -> null
+                }
+                val result = snackbarState.showSnackbar(
+                    message = message.text,
+                    actionLabel = label,
+                    // 带按钮的要多留几秒给人看和点；纯文字照旧短时长。
+                    duration = if (label != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    when (message.action) {
+                        UiMessageAction.ReLogin -> {
+                            // 记下当前二级页作为来源，导完回这里补刷。
+                            importReturnRoute = navController.currentBackStackEntry
+                                ?.destination?.route
+                                ?.takeIf { it == ROUTE_EXAMS || it == ROUTE_GRADES }
+                            importSchool = JwSchools.all.firstOrNull { it.native != null }
+                                ?: JwSchools.all.first()
+                            navController.navigate(ROUTE_IMPORT)
+                        }
+                        else -> Unit
+                    }
+                }
+            }
         }
     }
 
@@ -433,8 +474,28 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 直接落进教务系统页（ROUTE_IMPORT）。导入完再直接回到周课表——开学日不用再问：
     // 课表是从校历取的（第 1 周周一就是真实开学日），已经有真数据了。
     val openSchoolImport: () -> Unit = {
+        // 常规入口不设来源页：导完照旧回周课表。
+        importReturnRoute = null
         importSchool = JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
         navController.navigate(ROUTE_IMPORT)
+    }
+
+    // 离开导课页（导完、或只登录就返回）时统一走这里。
+    // 有来源页（考试 / 成绩的「去登录」提示）就回那页并显式补刷一次——用户可能只是重登，
+    // 没走导入，静默补抓不一定跑过；没有来源页就照旧回周课表。原生页和网页页共用。
+    val finishImportReturn: () -> Unit = {
+        val back = importReturnRoute
+        importReturnRoute = null
+        if (back != null) {
+            navController.popBackStack(back, inclusive = false)
+            when (back) {
+                ROUTE_EXAMS -> vm.refreshExams(context)
+                ROUTE_GRADES -> vm.refreshGrades(context)
+            }
+        } else {
+            navController.popBackStack(ROUTE_TABS, inclusive = false)
+            selectTab(TAB_WEEK)
+        }
     }
 
     // 二级页的退场时长要等多久，跟着系统「动画时长缩放」一起伸缩：
@@ -590,16 +651,45 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     color = AppSurface,
                                     shadowElevation = 10.dp,
                                 ) {
-                                    Text(
-                                        text = data.visuals.message,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextPrimary,
-                                        textAlign = TextAlign.Center,
-                                        // 一句话的事，最多两行；再长就省略，别让胶囊长成一块板。
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        // 纯文字沿用原来的 20dp 左右留白；带按钮时右侧收一点，
+                                        // 让按钮和文字之间的空隙不比两端留白更宽。
+                                        modifier = Modifier.padding(
+                                            start = 20.dp,
+                                            end = if (data.visuals.actionLabel != null) 14.dp else 20.dp,
+                                            top = 10.dp,
+                                            bottom = 10.dp,
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = data.visuals.message,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextPrimary,
+                                            // 带按钮时正文左对齐，按钮贴在右边；纯文字仍居中。
+                                            textAlign = if (data.visuals.actionLabel != null) {
+                                                TextAlign.Start
+                                            } else {
+                                                TextAlign.Center
+                                            },
+                                            // 一句话的事，最多两行；再长就省略，别让胶囊长成一块板。
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (data.visuals.actionLabel != null) {
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(
+                                                text = data.visuals.actionLabel!!,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Accent,
+                                                maxLines = 1,
+                                                // performAction 让上面的 showSnackbar 收到
+                                                // ActionPerformed，动作在那里统一执行。
+                                                modifier = Modifier.noRippleClick { data.performAction() },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -626,9 +716,11 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             today = {
                                 TodayScreen(
                                     vm = vm,
-                                    // 右上角两颗按钮：考试 / 成绩。入口只放在今日页，别处不再重复。
+                                    // 课程上方那一行入口：考试 / 成绩 / 空教室。三者都从这一页进，
+                                    // 是一次性的「去查教务的另一件事」，不占 dock 的位置。
                                     onOpenExams = { navController.navigate(ROUTE_EXAMS) },
                                     onOpenGrades = { navController.navigate(ROUTE_GRADES) },
+                                    onOpenEmptyRooms = { navController.navigate(ROUTE_EMPTY_ROOMS) },
                                 )
                             },
                             week = {
@@ -664,6 +756,10 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                         )
                                     },
                                     onOpenCourseManage = { navController.navigate(ROUTE_COURSE_MANAGE) },
+                                    // 详情卡右上角的编辑：直达整门课详情，不再先绕到课程管理列表。
+                                    onOpenCourseEditor = { id ->
+                                        navController.navigate(courseEditorAllRoute(id))
+                                    },
                                 )
                             },
                             mine = {
@@ -756,23 +852,24 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             // 导入完成直接落到周课表：清空二级页栈。tab 内容本来就常驻，
                             // 不用再导航一次，也就不会出现导入页「复活」的问题。
                             // 不再追问开学日期：校历已经给出第 1 周周一，落库的就是真值。
-                            val afterImport = {
-                                navController.popBackStack(ROUTE_TABS, inclusive = false)
-                                selectTab(TAB_WEEK)
-                            }
                             val picked = importSchool
                             when {
                                 // 兜底：importSchool 只是 remember 状态，进程被回收后可能为空。
                                 // 别拿空 school 去开网页——那一页没有「自定义网址」入口，
                                 // 打开只会是一片空白。直接退回；正常入口进来一定已设好学校。
-                                picked == null -> LaunchedEffect(Unit) { navController.popBackStack() }
+                                picked == null -> LaunchedEffect(Unit) {
+                                    importReturnRoute = null
+                                    navController.popBackStack()
+                                }
                                 picked.native != null -> {
                                     // 已适配学校：原生登录（账密 + 企业微信动态码），页面上没有 WebView。
                                     NativeImportScreen(
                                         vm = vm,
                                         school = picked,
-                                        onBack = { navController.popBackStack() },
-                                        onImported = { afterImport() },
+                                        // 重登进来后即便没点导入就返回，也回来源页补刷一次——
+                                        // 只重新登录、数据没换过的情况最常见。
+                                        onBack = finishImportReturn,
+                                        onImported = finishImportReturn,
                                         // 手动网页导入：协议被学校改掉时的后路。
                                         // 传原始 school，不在这里按原生通道换地址——网页页自己
                                         // 有两个入口（校园网 / WEBVPN），默认 WEBVPN，顶栏可切。
@@ -787,8 +884,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                 else -> ImportScreen(
                                     vm = vm,
                                     school = picked,
-                                    onBack = { navController.popBackStack() },
-                                    onImported = { afterImport() },
+                                    onBack = finishImportReturn,
+                                    onImported = finishImportReturn,
                                 )
                             }
                         }
@@ -798,16 +895,21 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             // 顶栏「导入」只认当前页（旧版那套），不按学期去调接口。
                             val picked = importSchool
                             if (picked == null) {
-                                LaunchedEffect(Unit) { navController.popBackStack() }
+                                LaunchedEffect(Unit) {
+                                    importReturnRoute = null
+                                    navController.popBackStack()
+                                }
                             } else {
                                 ImportScreen(
                                     vm = vm,
                                     school = picked,
-                                    onBack = { navController.popBackStack() },
-                                    onImported = {
-                                        navController.popBackStack(ROUTE_TABS, inclusive = false)
-                                        selectTab(TAB_WEEK)
+                                    // 常规来源（⋯ → 网页导入）只退一层回原生导课页，保住那条后路；
+                                    // 从考试 / 成绩的「去登录」转进来则直接回来源页并补刷。
+                                    onBack = {
+                                        if (importReturnRoute != null) finishImportReturn()
+                                        else navController.popBackStack()
                                     },
+                                    onImported = finishImportReturn,
                                 )
                             }
                         }
@@ -848,6 +950,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                         }
                         subPage(ROUTE_GRADES) {
                             GradeScreen(vm = vm, onBack = { navController.popBackStack() })
+                        }
+                        subPage(ROUTE_EMPTY_ROOMS) {
+                            EmptyRoomScreen(vm = vm, onBack = { navController.popBackStack() })
                         }
                         subPage(ROUTE_ABOUT) {
                             AboutScreen(

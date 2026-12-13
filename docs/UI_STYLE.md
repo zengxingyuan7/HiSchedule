@@ -127,7 +127,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `LiquidActionButton` | `components/LiquidActionButton.kt` | **功能层**（顶栏 / dock / 浮在滚动内容之上）的玻璃胶囊，默认填 `GlassButtonFill` |
 | `TextActionButton` | `components/TextActionButton.kt` | 玻璃容器**内部**的「取消 / 确定」（glass on glass 禁止，退成纯文字） |
 | `RoundIconButton` | `components/RoundIconButton.kt` | 圆形玻璃图标按钮（返回 / 更多 / 导入），默认填 `GlassButtonFill` |
-| `FlatIconAction` | `design/FlatIconAction.kt` | 页面正文里的扁平图标 + 文字入口（今日页课程上方的「考试 / 成绩」）。整格可点用 `pressHighlight`。玻璃层 / 主要动作别用它，见 KDoc |
+| `FlatIconAction` | `design/FlatIconAction.kt` | 页面正文里的扁平入口：**图标在上、文字在下**。竖排是为了让并排几个的图标落在同一水平线上，名字长短不齐也不会把图标推开。整格可点用 `pressHighlight`。玻璃层 / 主要动作别用它，见 KDoc |
 | `PillStyle` | `components/PillStyle.kt` | 胶囊尺寸（40dp 高 / 18dp 圆角），供上面两个复用 |
 | `SoftPillHeight` / `SoftPillPaddingH` | `design/SoftPillButton.kt` | 需要给胶囊**定宽**时用来算宽度（换字不横移） |
 

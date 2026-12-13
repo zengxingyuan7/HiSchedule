@@ -15,13 +15,15 @@ import java.time.temporal.ChronoUnit
 data class Exam(
     val id: String,
     /**
-     * 这场考试属于 App 里的哪张课表（[Semester.id]）。
+     * 这场考试属于教务的哪个学期：「2026-2027 第1学期」，和成绩的 `termKey` 同一套写法。
      *
-     * 考试是**按学期缓存**的：刷新一次只覆盖当前学期的行，切学期看到的就是那张课表对应的一批。
-     * 从教务拿到的只有 `xnm/xqm` 两个参数，落库时换成 App 自己的学期 id，
-     * 这样手建学期（没有 `jwTermKey`）也能挂上考试。
+     * 以前存的是 App 里那张课表的 id（`Semester.id`），一次刷新只覆盖当前学期；
+     * 改成教务的学期之后，一次刷新能把历年的考试一起拿回来，页面再按学期切换——
+     * 和成绩页同一套「学年 / 学期」入口。手建的课表也因此不再影响考试归属。
      */
-    val semesterId: String,
+    val termKey: String,
+    /** 排序值：学年 × 10 + 第几学期（越大越新），与成绩的 `termOrder` 同一口径。 */
+    val termOrder: Int,
     val courseName: String,
     val courseCode: String,
     val examType: String,
@@ -41,11 +43,6 @@ enum class ExamPhase { UPCOMING, TODAY, PAST, TBD }
 
 /** 倒计时文案：状态 + 一句人话（「还有 3 天」「2 小时后」「进行中」「已结束」「时间待定」）。 */
 data class ExamCountdown(val phase: ExamPhase, val label: String)
-
-private val WEEKDAY_SHORT = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-
-/** 「周四」：考试日期后面那一小截，比「星期四」短，也不会把一行撑断。 */
-fun LocalDate.shortWeekday(): String = WEEKDAY_SHORT[dayOfWeek.value - 1]
 
 /**
  * 考试类型标签的短版：教务的 `examType` 偶尔不是「闭卷 / 补考」，而是一整串

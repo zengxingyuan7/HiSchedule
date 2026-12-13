@@ -1,6 +1,7 @@
 package com.hischedule.app.ui.today
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,15 +12,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,10 +34,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
@@ -48,16 +52,17 @@ import com.hischedule.app.ui.LocalTabVisible
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyScheduleHint
 import com.hischedule.app.ui.components.ScrollPage
-import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTag
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.FlatIconAction
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.CourseTones
+import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.courseToneMap
@@ -69,16 +74,18 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /**
- * 今日页：只讲今天，按时间从早到晚排一遍。
+ * 今日页：只讲今天，一条时间轴从早到晚。
  *
- * 和本周页的分工：本周页回答「这一周长什么样」（网格、翻周、看整门课）；
- * 这一页回答「今天接下来还有什么」（顺序、现在上到哪、还有多久）。所以这里没有网格、
- * 不能翻周、也不做昨天/明天——多出来的横向操作会把这两页读成同一页的两种排版。
+ * 页面只有三层：页头一行上下文（问候 · 日期 · 星期 · 周次）→ 三个固定入口 → 今天的时间轴。
+ * 和本周页的分工不变：本周页回答「这一周长什么样」，这一页回答「现在上到哪、之后还有什么」。
+ *
+ * 时间轴本身就是「现在」的答案：进行中的那一行在轴上原地放大、铺浅色、报倒计时，
+ * 不再另开一张现在卡——同一门课只说一次，用户读的是同一条线。
  *
  * 课表口径和课前提醒一致（`reminderSemester`）：选中的那张今天在学期范围内就用它，
- * 否则用今天真正在上的那张；两者都没有才退回用户选中的那张（放假时也能看「今天原本有什么课」）。
+ * 否则用今天真正在上的那张；两者都没有才退回用户选中的那张。
  *
- * 时间来源是页面自己的每分钟 tick：既驱动「还剩 N 分钟」，也负责跨天后自动换成新的一天。
+ * 时间来源是页面自己的每分钟 tick：既驱动倒计时和「现在」细线，也负责跨天后自动换成新的一天。
  * tick 只在 tab 可见时跑（[LocalTabVisible]），切走就停——后台页不该持续重组。
  */
 @Composable
@@ -86,6 +93,7 @@ fun TodayScreen(
     vm: ScheduleViewModel,
     onOpenExams: () -> Unit,
     onOpenGrades: () -> Unit,
+    onOpenEmptyRooms: () -> Unit,
 ) {
     val reminderSemester by vm.reminderSemester.collectAsState()
     val selectedSemester by vm.selectedSemester.collectAsState()
@@ -118,150 +126,147 @@ fun TodayScreen(
     }
 
     val today = now.toLocalDate()
-    val dayCourses = todayCourses(semester, courses, today)
-    val slots = buildSlots(dayCourses, settings.periodTimes, today, now)
-    // 时间线的颜色跟本周页取同一份「课名 → 配色」表：同一门课在两张页面上是同一个颜色。
-    // 用创建顺序而不是哈希，十门课里才不会撞色。
+    val slots = buildSlots(todayCourses(semester, courses, today), settings.periodTimes, today, now)
+    // 同一门课在今日页和本周页是同一个颜色，时间轴上的圆点也靠它认。
     val tones = CourseTones
     val toneMap = remember(courses, tones) {
         courseToneMap(courses.sortedBy { it.id }.map { it.name }, tones)
     }
-    // 只有三种行写状态那一句：正在上的、「刚上完的那一门」、以及紧接的下一门。
-    // 每门课都挂一句倒计时 / 已结束，整页就变成一块秒表和一堆重复的「已结束」。
-    val nextIndex = slots.indexOfFirst { it.state == SlotState.NEXT }
-    val lastPastIndex = slots.indexOfLast { it.state == SlotState.PAST }
 
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     ScrollPage(
         contentPadding = PaddingValues(
-            // 页头从状态栏下方起排，但不再贴着 0dp：日期和星期是这一页唯一贴顶的内容，
-            // 紧贴状态栏会显得挤。垫一档给它呼吸，下面的入口行和课程卡跟着一起下移。
-            // 原先这里写 0dp 是为了对齐页头右上角那两颗圆钮；圆钮已移到课程上方，这条约束没了。
-            top = AppSpacing.Md,
+            // 顶部留白由页头自己带，这里不再重复垫一档。
+            top = 0.dp,
             // 页面内容停在 dock 上沿再往上留一档：dock 是浮层，滚到底时不该压住最后一行。
             bottom = navBar + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + AppSpacing.Xl,
         ),
-        spacing = AppSpacing.Xl,
     ) {
-        Column {
-            TodayHeader(today = today)
-            // 考试 / 成绩是这一页的入口，不是浮在页头上的按钮：融进内容流，放在课程上方。
-            // 必须在空态判断之外——今天没课、甚至还没有课表时，这两个入口也照常可用。
-            Row(
+        // 顶部是一整块「今天」抬头：问候 + 日期 + 三个入口。
+        // 以前页头只是一行 12sp 小字，上半截靠留白撑；收成一块后，下面的时间轴才有依托。
+        TodayHeaderModule(
+            now = now,
+            today = today,
+            semester = semester,
+            onOpenEmptyRooms = onOpenEmptyRooms,
+            onOpenExams = onOpenExams,
+            onOpenGrades = onOpenGrades,
+        )
+        Spacer(Modifier.height(AppSpacing.Md))
+
+        if (slots.isEmpty()) {
+            // 空态继续用与本周页同款的那张卡：这是「确实没有课」，不是这一页的另一种版式。
+            Surface(
+                shape = RoundedCornerShape(AppRadius.Card),
+                color = AppSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SettingsStyle.ScreenPadding),
             ) {
-                FlatIconAction(
-                    icon = AppIcons.ClipboardCheck,
-                    text = "考试",
-                    onClick = onOpenExams,
-                    modifier = Modifier.weight(1f),
-                )
-                FlatIconAction(
-                    icon = AppIcons.ChartColumn,
-                    text = "成绩",
-                    onClick = onOpenGrades,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            SettingsDivider(
-                start = SettingsStyle.ScreenPadding,
-                end = SettingsStyle.ScreenPadding,
-            )
-        }
-
-        if (slots.isEmpty()) {
-            EmptyScheduleHint(
-                // 「有没有课表」和「今天有没有课」是两件事：一张表都没有时别急着说今天没课。
-                text = when {
-                    semester == null && semesters.orEmpty().isEmpty() -> "还没有课表"
-                    semester == null -> "还没有选择课表"
-                    else -> "今天没有课"
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            // 摘要贴着卡片上沿当分组标签：它是「下面这叠课」的注解，不是页头的第二行标题。
-            // 放在页头里用主色写，会和「今日」抢同一层视觉。
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
-                daySummary(slots)?.let { summary ->
-                    Text(
-                        text = summary,
-                        fontSize = AppType.Footnote,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(start = SettingsStyle.ScreenPadding + AppSpacing.Xs),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = EmptyCardMinHeight),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyScheduleHint(
+                        // 「有没有课表」和「今天有没有课」是两件事：一张表都没有时别急着说今天没课。
+                        text = when {
+                            semester == null && semesters.orEmpty().isEmpty() -> "还没有课表"
+                            semester == null -> "还没有选择课表"
+                            else -> "今天没有课"
+                        },
+                        modifier = Modifier.padding(AppSpacing.Xl),
                     )
                 }
-                DayAgenda(
-                    slots = slots,
-                    nextIndex = nextIndex,
-                    lastPastIndex = lastPastIndex,
-                    toneMap = toneMap,
-                    fallbackTone = tones.first(),
+            }
+        } else {
+            TodayTimeline(
+                slots = slots,
+                now = now,
+                toneMap = toneMap,
+                fallbackTone = tones.first(),
+            )
+        }
+    }
+}
+
+/**
+ * 顶部模块：问候 + 日期 + 三个入口，收在同一张白卡里。
+ *
+ * 以前页头只是一行 12sp 小字，上半截是靠留白撑着的；问候语单独放大成一块「今天」的抬头，
+ * 下面的时间轴才有依托。模块按内容长，不固定高度；还没有课表时不摆入口，只留问候 + 日期。
+ * 学期名和周次都不进这一页——那是「这行日期属于哪张课表 / 第几周」的注脚，本周页顶栏已经写着。
+ */
+@Composable
+private fun TodayHeaderModule(
+    now: LocalDateTime,
+    today: LocalDate,
+    semester: Semester?,
+    onOpenEmptyRooms: () -> Unit,
+    onOpenExams: () -> Unit,
+    onOpenGrades: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(AppRadius.Card),
+        color = AppSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = SettingsStyle.ScreenPadding,
+                end = SettingsStyle.ScreenPadding,
+                top = AppSpacing.Xl,
+            ),
+    ) {
+        Column(modifier = Modifier.padding(AppSpacing.Lg)) {
+            Text(
+                text = greetingText(now.hour),
+                fontSize = AppType.Hero,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(AppSpacing.Xs))
+            Text(
+                text = "${today.monthValue}月${today.dayOfMonth}日 " +
+                    WeekdayLabels[today.dayOfWeek.value - 1],
+                fontSize = AppType.BodySmall,
+                lineHeight = 18.sp,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (semester != null) {
+                Spacer(Modifier.height(AppSpacing.Lg))
+                TodayShortcuts(
+                    onOpenEmptyRooms = onOpenEmptyRooms,
+                    onOpenExams = onOpenExams,
+                    onOpenGrades = onOpenGrades,
                 )
             }
         }
-
     }
 }
 
 /**
- * 页头：大标题是日期，下面一行小字是星期几。考试 / 成绩不在这里——
- * 它们是这一页的入口，按方案放在课程上方那一行扁平图标里，和日期不再挤同一行。
+ * 今天的时间轴：一节课一行，一条竖线贯到底。
  *
- * 和本周页同一套层级——那边大标题是「第 N 周」，这边是「12月12日」：
- * 两页都在回答「现在处在哪一天 / 哪一周」，大标题就该是那根时间刻度，而不是「今日」这种页名。
- * 日期比星期信息更多、字数也够撑住大字号；星期退成副行，读完日期顺带知道周几。
- * 学年、周次不在这里出现：想知道第几周去本周页看顶栏。
+ * 不再拆成「现在卡 + 接下来」两套说法：进行中就在轴上原地强调（圆点加大、时间用课程色、
+ * 行底铺一层很浅的课程色、倒计时同行），用户读的是同一条线，不是两个模块。
+ * 已结束的课压成一行灰字，保留今天的轨迹；「现在」细线插在最后一节已结束和第一节未结束之间。
  */
 @Composable
-private fun TodayHeader(today: LocalDate) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            // 和本周页顶栏同一档水平留白：那边是 20 / 16dp，两页左缘要对齐。
-            .padding(start = AppSpacing.Xl, end = AppSpacing.Lg),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = "${today.monthValue}月${today.dayOfMonth}日",
-            // 和本周页「第 N 周」同一档字号（headlineSmall = 24sp）：
-            // 两页大标题都是「现在处在哪一天 / 哪一周」，不该一个大一个小。
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            // 显式绑语义前景色：默认的 LocalContentColor 可能被上层固定成浅色模式的黑字。
-            color = TextPrimary,
-        )
-        // 星期紧跟在大标题下面，不留额外间距——和本周页「第 N 周 / 课表名」两行同一套排法。
-        Text(
-            text = WeekdayLabels[today.dayOfWeek.value - 1],
-            fontSize = AppType.BodySmall,
-            color = TextSecondary,
-        )
-    }
-}
-
-/**
- * 今日课表：一张卡片里按时间排下来的时间轴。
- *
- * 左侧只写**开始时间**，中间是竖线 + 圆点，右侧是课名 / 地点 / 状态。
- * 时间线用课程自己的配色（和本周页那张课表格子一致），一眼就能把这一行和课表上的色块对上；
- * 线比点淡一档——整条线铺满原色会盖过课名，点必须留原色才认得出是哪门课。
- * 深浅只分两层：**课名永远是主色**，时间、地点、节次一律次色；
- * 「现在」再额外用字重和大一号的圆点压一层，不靠铺色块。
- * 已经上完的课只把时间列和色点退淡，课名不退——整行灰掉会让人以为这门课被取消了。
- */
-@Composable
-private fun DayAgenda(
+private fun TodayTimeline(
     slots: List<TodaySlot>,
-    nextIndex: Int,
-    lastPastIndex: Int,
+    now: LocalDateTime,
     toneMap: Map<String, CourseTone>,
     fallbackTone: CourseTone,
 ) {
+    // 第一条还没结束的课：现在线画在它前面；今天全上完了就不画。
+    val markerIndex = slots.indexOfFirst { it.state != SlotState.PAST }
+
     Surface(
         shape = RoundedCornerShape(AppRadius.Card),
         color = AppSurface,
@@ -271,113 +276,13 @@ private fun DayAgenda(
     ) {
         Column(modifier = Modifier.padding(vertical = AppSpacing.Sm)) {
             slots.forEachIndexed { index, slot ->
-                // 已上完的课和「还在前头」的课之间拉一条发丝线：时间轴的颜色在这里断开，
-                // 但一条线比一次换色更像「分界」，扫一眼就知道今天还剩下几节。
-                // 线从时间轴的右边起画，不横切时间轴本身——那根竖线要连着走。
-                if (index > 0 &&
-                    slots[index - 1].state == SlotState.PAST &&
-                    slot.state != SlotState.PAST
-                ) {
-                    // 用全 App 统一的那条发丝线（SettingsDivider），不用自己拿 Box 铺色：
-                    // 它是按屏幕密度折出来的 1 像素，和设置页、表单卡里的分割线同粗细。
-                    // 从左内边距起画，时间列一起分——这条线切的是「今天」整行，不只是右边那截文字。
-                    SettingsDivider(
-                        start = SettingsStyle.RowPaddingStart,
-                        end = SettingsStyle.RowPaddingEnd,
-                    )
+                if (index == markerIndex) {
+                    NowMarker(now = now)
                 }
                 key(slot.course.id, index) {
-                    AgendaRow(
+                    TimelineRow(
                         slot = slot,
                         tone = toneMap[slot.course.name] ?: fallbackTone,
-                        showStatus = slot.state == SlotState.NOW ||
-                            slot.state == SlotState.PAST && index == lastPastIndex ||
-                            index == nextIndex,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AgendaRow(
-    slot: TodaySlot,
-    tone: CourseTone,
-    showStatus: Boolean,
-) {
-    // 行高由右侧文字块决定，时间列与竖线跟着它走（IntrinsicSize.Min）；
-    // 竖线不挂上下内边距，几行之间才能连成一条。
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .padding(start = SettingsStyle.RowPaddingStart, end = SettingsStyle.RowPaddingEnd),
-    ) {
-        Column(
-            modifier = Modifier
-                .width(TimeColumnWidth)
-                .padding(top = AppSpacing.Md),
-            horizontalAlignment = Alignment.End,
-        ) {
-            // 只写开始时间：这一页回答的是「几点开始、接下来是什么」，
-            // 结束时间要多看一眼才能换算成「还有多久下课」，那一句已经写在状态行里了。
-            Text(
-                text = slot.start?.format(TimeLabel).orEmpty(),
-                fontSize = AppType.BodySmall,
-                fontWeight = if (slot.state == SlotState.NOW) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (slot.state == SlotState.PAST) TextSecondary else TextPrimary,
-                // 时间折行（08:1 / 0）是最难看的破相：列宽和单行约束一起兜住。
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-
-        TimelineRail(state = slot.state, tone = tone)
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = AppSpacing.Md),
-        ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Text(
-                    text = slot.course.name,
-                    fontSize = AppType.RowTitle,
-                    fontWeight = if (slot.state == SlotState.NOW) FontWeight.SemiBold else FontWeight.Medium,
-                    // 课名不退色：它是这一页要讲的事，灰掉会读成「这门课没了」。
-                    color = TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(AppSpacing.Sm))
-                Text(
-                    text = slot.periodLabel,
-                    fontSize = AppType.Footnote,
-                    color = TextSecondary,
-                )
-            }
-            val location = shortLocation(slot.course.location)
-            if (location.isNotEmpty()) {
-                Spacer(Modifier.height(AppSpacing.Xs))
-                Text(
-                    text = location,
-                    fontSize = AppType.BodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (showStatus) {
-                val status = slot.statusText()
-                if (status != null) {
-                    Spacer(Modifier.height(AppSpacing.Sm))
-                    Text(
-                        text = status,
-                        fontSize = AppType.BodySmall,
-                        fontWeight = if (slot.state == SlotState.NOW) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (slot.state == SlotState.NOW) TextPrimary else TextSecondary,
                     )
                 }
             }
@@ -386,54 +291,252 @@ private fun AgendaRow(
 }
 
 /**
- * 时间轴那一条：圆点落在课程时间那一行，竖线铺满整行，颜色取这门课的配色。
+ * 「现在」细线：左列是现在时刻，轴线继续往下走，内容区一条发丝线。
  *
- * 每一行都从行顶画到行底，不在首/末行收口：只有一门课时，首末是同一行，
- * 一旦「首行从圆点起、末行到圆点止」，线就整根消失，只剩一粒点。行与行之间本来就紧挨着，
- * 所以画满之后整条时间线是连贯的，颜色在每门课的交界处换。
+ * 它只负责回答「我走到哪了」，不承担倒计时——倒计时属于进行中那一行本身。
  */
 @Composable
-private fun TimelineRail(state: SlotState, tone: CourseTone) {
-    // 线比点淡：整条线铺满原色会压过课名，点留原色才认得出是哪门课。
-    // 取 ink 而不是 header：header 是课表色块那层很淡的底（浅色模式下接近白），
-    // 铺到 1dp 的线上几乎看不见；ink 是同一色相里能读的那一档，浅色深色模式下都成立。
-    // 已经上完的那一段整体退成灰色：这节课的颜色在「过去」这件事面前不重要了，
-    // 留着彩色反而会把视线从下面还没上的课拉走。
-    val past = state == SlotState.PAST
-    val lineColor = if (past) TextSecondary.copy(alpha = 0.22f) else tone.ink.copy(alpha = 0.38f)
-    val dotColor = if (past) TextSecondary.copy(alpha = 0.5f) else tone.ink
-    val dotRadius = if (state == SlotState.NOW) RailDotRadiusNow else RailDotRadius
-    Box(
+private fun NowMarker(now: LocalDateTime) {
+    Row(
         modifier = Modifier
-            .width(RailWidth)
-            .fillMaxHeight(),
-        contentAlignment = Alignment.TopCenter,
+            .fillMaxWidth()
+            .height(NowMarkerHeight)
+            .padding(start = SettingsStyle.RowPaddingStart, end = SettingsStyle.RowPaddingEnd),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val centerX = size.width / 2f
-            val radiusPx = dotRadius.toPx()
-            val dotCenterY = RailDotTop.toPx() + radiusPx
-            val strokeWidth = AppSpacing.Hairline.toPx()
-            // 线在圆点处断开画两段，不从点底下穿过去：
-            // 点本身带透明度（已上完的那段只有 0.5），线铺在下面会透出来，看着像点和线叠在一起。
-            drawLine(
-                color = lineColor,
-                start = Offset(centerX, 0f),
-                end = Offset(centerX, dotCenterY - radiusPx),
-                strokeWidth = strokeWidth,
+        Column(
+            modifier = Modifier.width(TimeColumnWidth),
+            horizontalAlignment = Alignment.End,
+        ) {
+            Text(
+                text = "现在",
+                fontSize = AppType.Footnote,
+                color = TextSecondary,
             )
-            drawLine(
-                color = lineColor,
-                start = Offset(centerX, dotCenterY + radiusPx),
-                end = Offset(centerX, size.height),
-                strokeWidth = strokeWidth,
-            )
-            drawCircle(
-                color = dotColor,
-                radius = radiusPx,
-                center = Offset(centerX, dotCenterY),
+            Text(
+                text = now.format(TimeLabel),
+                fontSize = AppType.Footnote,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary,
             )
         }
+        TimelineRail(modifier = Modifier.fillMaxHeight())
+        Spacer(Modifier.width(AppSpacing.Sm))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(AppSpacing.Hairline)
+                .background(Divider),
+        )
+    }
+}
+
+/**
+ * 一节课在时间轴上的样子。
+ *
+ * 三种状态只差在「读它的顺序」：已结束只留时间和课名（一行灰字）；未开始是课名 + 节次地点；
+ * 进行中再多一层浅色底、加大的圆点和一句「还剩 X 分钟」。底色只给进行中，整页只有一个焦点。
+ */
+@Composable
+private fun TimelineRow(slot: TodaySlot, tone: CourseTone) {
+    val isNow = slot.state == SlotState.NOW
+    val isPast = slot.state == SlotState.PAST
+    val start = slot.start
+    val end = slot.end
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .padding(start = SettingsStyle.RowPaddingStart, end = SettingsStyle.RowPaddingEnd),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(TimeColumnWidth)
+                .padding(top = if (isNow) AppSpacing.Md else AppSpacing.Sm),
+            horizontalAlignment = Alignment.End,
+        ) {
+            if (start != null) {
+                Text(
+                    text = start.format(TimeLabel),
+                    fontSize = if (isPast) AppType.Footnote else AppType.BodySmall,
+                    fontWeight = if (isNow) FontWeight.SemiBold else FontWeight.Medium,
+                    color = when {
+                        isNow -> tone.ink
+                        isPast -> TextSecondary
+                        else -> TextPrimary
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (!isPast && end != null) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Text(
+                    text = end.format(TimeLabel),
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        TimelineRail(
+            modifier = Modifier.fillMaxHeight(),
+            dotColor = if (isPast) TextSecondary.copy(alpha = PastDotAlpha) else tone.ink,
+            dotSize = when {
+                isNow -> NowDotSize
+                isPast -> PastDotSize
+                else -> DotSize
+            },
+            dotTop = if (isNow) NowDotTop else DotTop,
+            ringColor = if (isNow) AppSurface else null,
+        )
+        Spacer(Modifier.width(AppSpacing.Sm))
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (isNow) {
+                        Modifier
+                            .background(tone.body, RoundedCornerShape(AppRadius.Media))
+                            .padding(AppSpacing.Md)
+                    } else {
+                        Modifier.padding(vertical = AppSpacing.Sm)
+                    },
+                ),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = slot.course.name,
+                    fontSize = when {
+                        isNow -> AppType.Title
+                        isPast -> AppType.Body
+                        else -> AppType.RowTitle
+                    },
+                    fontWeight = when {
+                        isNow -> FontWeight.SemiBold
+                        isPast -> FontWeight.Normal
+                        else -> FontWeight.Medium
+                    },
+                    color = if (isPast) TextSecondary else TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isNow) {
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                    AppTag(text = "进行中", container = AppSurface, content = tone.ink)
+                }
+            }
+            if (!isPast) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = rowMeta(slot),
+                        fontSize = AppType.Footnote,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val countdown = nowCountdown(slot)
+                    if (countdown != null) {
+                        Spacer(Modifier.width(AppSpacing.Sm))
+                        Text(
+                            text = countdown,
+                            fontSize = AppType.BodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = tone.ink,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 轴线与圆点：竖线用中性色从头贯到尾，圆点才带课程色。
+ *
+ * 以前整条线跟着每门课变色，一天看下来像几条彩带；现在线只负责「连续」，
+ * 颜色集中在每个节次的那个点上，进行中的点再大一圈、套一圈底色。
+ */
+@Composable
+private fun TimelineRail(
+    modifier: Modifier = Modifier,
+    dotColor: Color? = null,
+    dotSize: Dp = DotSize,
+    dotTop: Dp = DotTop,
+    ringColor: Color? = null,
+) {
+    Box(modifier = modifier.width(RailWidth).fillMaxHeight()) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .width(RailLineWidth)
+                .fillMaxHeight()
+                .background(Divider),
+        )
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = dotTop)
+                    .size(dotSize)
+                    .background(dotColor, CircleShape)
+                    .then(
+                        if (ringColor != null) {
+                            Modifier.border(RailRingWidth, ringColor, CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
+    }
+}
+
+/**
+ * 顶部模块里的三个入口：三列扁平图标入口，图标在上、文字在下，64dp 高。
+ *
+ * 这三个是页面级功能，不是说明文字：16dp 图标 + 一行小字会被当成备注，
+ * 所以用 `FlatIconAction` 给足图标和点击区，三列横铺，和问候语同处一张白卡。
+ * 有课没课都在这里，不跟内容长度跑到页尾，也不换成另一种形状。
+ *
+ * 还没有课表时不出这一排——没有课表，考试 / 成绩 / 空教室点进去都没有内容。
+ */
+@Composable
+private fun TodayShortcuts(
+    onOpenEmptyRooms: () -> Unit,
+    onOpenExams: () -> Unit,
+    onOpenGrades: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FlatIconAction(
+            icon = AppIcons.Door,
+            text = "空教室",
+            onClick = onOpenEmptyRooms,
+        )
+        FlatIconAction(
+            icon = AppIcons.ClipboardCheck,
+            text = "考试",
+            onClick = onOpenExams,
+        )
+        FlatIconAction(
+            icon = AppIcons.ChartColumn,
+            text = "成绩",
+            onClick = onOpenGrades,
+        )
     }
 }
 
@@ -442,14 +545,13 @@ private fun TimelineRail(state: SlotState, tone: CourseTone) {
 /** 一门课在今天这一刻处在哪一段。 */
 private enum class SlotState { PAST, NOW, NEXT }
 
-/** 时间轴的一行：课程 + 起止时刻 + 当前状态 + 倒计时。 */
+/** 时间轴的一行：课程 + 起止时刻 + 当前状态 + 剩余分钟。 */
 private class TodaySlot(
     val course: Course,
     val start: LocalTime?,
     val end: LocalTime?,
     val state: SlotState,
     val remainingMinutes: Long,
-    val untilStartMinutes: Long,
 ) {
     /** 「第1-2节」：起止节次相同就只写一节。 */
     val periodLabel: String = if (course.startPeriod == course.endPeriod) {
@@ -457,26 +559,28 @@ private class TodaySlot(
     } else {
         "第${course.startPeriod}-${course.endPeriod}节"
     }
+}
 
-    /** 状态那一句：现在 / 已结束 / 还有多久开始。 */
-    fun statusText(): String? = when (state) {
-        SlotState.PAST -> "已结束"
-        // 不足一分钟时不要说「还剩 0 分钟」：那一刻已经在下课铃上了。
-        SlotState.NOW -> if (remainingMinutes <= 0) {
-            "上课中 · 即将下课"
-        } else {
-            "上课中 · 还剩 ${durationText(remainingMinutes)}"
-        }
-        SlotState.NEXT -> if (untilStartMinutes <= 0) "即将开始" else "${durationText(untilStartMinutes)}后开始"
+/** 时间轴副行：`第3-4节 · 主楼 A101`；时间已经在左列，这里不重复。 */
+private fun rowMeta(slot: TodaySlot): String {
+    val location = shortLocation(slot.course.location).ifBlank { null }
+    return listOfNotNull(slot.periodLabel, location).joinToString(" · ")
+}
+
+/** 进行中那一行右下角的倒计时；没配结束时间或已经上完时不报。 */
+private fun nowCountdown(slot: TodaySlot): String? {
+    if (slot.state != SlotState.NOW) return null
+    if (slot.end == null) return null
+    return if (slot.remainingMinutes <= 0) {
+        "即将下课"
+    } else {
+        "还剩 ${durationText(slot.remainingMinutes)}"
     }
 }
 
 /**
- * 时长的读法：不足一小时只报分钟（「35 分钟后开始」），
- * 超过一小时先报小时再补分钟（「6 小时 35 分钟后开始」）。
- *
- * 以前一律按分钟写，上午看晚上的课就是「395 分钟后开始」——数字准，但没人能一眼换算。
- * 整小时不补「0 分钟」（「2 小时后开始」）。
+ * 时长的读法：不足一小时只报分钟（「35 分钟」），超过一小时先报小时再补分钟（「1 小时 12 分钟」）。
+ * 整小时不补「0 分钟」（「2 小时」）。
  */
 private fun durationText(minutes: Long): String {
     if (minutes < 60) return "$minutes 分钟"
@@ -532,22 +636,30 @@ private fun buildSlots(
             end = end,
             state = state,
             remainingMinutes = endAt?.let { minutesUntil(now, it) } ?: 0L,
-            untilStartMinutes = startAt?.let { minutesUntil(now, it) } ?: 0L,
         )
     }
 }
 
-/** 向上取整到分钟：08:10 的课在 08:09:01 显示「1 分钟后开始」，不显示「0」。 */
+/** 向上取整到分钟：08:10 的课在 08:09:01 显示「1 分钟」，不显示「0」。 */
 private fun minutesUntil(from: LocalDateTime, to: LocalDateTime): Long {
     val seconds = Duration.between(from, to).seconds
     if (seconds <= 0) return 0
     return (seconds + 59) / 60
 }
 
-/** 摘要行：「今天 3 节课 · 08:10 – 11:50」；没有时间的课只报节数。 */
-private fun daySummary(slots: List<TodaySlot>): String? {
-    if (slots.isEmpty()) return null
-    return "今天 ${slots.size} 节课"
+/**
+ * 页头第一段：按时段问候。
+ *
+ * 边界按「人的一天」而不是按整点平均切：5–11 早上、11–13 中午、13–18 下午、
+ * 18–23 晚上，剩下的是深夜。0–4 点写「夜深了」而不是「早上好」——
+ * 那个点还在看课表的人，被问候「早上好」只会觉得这行字没在读表。
+ */
+private fun greetingText(hour: Int): String = when (hour) {
+    in 5..10 -> "早上好"
+    in 11..12 -> "中午好"
+    in 13..17 -> "下午好"
+    in 18..22 -> "晚上好"
+    else -> "夜深了"
 }
 
 // ── 尺寸与文案 ─────────────────────────────────────────────────────────────
@@ -555,16 +667,34 @@ private fun daySummary(slots: List<TodaySlot>): String? {
 /** 时间列宽度：按「08:10」在 13sp 下不折行留够，再宽就开始挤压课名。 */
 private val TimeColumnWidth = 48.dp
 
-/** 时间轴那一列的宽度：圆点居中，右侧要给课名留出半个格子的呼吸，否则圆点像项目符号。 */
-private val RailWidth = AppSpacing.Xl
+/** 轴列宽度：竖线在正中，左边留给时间列，右边留 8dp 给内容。 */
+private val RailWidth = 20.dp
 
-/** 圆点中心到行顶的距离：对齐右侧课名第一行（行首内边距 12dp + 半行字高）。 */
-private val RailDotTop = AppSpacing.Xl
+private val RailLineWidth = 1.dp
+private val RailRingWidth = 2.dp
 
-/** 圆点半径。进行中的圆点大一号，是这一行唯一的强调，不再铺色块。 */
-private val RailDotRadius = 3.dp
-private val RailDotRadiusNow = 5.dp
+private val DotSize = 6.dp
+private val PastDotSize = 5.dp
+private val NowDotSize = 10.dp
+
+/** 圆点顶部位置：对齐课名第一行中心（标准行 8 + 10 - 3）。 */
+private val DotTop = 15.dp
+
+/** 进行中那一行内容顶到 12dp，课名 24sp 行高，10dp 圆点对齐它的中心。 */
+private val NowDotTop = 19.dp
+
+private const val PastDotAlpha = 0.35f
+
+private val NowMarkerHeight = 36.dp
+
+/**
+ * 没课时那张空态卡的最小高度。
+ *
+ * 320dp 让卡片在常见的 780dp 高屏上占住页头与 dock 之间的大半，
+ * 和参考图里「没课也是一张撑满的卡」一致；内容一多会自己往下长，不会截断。
+ */
+private val EmptyCardMinHeight = 320.dp
 
 private val TimeLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-/** 页头副行用的星期几个字：只写「周六」，不写「星期六」——三个字已经够读，四个字显得笨重。 */
+/** 页头日期行用的星期几个字：只写「周六」，不写「星期六」——三个字已经够读，四个字显得笨重。 */
 private val WeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
