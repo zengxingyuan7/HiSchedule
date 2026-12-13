@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -51,7 +49,6 @@ import com.hischedule.app.domain.CourseMergePreview
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.ConfirmDialog
-import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.PopupMenuItem
 import com.hischedule.app.ui.components.DockPillWidth
@@ -67,9 +64,6 @@ import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
-import com.hischedule.app.ui.design.AppSpacing
-import com.hischedule.app.ui.design.SuggestItem
-import com.hischedule.app.ui.design.SuggestList
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.Divider
@@ -96,10 +90,10 @@ import kotlinx.coroutines.withContext
  *
  * 二次认证（企业微信 / 短信动态码）在 App 内输入：登录卡提交密码后如果落到 reAuth 页，
  * 直接把服务端渲染的可用方式列出来，选一个发码，收到码填进来提交即可。
- * 「随时改用别人的账号」= 账号簿（[JwAccountStore]）里存着每个导过课的人，
- * 入口在登录卡「学号」行右侧：换的就是这一栏的人，点一下换人、密码自动填好，
- * 验证码由对方在企业微信里发给你。不放顶栏「⋯」里——那两项（网页登录 / 清除登录缓存）
- * 都是协议出问题时才用的后路，日常动作不该和它们挤在一起。
+ * 账号**只记一个**（[JwAccountStore]）：就是上一次登录成功的那个，下次进来学号密码已经填好。
+ * 要换人就直接把学号改成对方的、密码重填，登录成功后覆盖原来那份——不再有账号列表、
+ * 也不再有「切换账号」这一步（2026-12-13 用户要求下线多账户）。
+ * 顶栏「⋯」里那两项（网页登录 / 清除登录缓存）都是协议出问题时才用的后路，不放主操作位。
  */
 @Composable
 fun NativeImportScreen(
@@ -145,15 +139,11 @@ fun NativeImportScreen(
     var showRoutes by remember { mutableStateOf(false) }
     val session = remember(channel) { JwNativeSessions.of(channel) }
 
-    var accounts by remember { mutableStateOf(JwAccountStore.list(context)) }
-    var user by remember {
-        mutableStateOf(
-            JwAccountStore.activeUser(context).ifBlank { accounts.firstOrNull()?.user.orEmpty() },
-        )
-    }
-    var password by remember {
-        mutableStateOf(accounts.firstOrNull { it.user == user }?.password.orEmpty())
-    }
+    // 本机只记一个账号：进页面直接把学号、密码填好，用户点一下「登录」就行。
+    // 换人不再有专门的入口——改这两栏、登录成功后覆盖即可（见 [JwAccountStore]）。
+    val savedAccount = remember { JwAccountStore.load(context) }
+    var user by remember { mutableStateOf(savedAccount?.user.orEmpty()) }
+    var password by remember { mutableStateOf(savedAccount?.password.orEmpty()) }
     // 这次进来时是否已经从本地票据「续上」了会话：续上的话底部胶囊是「获取课表」，
     // 不用再走登录 / 企业微信验证码。
     var resumed by remember { mutableStateOf(false) }
@@ -221,8 +211,7 @@ fun NativeImportScreen(
         }
         channel = picked
         probing = false
-        val account = JwAccountStore.activeUser(context)
-            .ifBlank { JwAccountStore.list(context).firstOrNull()?.user.orEmpty() }
+        val account = JwAccountStore.load(context)?.user.orEmpty()
         if (account.isNotBlank()) resumeWithTicket(account, picked)
     }
 
@@ -255,13 +244,6 @@ fun NativeImportScreen(
     var pendingImport by remember {
         mutableStateOf<Pair<List<JwTermSync.Bundle>, CourseMergePreview>?>(null)
     }
-    // 学号框是否正被输入（用户按下它、键盘弹着）。候选账号只在输入状态下露出来。
-    var idFocused by remember { mutableStateOf(false) }
-    // 这一轮输入里用户是否真的敲过字：没敲过就列全部账号，敲过才按输入筛。
-    // 少了这一层，一聚焦就只剩「当前账号」那一行（框里本来就填着它），像列表坏了。
-    var typedSinceFocus by remember { mutableStateOf(false) }
-    // 已经点过一次 × 的那一条账号：交给居中确认弹窗回答「删不删」。
-    var removeTarget by remember { mutableStateOf<JwAccount?>(null) }
     var showMore by remember { mutableStateOf(false) }
     // 「清除登录缓存」要不要真清：菜单里点一下不等于同意，先问一句再动手。
     var confirmClearTicket by remember { mutableStateOf(false) }
@@ -450,7 +432,6 @@ fun NativeImportScreen(
                 JwTicketStore.save(context, channel.casLoginUrl, account, session.exportCookies())
                 resumed = true
                 JwAccountStore.save(context, account, secret)
-                accounts = JwAccountStore.list(context)
                 scanTerms(years)
             }
 
@@ -496,7 +477,7 @@ fun NativeImportScreen(
         val method = state.methods.firstOrNull { it.id == reauthMethodId } ?: return
         if (reauthSending) return
         reauthSending = true
-        reauthMessage = null
+        reauthMessage = "正在发送…"
         error = null
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
@@ -527,7 +508,7 @@ fun NativeImportScreen(
         if (code.isBlank() || busy) return
         focus.clearFocus()
         busy = true
-        reauthMessage = null
+        reauthMessage = "正在验证…"
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching { session.submitCode(state, method, code) }.getOrElse {
@@ -547,7 +528,6 @@ fun NativeImportScreen(
                     )
                     resumed = true
                     JwAccountStore.save(context, user.trim(), password)
-                    accounts = JwAccountStore.list(context)
                     scanTerms(years)
                 }
 
@@ -614,55 +594,6 @@ fun NativeImportScreen(
         }
     }
 
-    /** 换账号：会话和学期缓存都属于「上一个账号」，必须一起清掉。 */
-    fun switchAccount(accountUser: String) {
-        if (accountUser == user) {
-            idFocused = false
-            focus.clearFocus()
-            return
-        }
-        session.clearCookies()
-        JwNativeSessions.reset(channel)
-        JwNativeSessions.clearCache()
-        JwTermCache.clear(context)
-        resumed = false
-        restoring = false
-        found = emptyList()
-        selected = emptySet()
-        reauth = null
-        captchaBitmap = null
-        captchaInput = ""
-        error = null
-        note = null
-        user = accountUser
-        password = accounts.firstOrNull { it.user == accountUser }?.password.orEmpty()
-        JwAccountStore.setActive(context, accountUser)
-        // 选完就把键盘和候选一起收掉：焦点离开学号框，列表自然退出组合。
-        focus.clearFocus()
-        idFocused = false
-        // 切回来的这个人如果本地还留着没过期的票，照样免验证码（[JwTicketStore] 是按学号存的）：
-        // 甲 → 乙 → 甲 来回切，企业微信那条码只需要收第一次。
-        scope.launch { resumeWithTicket(accountUser, channel) }
-    }
-
-    /**
-     * 移除一个账号：账号簿、这个人的票据、课表缓存一起清。
-     *
-     * 删掉的是当前这个人时，把学号密码让给剩下的第一个，别在框里留一个账号簿里查不到的号码
-     * （那颗按钮写着这个人，登录却会新建一份）。
-     */
-    fun removeAccount(accountUser: String) {
-        JwAccountStore.remove(context, accountUser)
-        JwTicketStore.clear(context, channel.casLoginUrl, accountUser)
-        val left = JwAccountStore.list(context)
-        accounts = left
-        if (accountUser == user) {
-            val next = left.firstOrNull()
-            user = next?.user.orEmpty()
-            password = next?.password.orEmpty()
-        }
-    }
-
     /**
      * 换通道：Cookie 罐、学期缓存、二次认证状态全部属于「上一条通道」，必须一起作废。
      *
@@ -694,8 +625,8 @@ fun NativeImportScreen(
     /**
      * 清除这台设备上留下的登录缓存（菜单里的「清除登录缓存」）。
      *
-     * 清的是「票、Cookie、学期列表」这三样一次性状态，**不动账号簿和密码**：
-     * 用户要的是「重新登一次」，不是「把我存的账号删了」。
+     * 清的是「票、Cookie、学期列表」这三样一次性状态，**不动保存的学号和密码**：
+     * 用户要的是「重新登一次」，不是「把我记的账号删了」。
      */
     fun clearTicket() {
         val account = user.trim()
@@ -788,8 +719,8 @@ fun NativeImportScreen(
                 ) {
                     if (showMore) {
                         AnimatedPopupMenu(
-                            // 只剩两条后路：「切换账号」已经挪到登录卡「学号」行右侧——
-                            // 它换的就是那一栏的值，和这两项「协议出问题才用」的东西不是一类事。
+                            // 只剩两条后路：协议被学校改掉、或者登录态卡住了才用得到。
+                            // 换账号不再是这里的一项——账号只有一个，改学号那一栏就是了。
                             items = listOf(
                                 PopupMenuItem("手动网页导入") {
                                     onOpenWeb(school)
@@ -854,20 +785,6 @@ fun NativeImportScreen(
     ) {
         // ------------------------------------------------------------ 登录卡
         SettingsCard(title = "教务账号", dividerStart = SettingsStyle.DividerStartNoIcon) {
-            // 候选账号 = 账号簿；用户在这轮输入里敲过字之后才按输入筛。
-            // 不筛的话，框里填着当前账号，一聚焦就只剩它一行，读起来像列表坏了。
-            val suggestAccounts = if (!typedSinceFocus) {
-                accounts
-            } else {
-                val query = user.trim()
-                accounts.filter {
-                    query.isEmpty() || it.user.contains(query) || it.label.contains(query)
-                }
-            }
-            // 输入状态下、二次认证之外、筛完还有内容才露出来。
-            // 二次认证中换人会把已经发出去的验证码作废，所以那一步不给候选。
-            val suggestVisible = idFocused && reauth == null && suggestAccounts.isNotEmpty()
-
             FormRow(label = "学校", horizontalPadding = CARD_ROW_PADDING) {
                 Text(
                     text = school.name,
@@ -948,56 +865,11 @@ fun NativeImportScreen(
             FormRow(label = "学号", horizontalPadding = CARD_ROW_PADDING) {
                 InlineTextField(
                     value = user,
-                    onValueChange = {
-                        user = it
-                        // 从这一下开始才算「筛」：聚焦时框里本来就填着当前账号，
-                        // 一聚焦就按它筛，候选会只剩那一行。
-                        typedSinceFocus = true
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        // 候选只在输入状态下出现：按进来就列，点别处就收。
-                        .onFocusChanged { state ->
-                            idFocused = state.isFocused
-                            if (!state.isFocused) typedSinceFocus = false
-                        },
+                    onValueChange = { user = it },
+                    modifier = Modifier.weight(1f),
                     keyboardType = KeyboardType.Number,
                     placeholder = "请输入学号",
                 )
-            }
-            // 输入状态下列出账号簿，像搜索建议一样贴着学号这一行长出来：
-            // 点一行换人（密码自动填好），行尾 × 删掉那个账号。
-            //
-            // 原来是「学号行右侧一颗『切换账号』胶囊 + 一整张弹窗」，比这一栏的值多绕两步，
-            // 而且账号簿为空的人（第一次用）根本看不出这里能建第一份。挪进输入框下方之后，
-            // 「这一栏里可能装着别人」由列表自己说，不需要预先知道有个按钮。
-            ExpandReveal(suggestVisible) {
-                Column(
-                    modifier = Modifier.padding(
-                        start = CARD_ROW_PADDING,
-                        end = CARD_ROW_PADDING,
-                        bottom = AppSpacing.Md,
-                    ),
-                ) {
-                    SuggestList(
-                        items = suggestAccounts.map { account ->
-                            SuggestItem(
-                                id = account.user,
-                                // 有备注名时主行写备注、副行写学号；没有的话只写学号。
-                                title = account.displayName,
-                                subtitle = account.user.takeIf { account.label.isNotBlank() },
-                            )
-                        },
-                        onPick = { switchAccount(it) },
-                        // × 只负责「点的是谁」，删不删由下面的居中弹窗回答：
-                        // 删账号会把这个人的票据一起清掉，值得多看一眼再点头。
-                        onRemove = { id ->
-                            // 先收键盘：居中弹窗按窗口坐标摆，输入法留着会把它顶偏。
-                            keyboard?.hide()
-                            removeTarget = accounts.firstOrNull { it.user == id }
-                        },
-                    )
-                }
             }
             SettingsDivider()
             FormRow(label = "密码", horizontalPadding = CARD_ROW_PADDING) {
@@ -1033,8 +905,6 @@ fun NativeImportScreen(
                     )
                 }
             }
-            // 「切换账号」不在卡片末尾：它跟在「学号」行右侧（见上），换的就是那一栏的值；
-            // 单独占一行会读成第 5 个表单项，用户会以为「还要填一项」。
         }
 
         // ------------------------------------------------------------ 二次认证卡
@@ -1132,7 +1002,7 @@ fun NativeImportScreen(
             )
         }
 
-        // 页面到这就结束了：「切换账号」「手动网页导入」「清票据」都在顶栏「⋯」菜单里，
+        // 页面到这就结束了：「手动网页导入」「清票据」都在顶栏「⋯」菜单里，
         // 这里不再摆任何一行「跳到别处」的入口。
     }
 
@@ -1162,7 +1032,7 @@ fun NativeImportScreen(
     if (confirmClearTicket) {
         ConfirmDialog(
             title = "清除登录缓存",
-            note = "清除后下次需要重新登录，已保存的账号和密码不受影响",
+            note = "清除后下次需要重新登录，已保存的学号和密码不受影响",
             confirmText = "清除",
             destructive = true,
             onConfirm = {
@@ -1170,25 +1040,6 @@ fun NativeImportScreen(
                 clearTicket()
             },
             onDismiss = { confirmClearTicket = false },
-        )
-    }
-
-    // ------------------------------------------------------------ 删账号确认
-    // 行尾那枚红 × 只表示「我要删这一条」，真正删不删在这里回答：
-    // 居中弹窗（AppConfirmDialog）而不是贴底面板——× 在屏幕上半部分的学号行里，
-    // 确认键跟着回到中段，手指不用跨越整个屏幕。这也是删时段那套分工的同一条。
-    //
-    // 弹窗出现前只收键盘、不清焦点：清焦点会把候选列表一起收掉，删完想接着删第二个
-    // 还得回学号框重新点一下。
-    removeTarget?.let { target ->
-        ConfirmDialog(
-            title = "删除账号",
-            note = "删除后要重新登录才能导这个账号的课",
-            onConfirm = {
-                removeAccount(target.user)
-                removeTarget = null
-            },
-            onDismiss = { removeTarget = null },
         )
     }
 

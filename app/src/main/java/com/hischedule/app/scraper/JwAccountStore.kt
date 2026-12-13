@@ -5,101 +5,100 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 教务账号簿：**可以存多个账号，随时切换**。
+ * 教务账号：**只保留一个** —— 上一次登录成功的那一个。
  *
- * 用户 2026-12-09 的要求：「随时改用别人的账号导课」。所以这里不是「记住上一次登录的
- * 那一个账号」，而是一份列表：这台手机导过谁的课都留着，下次换人只要在账号面板里点一下，
- * 密码已经填好，点登录就行（二次认证的动态码由那个人在企业微信里给）。
+ * 早先这里是「账号簿」，可以存多个账号随时切换（2026-12-09「随时改用别人的账号导课」）。
+ * 2026-12-13 用户改为**不再支持多账户**：一台设备只记一个人。要换人就把学号、密码
+ * 直接改成对方的，登录成功后覆盖这一份。少了一层「点一下换人」的便利，换来的是
+ * 设备上不会攒着别人（室友 / 班主任 / 家长）的密码。
  *
  * 密码与 [JwCredentialStore] 同一套：Android Keystore 托管的 AES-256-GCM 加密后落盘，
  * 明文不写磁盘；Keystore 不可用时退回明文键（登录功能优先，App 私有目录本身不可被别的应用读）。
  *
- * 只存「账号 → 密码」，不存 Cookie / 票据：会话留在内存（[JwNativeSessions]），
+ * 只存「学号 → 密码」，不存 Cookie / 票据：会话留在内存（[JwNativeSessions]），
  * 进程结束即失效，下次进来重新登录一次。
  */
 data class JwAccount(
     val user: String,
     val password: String,
-    /** 备注名（班主任 / 室友之类），空串就显示学号。 */
-    val label: String,
-    /** 最近一次使用的时刻，列表按它倒序。 */
-    val usedAt: Long,
-) {
-    val displayName: String get() = label.ifBlank { user }
-}
+)
 
 object JwAccountStore {
 
     private const val PREF = "jw_accounts"
+
+    // 键沿用旧版：老版本把「账号数组 + 当前选中的学号」写在这两个位置，
+    // 读同一个地方才能把用户原来那个账号带过来，不用另做一次数据搬家。
     private const val KEY_LIST = "list"
     private const val KEY_ACTIVE = "active"
 
-    fun list(context: Context): List<JwAccount> {
-        val raw = prefs(context).getString(KEY_LIST, null) ?: return emptyList()
-        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
-        return buildList {
+    /**
+     * 读出保存的账号；没有（或者解不出来）返回 null。
+     *
+     * 老版本的账号簿里可能躺着好几个人。这里只留**当时选中的那个**——没有选中记录
+     * （理论上不会，旧版登录成功一定会写）就留最近用过的第一个——其余当场删掉，
+     * 连同他们在各通道上的票据。多账户支持已经下线，替用户留着别人的密码没有道理。
+     */
+    fun load(context: Context): JwAccount? {
+        val raw = prefs(context).getString(KEY_LIST, null) ?: return null
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return null
+        val accounts = buildList {
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
                 val user = item.optString("u").trim()
                 if (user.isBlank()) continue
-                add(
-                    JwAccount(
-                        user = user,
-                        password = decrypt(context, item.optString("p")),
-                        label = item.optString("l").trim(),
-                        usedAt = item.optLong("t", 0L),
-                    ),
-                )
+                add(JwAccount(user = user, password = decrypt(context, item.optString("p"))))
             }
-        }.sortedByDescending { it.usedAt }
+        }
+        if (accounts.isEmpty()) {
+            clear(context)
+            return null
+        }
+        val active = prefs(context).getString(KEY_ACTIVE, "").orEmpty()
+        val keep = accounts.firstOrNull { it.user == active } ?: accounts.first()
+        if (accounts.size > 1) {
+            // 一次性收口：只写回留下的这一个，并把被丢掉那几个的票据一并清掉。
+            accounts.filter { it.user != keep.user }.forEach {
+                JwTicketStore.clearFor(context, it.user)
+            }
+            write(context, keep)
+        }
+        return keep
     }
 
-    fun activeUser(context: Context): String =
-        prefs(context).getString(KEY_ACTIVE, "").orEmpty()
-
-    fun setActive(context: Context, user: String) {
-        prefs(context).edit().putString(KEY_ACTIVE, user).apply()
-    }
-
-    /** 登录成功后调用：同一个学号只留一条，密码与备注以最新的为准，并把它顶到最前。 */
-    fun save(context: Context, user: String, password: String, label: String? = null) {
+    /**
+     * 登录成功后调用：**覆盖**这一份账号（不管换没换人）。
+     *
+     * 只存「试过并且成功了」的密码，失败的那次不会写进来 —— 用户敲错的密码不该被记住。
+     */
+    fun save(context: Context, user: String, password: String) {
         val account = user.trim()
         if (account.isBlank()) return
-        val existing = list(context).filter { it.user != account }
-        val previous = list(context).firstOrNull { it.user == account }
-        val merged = JwAccount(
-            user = account,
-            password = password.ifBlank { previous?.password.orEmpty() },
-            label = (label ?: previous?.label).orEmpty(),
-            usedAt = System.currentTimeMillis(),
+        // 换了人：上一个人的票据一并作废。留着它，设备上就还有一份别人的登录态，
+        // 而单账户之后本机再也没有入口能把那份清掉。
+        load(context)?.takeIf { it.user != account }?.let {
+            JwTicketStore.clearFor(context, it.user)
+        }
+        write(context, JwAccount(user = account, password = password))
+    }
+
+    /** 连账号一起忘掉（学号、密码都清）。只在用户明确表示要清时调用。 */
+    fun clear(context: Context) {
+        prefs(context).edit().remove(KEY_LIST).remove(KEY_ACTIVE).apply()
+    }
+
+    private fun write(context: Context, account: JwAccount) {
+        // 仍然按数组写：格式和旧版一致，降级回旧版本也读得出来（旧版会读到只有一条的账号簿）。
+        val array = JSONArray().put(
+            JSONObject()
+                .put("u", account.user)
+                .put("p", encrypt(context, account.password)),
         )
-        write(context, listOf(merged) + existing)
-        setActive(context, account)
-    }
-
-    fun remove(context: Context, user: String) {
-        write(context, list(context).filter { it.user != user })
-        if (activeUser(context) == user) {
-            prefs(context).edit().remove(KEY_ACTIVE).apply()
-        }
-    }
-
-    fun rename(context: Context, user: String, label: String) {
-        write(context, list(context).map { if (it.user == user) it.copy(label = label) else it })
-    }
-
-    private fun write(context: Context, accounts: List<JwAccount>) {
-        val array = JSONArray()
-        accounts.forEach {
-            array.put(
-                JSONObject()
-                    .put("u", it.user)
-                    .put("p", encrypt(context, it.password))
-                    .put("l", it.label)
-                    .put("t", it.usedAt),
-            )
-        }
-        prefs(context).edit().putString(KEY_LIST, array.toString()).apply()
+        prefs(context).edit()
+            .putString(KEY_LIST, array.toString())
+            // 「当前账号」这个概念没有了：唯一的这个就是当前的。
+            .remove(KEY_ACTIVE)
+            .apply()
     }
 
     private fun encrypt(context: Context, plain: String): String {

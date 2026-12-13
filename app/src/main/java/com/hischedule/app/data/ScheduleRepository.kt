@@ -37,13 +37,16 @@ class ScheduleRepository(
         dao.courses(semesterId).map { list -> list.map(CourseEntity::toDomain) }
 
     /**
-     * 某张课表的考试：按开考时间从早到晚，没有日期的排在最后（「时间待定」不该挤在最前）。
+     * 全部考试：按学期从新到旧，同学期按开考时间从早到晚，没有日期的排在最后
+     * （「时间待定」不该挤在最前）。
      *
-     * 只取这一学期的行：考试是按学期缓存、按学期刷新的，别的学期那批留在库里但不出现在这页。
+     * 取全表而不是按课表过滤：一次刷新会把历年考试一起抓回来，页面自己按「学年 / 学期」切换，
+     * 和成绩页同一套入口。这里排好序，切学期时不用再排。
      */
-    fun exams(semesterId: String): Flow<List<Exam>> = dao.exams(semesterId).map { list ->
+    val exams: Flow<List<Exam>> = dao.exams().map { list ->
         list.map(ExamEntity::toDomain).sortedWith(
-            compareBy<Exam> { it.date ?: LocalDate.MAX }
+            compareByDescending<Exam> { it.termOrder }
+                .thenBy { it.date ?: LocalDate.MAX }
                 .thenBy { it.start ?: LocalTime.MAX },
         )
     }
@@ -54,8 +57,7 @@ class ScheduleRepository(
             .sortedWith(compareByDescending<Grade> { it.termOrder }.thenByDescending { it.credit })
     }
 
-    suspend fun replaceExams(semesterId: String, exams: List<Exam>) =
-        dao.replaceExams(semesterId, exams.map { it.copy(semesterId = semesterId).toEntity() })
+    suspend fun replaceExams(exams: List<Exam>) = dao.replaceExams(exams.map(Exam::toEntity))
 
     suspend fun replaceGrades(grades: List<Grade>) = dao.replaceGrades(grades.map(Grade::toEntity))
 
@@ -282,7 +284,8 @@ private fun Course.toEntity() = CourseEntity(
 
 private fun ExamEntity.toDomain() = Exam(
     id = id,
-    semesterId = semesterId,
+    termKey = termKey,
+    termOrder = termOrder,
     courseName = courseName,
     courseCode = courseCode,
     examType = examType,
@@ -310,7 +313,8 @@ private fun Exam.toEntity() = ExamEntity(
     seat = seat,
     campus = campus,
     invigilator = invigilator,
-    semesterId = semesterId,
+    termKey = termKey,
+    termOrder = termOrder,
 )
 
 private fun GradeEntity.toDomain() = Grade(

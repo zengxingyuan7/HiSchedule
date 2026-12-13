@@ -59,6 +59,21 @@ data class JwTerm(val xnm: String, val xqm: String) {
             listOf(JwTerm(startYear.toString(), "3"), JwTerm(startYear.toString(), "12"))
 
         /**
+         * 从教务的学期展示名反推参数：「2024-2025 第1学期」→ `JwTerm("2024", "3")`。
+         *
+         * 用来把成绩里出现过的学期变成考试要抓的学期：成绩接口一次返回全部学期，
+         * 那份清单正好是这个学生的完整学籍跨度，照着它抓考试比猜「入学是哪一年」准。
+         * 认不出（小学期、自定义学期名）返回 null，那些学期本来也没有 `xqm` 可用。
+         */
+        fun fromKey(termKey: String): JwTerm? {
+            val match = TERM_KEY.find(termKey) ?: return null
+            val term = match.groupValues[3]
+            return JwTerm(match.groupValues[1], if (term == "1") "3" else "12")
+        }
+
+        private val TERM_KEY = Regex("""^\s*(\d{4})-(\d{4})\s*第\s*([12])\s*学期\s*$""")
+
+        /**
          * 按日期推断「现在最可能的学期」：8 月及以后算秋季学期（第 1 学期），
          * 其余算春季学期（第 2 学期）。只用于面板默认勾选，不参与任何数据换算。
          */

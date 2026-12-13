@@ -32,8 +32,7 @@ object JwTicketStore {
      * 存一份票据。
      *
      * @param channelId 通道标识（用 `casLoginUrl`），校内 / 校外两个入口各存各的。
-     * @param user 这份票据是哪个学号认证出来的：**按人各存一份**，切走再切回来
-     *        也能直接续上，不用再要一次码；也绝不把甲的票灌给乙。
+     * @param user 这份票据是哪个学号认证出来的：按学号各存一份，绝不给甲的票灌上乙的名字。
      * @param cookies [JwNativeSession.exportCookies] 的 JSON。
      */
     fun save(context: Context, channelId: String, user: String, cookies: String) {
@@ -64,6 +63,20 @@ object JwTicketStore {
     /** 只清某个人；传 null 清整个通道（退出 / 换人时用不到，留着给「移除账号」）。 */
     fun clear(context: Context, channelId: String, user: String) {
         prefs(context).edit().remove(key(channelId, user)).apply()
+    }
+
+    /**
+     * 清掉这个学号在**所有通道**上的票据。
+     *
+     * 账号簿下线成单账户时要走一遍：被收掉的那几个人如果票据还留着，服务端那份登录态
+     * 就永远没人来作废了，而本机也不再有任何入口能把它们清掉。
+     */
+    fun clearFor(context: Context, user: String) {
+        if (user.isBlank()) return
+        val prefs = prefs(context)
+        val keys = prefs.all.keys.filter { it.endsWith("_$user") }
+        if (keys.isEmpty()) return
+        prefs.edit().apply { keys.forEach { remove(it) } }.apply()
     }
 
     private fun key(channelId: String, user: String) = "ticket_${channelId}_$user"

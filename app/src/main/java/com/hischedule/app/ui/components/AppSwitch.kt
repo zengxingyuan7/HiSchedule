@@ -1,53 +1,134 @@
 package com.hischedule.app.ui.components
 
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.AccentPressed
 import com.hischedule.app.ui.theme.InteractionFill
+import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.hischedule.app.ui.theme.OnAccent
 
 /**
  * 全局统一的开关：开启浅蓝轨道白圆点，关闭浅灰轨道白圆点。
  *
- * Material 默认的关闭态是灰蓝轨道 + 灰拇指，压在白卡上显得发闷、还有点偏蓝；
- * 这里改成中性的浅灰轨道 + 纯白拇指（无描边），与整页黑白灰的语言一致。
+ * 完全自绘，不使用 material3 的 `Switch`。原因：
+ * - M3 的 `Switch` 在按下时会把拇指从 24dp 撑到 28dp（内部 `ThumbNode` 的 isPressed 逻辑），
+ *   这个放大没有公开参数能关；长按那颗圆会“鼓”一圈，正是我们不要的。
+ * - 它自带的圆形涟漪也和全 App 其它控件（[pressHighlight] 的纯色块、无涟漪）不是一套，
+ *   还会被 0.85 的缩放一起缩、圆心半径跟着变形。
+ * 自绘之后按压只改轨道颜色，拇指尺寸只跟「开 / 关」有关，按多久都不会变大。
  *
- * 开启态用 [Accent]（浅蓝）而不是黑：开关是全 App 唯一需要「一眼看出开没开」的控件，
- * 黑白灰里它只能靠圆点左右位置区分，扫一眼要停顿；给一点颜色能立刻读出来。
- * 这是全局唯一的界面用色，按钮、导航、选中胶囊依旧是黑，别把 Accent 扩散过去。
- * 关态保持中性灰，不给它上色 —— 否则「开 / 关」的强弱差会被抹平。
+ * 视觉沿用原来的规格：轨道 44×27dp、拇指关态 14dp 开态 20dp、开启浅蓝 [Accent]、
+ * 关闭中性灰 [InteractionFill]；这些都是把 M3 原尺寸（52×32、16/24）按 0.85 折过来的。
  */
-/** 视觉缩放：52×32dp 的轨道缩到这个比例是 44×27dp，跟 54dp 设置行、20dp 图标放在一起不显笨。 */
-private const val SwitchScale = 0.85f
+private val TrackWidth = 44.dp
+private val TrackHeight = 27.dp
+private val ThumbUnchecked = 14.dp
+private val ThumbChecked = 20.dp
 
+/**
+ * 开 / 关的进度，0 关、1 开。轨道颜色、拇指直径、拇指位置都从它插值，
+ * 只有 `checked` 变化才会动，和按压完全无关。
+ */
 @Composable
 fun AppSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
 ) {
-    Switch(
-        modifier = Modifier.graphicsLayer {
-            // M3 的轨道尺寸写死在 token 里（52×32dp），用 Modifier.size 去改会直接把轨道裁掉一角，
-            // 所以只能整体缩放：视觉 44×27dp，layout 仍是 52×32 —— 行高、右侧留白、
-            // 甚至触控热区都不受影响（M3 自己还有 48dp 的最小交互尺寸兜底）。
-            scaleX = SwitchScale
-            scaleY = SwitchScale
-        },
-        checked = checked,
-        // 只在用户真实操作（点击或拖动到头）时触发，外部状态变化不会走这里。
-        onCheckedChange = onCheckedChange,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = OnAccent,
-            checkedTrackColor = Accent,
-            checkedBorderColor = Color.Transparent,
-            uncheckedThumbColor = Color.White,
-            uncheckedTrackColor = InteractionFill,
-            uncheckedBorderColor = Color.Transparent,
-        ),
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val enabled = onCheckedChange != null
+    val dark = LocalDarkTheme.current
+
+    val progress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
+        label = "appSwitchProgress",
     )
+
+    // 轨道：开态浅蓝、关态中性灰；按下加深一格（开态用现成的 AccentPressed，
+    // 关态按明暗把灰压暗/提亮）。按下瞬间切换，松手补间回原色——和 pressHighlight 一致。
+    val baseTrack = if (checked) Accent else InteractionFill
+    val pressedTrack = if (checked) {
+        AccentPressed
+    } else if (dark) {
+        lerp(InteractionFill, Color.White, 0.08f)
+    } else {
+        lerp(InteractionFill, Color.Black, 0.08f)
+    }
+    val trackColor by animateColorAsState(
+        targetValue = if (pressed) pressedTrack else baseTrack,
+        animationSpec = if (pressed) snap() else tween(180),
+        label = "appSwitchTrack",
+    )
+
+    // 拇指：开态用轨道上的字色（OnAccent），关态纯白；跟着开关切换补间。
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) OnAccent else Color.White,
+        animationSpec = tween(180),
+        label = "appSwitchThumb",
+    )
+
+    val thumbSize = lerpDp(ThumbUnchecked, ThumbChecked, progress)
+    // 关态拇指贴左边（垂直居中的边距），开态贴右边；直径变大时两端自动让位。
+    val thumbX = lerpDp(
+        (TrackHeight - ThumbUnchecked) / 2,
+        TrackWidth - (TrackHeight - ThumbChecked) / 2 - ThumbChecked,
+        progress,
+    )
+
+    Box(
+        modifier = Modifier
+            // 保留 M3 原来的 48dp 最小触控热区：行高没变，点按范围不缩水。
+            .minimumInteractiveComponentSize()
+            .size(TrackWidth, TrackHeight)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(trackColor)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = interactionSource,
+                indication = null,
+                onValueChange = onCheckedChange ?: {},
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .offset {
+                    IntOffset(
+                        thumbX.roundToPx(),
+                        ((TrackHeight - thumbSize) / 2).roundToPx(),
+                    )
+                }
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(thumbColor),
+        )
+    }
 }

@@ -3,6 +3,7 @@ package com.hischedule.app.ui.components
 import android.view.Window
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +85,7 @@ import com.hischedule.app.ui.theme.CourseTones
 import com.hischedule.app.ui.theme.DimmedCourseTone
 import com.hischedule.app.ui.theme.courseTone
 import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.coroutineScope
@@ -99,12 +102,13 @@ private const val FALLBACK_WINDOW_DIM = 0.6f
 /**
  * 课程详情卡。
  *
- * 版式：首行「课名 + 修改」→ 时间（星期 + 节次为主，钟点跟随，可多段）
+ * 版式：首行「课名 + 右上角编辑入口」→ 时间（星期 + 节次为主，钟点跟随，可多段）
  * → 周次 · 性质 → 分隔线 → 教室 / 老师 / 备注三行图标 + 值 → 提示。
  * 文字只分两档：主信息 `TextPrimary`，其余 `TextSecondary`，层级靠字号和字重，
  * 不再用 `copy(alpha)` 叠出第三档灰。
  *
- * 这里只看不删：删除整门课、删某个时段都在「课程管理 → 整门课详情」里做，卡片上不放动作按钮。
+ * 卡片上只放一个跳转入口：右上角的编辑图标跳到整门课详情（全部时段铺开），
+ * 删除整门课、删某个时段仍然只在那一页做，卡片本身不提供直接修改。
 
  * [otherWeekIds] 里的行是「这一周不上」的：这一整门课都落在里面时，卡片换灰调，
  * 课名前挂「非本周」`AppTag`——开着「显示非本周课程」时点到的灰块就是这种。
@@ -140,6 +144,8 @@ fun CourseDetailSheet(
     currentWeekIds: Set<Long> = emptySet(),
     // 点开卡片时正在看第几周：卡片只讲这一周，周次就写这个数字，不再列整门课的周次区间。
     week: Int? = null,
+    // 右上角编辑入口：传整门课里任意一行即可，调用方跳转到整门课详情。
+    onEdit: (Course) -> Unit,
     onDismiss: () -> Unit,
 ) {
     // 独立窗口的 Dialog 没有系统进出场动画：选中一清空就 return，窗口会「啪」地消失。
@@ -277,6 +283,7 @@ fun CourseDetailSheet(
                            else toneMap[group.name] ?: courseTone(group.name, CourseTones),
                     isOtherWeek = groupOtherWeek,
                     currentWeekIds = snapshot.currentWeekIds,
+                    onEdit = onEdit,
                 )
             }
         }
@@ -312,7 +319,7 @@ private data class TimeSlot(
     val periodLabel: String get() = "$day ${periods.removePrefix("第")}"
 }
 
-/** 单张课程卡：课名加「非本周」小标，只读；改课统一走「课程管理」。 */
+/** 单张课程卡：课名加「非本周」小标；右上角编辑入口跳到整门课详情，卡片本身不直接改。 */
 @Composable
 private fun CourseDetailCard(
     group: CourseGroup,
@@ -322,6 +329,7 @@ private fun CourseDetailCard(
     tone: CourseTone,
     isOtherWeek: Boolean,
     currentWeekIds: Set<Long>,
+    onEdit: (Course) -> Unit,
 ) {
     // 只讲这一周：这一周真上的行（非本周灰块没有本周行，退回整组）。
     // 教室 / 老师 / 备注一律只取这几行，不再退回同格其它行（单周 / 双周另一条）——
@@ -353,25 +361,36 @@ private fun CourseDetailCard(
             modifier = Modifier.padding(AppSpacing.Lg),
         ) {
             // 课程色只保留左侧色带，标题前不再放色点：同一门课不需要两个颜色入口。
-            // 卡片是只读的：改动统一走「课程管理」，这里不再放「修改」入口。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = group.name,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = AppType.Title,
-                        letterSpacing = 0.sp,
-                        lineHeight = 23.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                    ),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isOtherWeek) {
-                    Spacer(Modifier.width(AppSpacing.Sm))
-                    AppTag("非本周")
+            // 卡片本身不直接改：右上角只留一个编辑入口，跳到整门课详情（全部时段铺开），
+            // 删除也仍然在那一页做。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = AppType.Title,
+                            letterSpacing = 0.sp,
+                            lineHeight = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        ),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isOtherWeek) {
+                        Spacer(Modifier.width(AppSpacing.Sm))
+                        AppTag("非本周")
+                    }
                 }
+                Spacer(Modifier.width(AppSpacing.Xs))
+                EditCourseAction(onClick = { onEdit(group.courses.first()) })
             }
             // 性质并入周次一行：它们属于同一层「这门课的上下文」，
             // 不再单独占一枚灰标签，也不再和课名抢视线。
@@ -562,6 +581,10 @@ private fun DetailCardSurface(
     }
 }
 
+/** 详情卡右上角编辑入口：40dp 点击区，20dp 铅笔图标。 */
+private val EditActionSize = 40.dp
+private val EditIconSize = 20.dp
+
 /** 课程色带宽度。 */
 private val BarWidth = 5.dp
 
@@ -667,6 +690,35 @@ private fun weeksText(shown: String): String {
             if ("(" in part) "第${part.substringBefore("(")}周${part.substringAfter("(")}"
             else "第${part}周"
         }
+}
+
+/**
+ * 详情卡右上角的编辑入口：40dp 点击区、20dp 铅笔图标，按下用整页同款灰块。
+ *
+ * 只负责跳到整门课详情，不在卡片里直接改：卡片仍然是一张「看」的卡，
+ * 编辑 / 删除在详情页统一做。
+ */
+@Composable
+private fun EditCourseAction(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(EditActionSize)
+            .clip(RoundedCornerShape(AppRadius.Media))
+            .clickable(
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = AppIcons.Edit,
+            contentDescription = "编辑课程",
+            tint = TextSecondary,
+            modifier = Modifier.size(EditIconSize),
+        )
+    }
 }
 
 /**

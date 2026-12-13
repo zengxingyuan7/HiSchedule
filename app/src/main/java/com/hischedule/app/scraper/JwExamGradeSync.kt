@@ -13,6 +13,14 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /**
+ * 教务会话失效：必须回导课页重新登录才能继续。
+ *
+ * 考试 / 成绩页据此给失败轻提示挂「去登录」按钮；普通 IO 错误（网络抖动、接口写错、
+ * 解析失败）仍抛 [IOException]，不挂按钮。继承 IOException 是为了不动现有 catch 链。
+ */
+class JwSessionExpiredException(message: String) : IOException(message)
+
+/**
  * 考试安排 / 学生成绩：用**已经登录过的教务会话**直接调正方那两个查询接口。
  *
  * 接口、参数与解析口径都照搬参考实现（`GDOU-haida-schedule` 的 `gdouEndpoints.ts` /
@@ -50,16 +58,15 @@ object JwExamGradeSync {
         val school = JwSchools.all.firstOrNull { it.routes.isNotEmpty() }
             ?: throw IOException("当前学校暂不支持考试 / 成绩查询")
         val channel = JwNativeRouter.resolve(school.routes)
-        val account = JwAccountStore.activeUser(context)
-            .ifBlank { JwAccountStore.list(context).firstOrNull()?.user.orEmpty() }
-        if (account.isBlank()) throw IOException("请先在「导入课表」登录")
+        val account = JwAccountStore.load(context)?.user.orEmpty()
+        if (account.isBlank()) throw JwSessionExpiredException("请先在「导入课表」登录")
 
         val session = JwNativeSessions.of(channel)
         if (JwNativeSessions.authedUser(channel) == account && session.hasTicket()) {
             return block(session)
         }
         val saved = JwTicketStore.load(context, channel.casLoginUrl, account)
-            ?: throw IOException("登录已过期，请重新登录")
+            ?: throw JwSessionExpiredException("登录已过期，请重新登录")
         session.importCookies(saved)
         return when (val outcome = session.completeService()) {
             is JwNativeSession.LoginOutcome.Ok -> {
@@ -68,10 +75,10 @@ object JwExamGradeSync {
             }
 
             is JwNativeSession.LoginOutcome.NeedReauth ->
-                throw IOException("请重新登录教务")
+                throw JwSessionExpiredException("请重新登录教务")
 
             is JwNativeSession.LoginOutcome.NeedCaptcha ->
-                throw IOException("请重新登录教务")
+                throw JwSessionExpiredException("请重新登录教务")
 
             is JwNativeSession.LoginOutcome.Failed -> {
                 // 票被服务端否掉就一起删干净：留着它再去拉登录页只会被 302 回首页。
@@ -81,6 +88,10 @@ object JwExamGradeSync {
                     session.clearCookies()
                     JwNativeSessions.reset(channel)
                 }
+                // 只有票据被否才算「需要重新登录」；网络 / HTTP 错误留着票，不挂按钮。
+                if (outcome.ticketInvalid) {
+                    throw JwSessionExpiredException(outcome.message)
+                }
                 throw IOException(outcome.message)
             }
         }
@@ -89,10 +100,12 @@ object JwExamGradeSync {
     // ---------------------------------------------------------------- 考试
 
     /**
-     * 取一个学期的考试安排。[term] 决定 `xnm` / `xqm` 两个参数，
-     * [semesterId] 是 App 里那张课表的 id——落库时按它归属，切学期不会串。
+     * 取一个学期的考试安排。[term] 同时决定 `xnm` / `xqm` 两个参数和落库时的学期归属。
+     *
+     * 归属直接用 [JwTerm.label]（「2026-2027 第1学期」）与 [JwTerm.sortKey]，
+     * 和成绩的 `termKey` / `termOrder` 同一套写法——两页的「学年 / 学期」才能对上同一个值。
      */
-    fun fetchExams(session: JwNativeSession, term: JwTerm, semesterId: String): List<Exam> {
+    fun fetchExams(session: JwNativeSession, term: JwTerm): List<Exam> {
         val now = System.currentTimeMillis()
         val body = form(
             "xnm" to term.xnm,
@@ -112,14 +125,16 @@ object JwExamGradeSync {
         )
         val text = postAny(session, EXAM_PATHS, body)
         if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
-            throw IOException("登录已过期，请重新登录")
+            throw JwSessionExpiredException("登录已过期，请重新登录")
         }
-        return parseExams(text, semesterId)
+        return parseExams(text, term)
     }
 
     /** 解析正方 `/kwgl/kscx_cxXsksxxIndex.html?doType=query` 的 JSON。 */
-    fun parseExams(json: String, semesterId: String): List<Exam> {
+    fun parseExams(json: String, term: JwTerm): List<Exam> {
         val list = rows(json) ?: return emptyList()
+        val termKey = term.label
+        val termOrder = term.sortKey
         val seen = LinkedHashSet<String>()
         val exams = mutableListOf<Exam>()
         for (i in 0 until list.length()) {
@@ -159,9 +174,10 @@ object JwExamGradeSync {
 
             exams += Exam(
                 // 稳定 id：同一场考试每次刷新都落到同一行（只有改期 / 换考场才换行），
-                // 键里带学期 id，不同学期的同名考试也不会撞主键。
-                id = "exam-" + Integer.toHexString("$semesterId|$dedup".hashCode()),
-                semesterId = semesterId,
+                // 键里带学期名，不同学期的同名考试也不会撞主键。
+                id = "exam-" + Integer.toHexString("$termKey|$dedup".hashCode()),
+                termKey = termKey,
+                termOrder = termOrder,
                 courseName = courseName,
                 courseCode = first(item, "kch", "kch_id"),
                 examType = examType,
@@ -229,7 +245,7 @@ object JwExamGradeSync {
         )
         val text = postAny(session, GRADE_PATHS, body)
         if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
-            throw IOException("登录已过期，请重新登录")
+            throw JwSessionExpiredException("登录已过期，请重新登录")
         }
         return parseGrades(text)
     }
@@ -400,6 +416,9 @@ object JwExamGradeSync {
                 .getOrNull()
             if (text != null) return text
         }
+        // 会话失效要原样带上去，不能重新包装成普通 IOException——
+        // 考试 / 成绩页靠这个类型决定要不要在提示上挂「去登录」按钮。
+        if (last is JwSessionExpiredException) throw last
         throw IOException(last?.message ?: "教务接口没有返回数据")
     }
 }

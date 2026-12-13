@@ -33,6 +33,16 @@ object AppIcons {
 
     val Check: ImageVector by lazy { strokeIcon("check", "M5 12l5 5l10 -10") }
 
+    /** 课程详情卡右上角的「编辑这门课」（Tabler edit，方框 + 铅笔）。 */
+    val Edit: ImageVector by lazy {
+        strokeIcon(
+            "edit",
+            "M7 7h-1a2 2 0 0 0 -2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2 -2v-1",
+            "M20.385 6.585a2.1 2.1 0 0 0 -2.97 -2.97l-8.415 8.385v3h3l8.385 -8.415z",
+            "M16 5l3 3",
+        )
+    }
+
     val Dots: ImageVector by lazy {
         strokeIcon(
             "dots",
@@ -48,19 +58,6 @@ object AppIcons {
             "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
             "M11 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
             "M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
-        )
-    }
-
-    /** 「当前值 + 倒三角」里的那颗倒三角（周次下拉），是实心三角，不是折角箭头。 */
-    val CaretDown: ImageVector by lazy {
-        fillIcon(
-            "caret-down",
-            "M18 9c.852 0 1.297 .986 .783 1.623l-.076 .084l-6 6a1 1 0 0 1 -1.32 .083" +
-                "l-.094 -.083l-6 -6l-.083 -.094l-.054 -.077l-.054 -.096l-.017 -.036l-.027 -.067" +
-                "l-.032 -.108l-.01 -.053l-.01 -.06l-.004 -.057v-.118l.005 -.058l.009 -.06l.01 -.052" +
-                "l.032 -.108l.027 -.067l.07 -.132l.065 -.09l.073 -.081l.094 -.083l.077 -.054" +
-                "l.096 -.054l.036 -.017l.067 -.027l.108 -.032l.053 -.01l.06 -.01l.057 -.004" +
-                "l12.059 -.002z",
         )
     }
 
@@ -167,9 +164,23 @@ object AppIcons {
         )
     }
 
-    /** 成绩：柱状图（Tabler chart-column）。成绩是「分数 / 统计」，不是毕业帽。 */
-    val ChartColumn: ImageVector by lazy {
+    /**
+     * 空教室：一扇门（Tabler door 的简写）。
+     *
+     * 用门而不是「楼」或「座位」：这一页要找的是「哪间教室现在没人」，门是「进得去」的意思；
+     * 楼栋图标会和校园地图、地点一类混起来。
+     */
+    val Door: ImageVector by lazy {
         strokeIcon(
+            "door",
+            "M6 20v-14a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v14",
+            "M4 20h16",
+            "M13 12h.01",
+        )
+    }
+
+    /** 成绩：柱状图（Tabler chart-column）。成绩是「分数 / 统计」，不是毕业帽。 */
+    val ChartColumn: ImageVector by lazy {        strokeIcon(
             "chart-column",
             "M4 20h3",
             "M17 20h3",

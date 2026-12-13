@@ -290,6 +290,25 @@ fun AnimatedPopupMenu(
                                 pressScaleDp = 10f,
                                 growOnPress = false,
                             )
+                            // 拉伸锚点跟随拖动方向：被钉住的是「不动的那一端」，跟手那端随手指走。
+                            // 否则中心缩放会让两条边对称外扩——往下拖上边缘被抬起来（「往下拖、上边反向上」），
+                            // 往左拖则右边缘往右顶出去（用户指出的「左拉扯、右边向右」）。
+                            // 两个轴各判各的：斜着拖时沿拖向的那条对角边不动，另一角张开。
+                            // transformOrigin 只作用于这一层的缩放，与 translation 无关，
+                            // 平移仍按 translationScale 走。方向反转经过 0 时该轴 scale≈1，
+                            // 锚点跳变不可见。
+                            transformOrigin = TransformOrigin(
+                                pivotFractionX = when {
+                                    interactiveHighlight.offset.x > 0f -> 0f
+                                    interactiveHighlight.offset.x < 0f -> 1f
+                                    else -> 0.5f
+                                },
+                                pivotFractionY = when {
+                                    interactiveHighlight.offset.y > 0f -> 0f
+                                    interactiveHighlight.offset.y < 0f -> 1f
+                                    else -> 0.5f
+                                },
+                            )
                         },
                         effects = {
                             vibrancy()
