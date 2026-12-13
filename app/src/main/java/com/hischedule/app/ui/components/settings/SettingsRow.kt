@@ -120,11 +120,11 @@ fun SettingsRow(
                 )
                 if (badge != null) {
                     Spacer(Modifier.width(6.dp))
-                    FeatureBadge(badge)
+                    FeatureBadge(badge, modifier = Modifier.widthIn(max = SettingsStyle.TagMaxWidth))
                 }
                 tags.forEach { tag ->
                     Spacer(Modifier.width(4.dp))
-                    FeatureBadge(tag)
+                    FeatureBadge(tag, modifier = Modifier.widthIn(max = SettingsStyle.TagMaxWidth))
                 }
             }
             if (subtitle != null) {

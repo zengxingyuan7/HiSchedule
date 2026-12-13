@@ -4,5 +4,10 @@
     <style name="Theme.HiSchedule" parent="android:Theme.Material.Light.NoActionBar">
         <!-- 窗口底色跟 Compose 的 AppBackground 对齐，冷启动那一两帧不再闪另一种白。 -->
         <item name="android:windowBackground">@color/app_background</item>
+        <!-- 系统启动画面（API 31+）：底色同上，中央放黑色描边的 Hi。
+             不设 iconBackgroundColor / animationDuration——标记直接落在底色上，
+             静止显示到首帧就绪，系统原生过渡到今日页，不人为拉长冷启动。 -->
+        <item name="android:windowSplashScreenBackground">@color/app_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
     </style>
 </resources>

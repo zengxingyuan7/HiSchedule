@@ -3,10 +3,12 @@ package com.hischedule.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
+import android.util.Log
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseMergePreview
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
+import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
@@ -223,6 +225,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 识别导课：学期由教务页面里的学年学期决定，不依赖用户事先创建。
      * 同名（学年+第几学期）学期已存在时只覆盖它的课程；不存在则自动创建并切换过去。
      */
+    /**
+     * 最近一次导入落到的那张课表。
+     *
+     * 导入成功后要顺手抓考试 / 成绩，得知道「刚导进来的是哪张」：`semesters` 是 Room 的 Flow，
+     * 写完库到它发射有延迟，`selectedSemester` 那一刻可能还是上一张（甚至 null）。直接记住 id，
+     * 需要学期对象时再读一次库，比等 Flow 稳。
+     */
+    private var lastImportedSemesterId: String? = null
+
     fun importFromJw(semester: Semester, list: List<Course>, onDone: (Boolean) -> Unit) {
         viewModelScope.launch {
             runCatching {
@@ -244,6 +255,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 val plan = repo.mergeCourses(target.id, list.map { it.copy(semesterId = target.id) })
                 // 刚导进来的这张就是用户此刻想看的：直接设为当前。
                 selectSemester(target.id)
+                lastImportedSemesterId = target.id
                 mergeSummary(
                     added = plan.added,
                     updated = plan.updated,
@@ -334,7 +346,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 }
                 // 批量导入落完，切到其中「今天正在上」的那张；都不在今天范围内就切到最后导入的一张。
                 targets.let { list ->
-                    (list.semesterCoveringToday() ?: list.lastOrNull())?.let { selectSemester(it.id) }
+                    (list.semesterCoveringToday() ?: list.lastOrNull())?.let {
+                        selectSemester(it.id)
+                        lastImportedSemesterId = it.id
+                    }
                 }
                 mergeSummary(added = added, updated = updated, removed = removed)
                     ?.let { "${items.size} 个学期 · $it" }
@@ -667,10 +682,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     /**
      * 考试安排：本地缓存，进页面先画它，点刷新才去教务要新数据。
      *
+     * 按**当前课表**取：考试是分学期缓存的，切学期看到的就是那张课表对应的那一批，
+     * 不会把上个学期抓的几场串进来。没选课表时是空列表。
+     *
      * 不做「进页面自动抓」：这两个接口都要求一份有效的教务会话，没登录过的人会被
      * 弹一句「请先去导入课表登录」——刚打开页面就顶一条提示很吵，所以只让刷新按钮触发。
      */
-    val exams = repo.exams.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val exams: StateFlow<List<Exam>> = selectedSemester
+        .flatMapLatest { semester -> repo.exams(semester?.id.orEmpty()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val grades = repo.grades.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -680,31 +700,88 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private val _gradesSyncing = MutableStateFlow(false)
     val gradesSyncing: StateFlow<Boolean> = _gradesSyncing.asStateFlow()
 
-    /** 刷新考试安排：抓一次、整表覆盖本地缓存，结果用一条轻提示回报。 */
+    /**
+     * 刷新考试安排：抓当前学期那一次、只覆盖这一学期的缓存，结果用一条轻提示回报。
+     *
+     * 别的学期的考试不受影响：它们是各自刷新出来的行，删了就得多刷一次才能回来。
+     */
     fun refreshExams(context: Context) {
         if (_examsSyncing.value) return
+        val semester = selectedSemester.value
+        if (semester == null) {
+            MessageCenter.post("请先导入或选择一张课表")
+            return
+        }
         _examsSyncing.value = true
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     // 用当前课表的学期问考试（没有 `jwTermKey` 的手建学期退回按日期猜的学期）。
-                    val term = selectedSemester.value?.jwTermKey
+                    val term = semester.jwTermKey
                         ?.split('-')
                         ?.takeIf { it.size == 2 }
                         ?.let { JwTerm(it[0], it[1]) }
                         ?: JwTerm.guess()
                     JwExamGradeSync.withSession(context) { session ->
-                        JwExamGradeSync.fetchExams(session, term)
+                        JwExamGradeSync.fetchExams(session, term, semester.id)
                     }
                 }
             }
             _examsSyncing.value = false
             result.onSuccess { list ->
-                repo.replaceExams(list)
+                repo.replaceExams(semester.id, list)
                 MessageCenter.post(if (list.isEmpty()) "没有查到考试安排" else "已更新 ${list.size} 场考试")
             }.onFailure { error ->
                 MessageCenter.post("获取考试失败：${error.message ?: "未知错误"}")
             }
+        }
+    }
+
+    /**
+     * 导入课表之后顺手把考试、成绩也取回来（参考实现在同一次会话里全抓，best-effort）。
+     *
+     * 只在「用户刚点过导入」之后调用：失败不弹任何提示——这不是他主动要的动作，
+     * 页面照样能手动刷新；成功也不弹，考试页 / 成绩页下次进来直接有数据。
+     *
+     * 两个请求共用一份会话（导入刚用完，本来就在内存里，不会再走一遍登录），
+     * 并且各管各的：考试接口挂了不该把成绩一起丢掉。
+     */
+    fun syncExamGradesQuietly(context: Context) {
+        if (_examsSyncing.value || _gradesSyncing.value) return
+        val preferId = lastImportedSemesterId
+        _examsSyncing.value = true
+        _gradesSyncing.value = true
+        viewModelScope.launch {
+            val synced = withContext(Dispatchers.IO) {
+                // 直接读库拿学期：`semesters` 的 Flow 可能还没把刚写进去的那张发射出来。
+                val semester = repo.semesters.first().firstOrNull { it.id == preferId }
+                    ?: selectedSemester.value
+                    ?: return@withContext false
+                val term = semester.jwTermKey
+                    ?.split('-')
+                    ?.takeIf { it.size == 2 }
+                    ?.let { JwTerm(it[0], it[1]) }
+                    ?: JwTerm.guess()
+                // 写库是挂起的，不能在 withSession 的非挂起块里做：先把两份结果取出来，
+                // 出了那个块再各自落库。
+                val fetched = runCatching {
+                    JwExamGradeSync.withSession(context) { session ->
+                        val exams = runCatching {
+                            JwExamGradeSync.fetchExams(session, term, semester.id)
+                        }.getOrNull()
+                        val grades = runCatching { JwExamGradeSync.fetchGrades(session) }.getOrNull()
+                        exams to grades
+                    }
+                }.getOrNull() ?: return@withContext false
+                val exams = fetched.first
+                val grades = fetched.second
+                exams?.let { repo.replaceExams(semester.id, it) }
+                grades?.let { repo.replaceGrades(it) }
+                exams != null || grades != null
+            }
+            _examsSyncing.value = false
+            _gradesSyncing.value = false
+            if (!synced) Log.i("HiSchedule", "导入后补抓考试 / 成绩没成功，已忽略")
         }
     }
 

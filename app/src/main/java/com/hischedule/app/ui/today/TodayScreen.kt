@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,8 +47,6 @@ import com.hischedule.app.ui.DOCK_HEIGHT
 import com.hischedule.app.ui.LocalTabVisible
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyScheduleHint
-import com.hischedule.app.ui.components.RoundButtonIconSize
-import com.hischedule.app.ui.components.RoundIconButton
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
@@ -57,11 +54,10 @@ import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
-import com.hischedule.app.ui.design.PageNote
+import com.hischedule.app.ui.design.FlatIconAction
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.CourseTones
-import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.courseToneMap
@@ -135,26 +131,46 @@ fun TodayScreen(
     val nextIndex = slots.indexOfFirst { it.state == SlotState.NEXT }
     val lastPastIndex = slots.indexOfLast { it.state == SlotState.PAST }
 
-    val tomorrow = today.plusDays(1)
-    val tomorrowCourses = todayCourses(semester, courses, tomorrow)
-
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     ScrollPage(
         contentPadding = PaddingValues(
-            // 页头那一行自己就是顶栏（64dp），从状态栏下方直接起排 —— 和本周页一样：
-            // 再多垫一档，右上角那两颗圆钮就会比课表页低下去一截。
-            top = 0.dp,
+            // 页头从状态栏下方起排，但不再贴着 0dp：日期和星期是这一页唯一贴顶的内容，
+            // 紧贴状态栏会显得挤。垫一档给它呼吸，下面的入口行和课程卡跟着一起下移。
+            // 原先这里写 0dp 是为了对齐页头右上角那两颗圆钮；圆钮已移到课程上方，这条约束没了。
+            top = AppSpacing.Md,
             // 页面内容停在 dock 上沿再往上留一档：dock 是浮层，滚到底时不该压住最后一行。
             bottom = navBar + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + AppSpacing.Xl,
         ),
         spacing = AppSpacing.Xl,
     ) {
-        TodayHeader(
-            today = today,
-            onOpenExams = onOpenExams,
-            onOpenGrades = onOpenGrades,
-        )
+        Column {
+            TodayHeader(today = today)
+            // 考试 / 成绩是这一页的入口，不是浮在页头上的按钮：融进内容流，放在课程上方。
+            // 必须在空态判断之外——今天没课、甚至还没有课表时，这两个入口也照常可用。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SettingsStyle.ScreenPadding),
+            ) {
+                FlatIconAction(
+                    icon = AppIcons.ClipboardCheck,
+                    text = "考试",
+                    onClick = onOpenExams,
+                    modifier = Modifier.weight(1f),
+                )
+                FlatIconAction(
+                    icon = AppIcons.ChartColumn,
+                    text = "成绩",
+                    onClick = onOpenGrades,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            SettingsDivider(
+                start = SettingsStyle.ScreenPadding,
+                end = SettingsStyle.ScreenPadding,
+            )
+        }
 
         if (slots.isEmpty()) {
             EmptyScheduleHint(
@@ -188,80 +204,43 @@ fun TodayScreen(
             }
         }
 
-        if (semester != null) {
-            // 一句「明天」收尾：今天上完了还想知道明天要不要早起，不用切去本周页数格子。
-            PageNote(
-                text = if (tomorrowCourses.isEmpty()) {
-                    "明天没有课"
-                } else {
-                    "明天 ${tomorrowCourses.size} 节课"
-                },
-            )
-        }
     }
 }
 
 /**
- * 页头：大标题是星期几，下面一行小字是日期；右侧两颗圆钮进「考试」「成绩」。
+ * 页头：大标题是日期，下面一行小字是星期几。考试 / 成绩不在这里——
+ * 它们是这一页的入口，按方案放在课程上方那一行扁平图标里，和日期不再挤同一行。
  *
- * 和本周页同一套层级——那边大标题是「第 N 周」，这边是「周六」：
+ * 和本周页同一套层级——那边大标题是「第 N 周」，这边是「12月12日」：
  * 两页都在回答「现在处在哪一天 / 哪一周」，大标题就该是那根时间刻度，而不是「今日」这种页名。
+ * 日期比星期信息更多、字数也够撑住大字号；星期退成副行，读完日期顺带知道周几。
  * 学年、周次不在这里出现：想知道第几周去本周页看顶栏。
- *
- * 两颗按钮用本周页顶栏那套玻璃圆钮（[RoundIconButton]），不另造一种「今日页专属按钮」；
- * 它们和星期几同一行，随页头一起滚走——这是页头，不是固定顶栏。
  */
 @Composable
-private fun TodayHeader(
-    today: LocalDate,
-    onOpenExams: () -> Unit,
-    onOpenGrades: () -> Unit,
-) {
-    Row(
+private fun TodayHeader(today: LocalDate) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            // 和本周页顶栏同一套：行高 64dp、左右 20 / 16dp、两钮之间 12dp。
-            // 两页右上角都是两颗圆钮，尺寸或边距差一点，来回切页时就能看见它们跳一下。
             .height(64.dp)
+            // 和本周页顶栏同一档水平留白：那边是 20 / 16dp，两页左缘要对齐。
             .padding(start = AppSpacing.Xl, end = AppSpacing.Lg),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = WeekdayLabels[today.dayOfWeek.value - 1],
-                // 和本周页「第 N 周」同一档字号（headlineSmall = 24sp）：
-                // 两页大标题都是「现在处在哪一天 / 哪一周」，不该一个大一个小。
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                // 显式绑语义前景色：默认的 LocalContentColor 可能被上层固定成浅色模式的黑字。
-                color = TextPrimary,
-            )
-            // 日期紧跟在大标题下面，不留额外间距——和本周页「第 N 周 / 课表名」两行同一套排法。
-            Text(
-                text = "${today.monthValue}月${today.dayOfMonth}日",
-                fontSize = AppType.BodySmall,
-                color = TextSecondary,
-            )
-        }
-        RoundIconButton(onClick = onOpenExams) {
-            Icon(
-                imageVector = AppIcons.SquarePen,
-                contentDescription = "考试",
-                tint = InteractionInk,
-                modifier = Modifier.size(RoundButtonIconSize),
-            )
-        }
-        // 两颗圆钮之间 12dp，与本周页顶栏一致：8dp 时两枚的投影会连在一起，
-        // 看着像一个长条按钮。
-        Spacer(Modifier.width(AppSpacing.Md))
-        RoundIconButton(onClick = onOpenGrades) {
-            Icon(
-                imageVector = AppIcons.ChartColumn,
-                contentDescription = "成绩",
-                tint = InteractionInk,
-                modifier = Modifier.size(RoundButtonIconSize),
-            )
-        }
+        Text(
+            text = "${today.monthValue}月${today.dayOfMonth}日",
+            // 和本周页「第 N 周」同一档字号（headlineSmall = 24sp）：
+            // 两页大标题都是「现在处在哪一天 / 哪一周」，不该一个大一个小。
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            // 显式绑语义前景色：默认的 LocalContentColor 可能被上层固定成浅色模式的黑字。
+            color = TextPrimary,
+        )
+        // 星期紧跟在大标题下面，不留额外间距——和本周页「第 N 周 / 课表名」两行同一套排法。
+        Text(
+            text = WeekdayLabels[today.dayOfWeek.value - 1],
+            fontSize = AppType.BodySmall,
+            color = TextSecondary,
+        )
     }
 }
 
@@ -486,10 +465,24 @@ private class TodaySlot(
         SlotState.NOW -> if (remainingMinutes <= 0) {
             "上课中 · 即将下课"
         } else {
-            "上课中 · 还剩 $remainingMinutes 分钟"
+            "上课中 · 还剩 ${durationText(remainingMinutes)}"
         }
-        SlotState.NEXT -> if (untilStartMinutes <= 0) "即将开始" else "$untilStartMinutes 分钟后开始"
+        SlotState.NEXT -> if (untilStartMinutes <= 0) "即将开始" else "${durationText(untilStartMinutes)}后开始"
     }
+}
+
+/**
+ * 时长的读法：不足一小时只报分钟（「35 分钟后开始」），
+ * 超过一小时先报小时再补分钟（「6 小时 35 分钟后开始」）。
+ *
+ * 以前一律按分钟写，上午看晚上的课就是「395 分钟后开始」——数字准，但没人能一眼换算。
+ * 整小时不补「0 分钟」（「2 小时后开始」）。
+ */
+private fun durationText(minutes: Long): String {
+    if (minutes < 60) return "$minutes 分钟"
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return if (rest == 0L) "$hours 小时" else "$hours 小时 $rest 分钟"
 }
 
 /**
@@ -573,5 +566,5 @@ private val RailDotRadius = 3.dp
 private val RailDotRadiusNow = 5.dp
 
 private val TimeLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-/** 页头大标题用的星期几个字：只写「周六」，不写「星期六」——三个字已经够读，四个字显得笨重。 */
+/** 页头副行用的星期几个字：只写「周六」，不写「星期六」——三个字已经够读，四个字显得笨重。 */
 private val WeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")

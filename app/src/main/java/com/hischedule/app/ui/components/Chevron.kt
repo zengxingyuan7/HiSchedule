@@ -23,7 +23,12 @@ import com.hischedule.app.ui.theme.LocalAppColors
  * 以前「箭头」散在五处各写各的：设置行和表单行 30dp、添加课程的下拉 24dp、
  * 课表周次用的是实心三角 22dp、教务导入的返回还是带尾巴的完整箭头。
  * 同一个意思（可以过去 / 可以展开）长成四种样子，放一起就知道不是一套。
- * 现在只有这一个入口、一套几何 —— 几何直接取 [AppIcons] 里的 Lucide `chevron-*`。
+ * 现在只有这一个入口、一套几何 —— 几何直接取 [AppIcons] 里的 Tabler `chevron-*`。
+ *
+ * 例外只有一个：顶栏的**返回键**是带杆的 [AppIcons.ArrowLeft]（用户指定），
+ * 不走本组件，也不跟行尾折角一起变细 —— 它是主操作图标，用 [ChevronStyle.GlyphSize]
+ * （24dp / 2dp）；行尾的「可以过去 / 可以展开」才用 [ChevronStyle.FoldGlyphSize]
+ * （20dp / 1.5dp）这套轻一档的画法。
  */
 object ChevronStyle {
     /**
@@ -35,10 +40,21 @@ object ChevronStyle {
     val Size = 30.dp
 
     /**
-     * 折角本身的绘制尺寸，和 [AppIcons] 的 24 网格 1:1。
+     * 行尾折角的绘制尺寸：20dp。
      *
-     * 24dp 下 Lucide 的折角约 12dp 高、2dp 粗，和原来的自绘折线观感接近；
-     * 若跟着槽位放大到 30dp，线会变成 2.5dp，比正文和分割线都粗一档。
+     * 折角只是提示符号，不该和正文抢重量。24dp 下 Tabler 折角约 12dp 高、
+     * 描边占高度 1/6；收到 20dp 后约 10dp 高，再叠加 [AppIcons] 里单独的
+     * 1.5dp 线宽，笔画占比降到 1/8，和 14sp 正文、发丝分割线摆一起才协调。
+     *
+     * 外框槽位仍是 [Size]（30dp）—— 缩小图形不动布局，右侧值的位置不变。
+     */
+    val FoldGlyphSize = 20.dp
+
+    /**
+     * 返回键箭头的绘制尺寸：24dp。
+     *
+     * 顶栏返回是带杆的 [AppIcons.ArrowLeft]，属于主操作图标，不跟行尾折角一起弱化；
+     * [RoundBackButton] / [PageTopBar] 用它保住和「取消」文字胶囊补间时的宽度关系。
      */
     val GlyphSize = 24.dp
 
@@ -103,7 +119,7 @@ fun Chevron(
             },
             contentDescription = null,
             tint = color,
-            modifier = Modifier.size(ChevronStyle.GlyphSize),
+            modifier = Modifier.size(ChevronStyle.FoldGlyphSize),
         )
     }
 }

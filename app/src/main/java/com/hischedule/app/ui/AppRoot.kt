@@ -44,9 +44,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.TextStyle
@@ -73,10 +77,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
+import com.kyant.backdrop.catalog.components.LocalLiquidBottomTabDropLayer
+import com.hischedule.app.data.NavStateStore
 import com.hischedule.app.scraper.ImportScreen
 import com.hischedule.app.scraper.JwSchool
+import com.hischedule.app.scraper.JwSchools
 import com.hischedule.app.scraper.NativeImportScreen
-import com.hischedule.app.scraper.SchoolPickerScreen
 import com.hischedule.app.ui.components.CreateSemesterSheet
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.GlassSheetHost
@@ -114,7 +120,6 @@ private const val ROUTE_TABS = "tabs"
 private const val ROUTE_IMPORT = "import"
 /** 旧网页登录页：已适配学校走原生登录，这里只当「协议变天」时的兼容入口。 */
 private const val ROUTE_IMPORT_WEB = "importWeb"
-private const val ROUTE_SCHOOL_PICKER = "schoolPicker"
 private const val ROUTE_SEMESTERS = "semesters"
 private const val ROUTE_NOTIFICATIONS = "notifications"
 private const val ROUTE_TIMETABLE = "timetableSettings"
@@ -131,6 +136,32 @@ private const val ROUTE_LICENSES = "licenses"
 
 /** 许可证正文页：只带一个许可标识（gpl-3.0 / apache-2.0 / mit），正文从 assets 读。 */
 private const val ROUTE_LICENSE_TEXT = "license/{doc}"
+
+/**
+ * 冷启动可以照原样恢复的二级页。
+ *
+ * 只留「回到这一页还有意义」的只读页。导入 / 加课 / 课程编辑这些半路表单
+ * 不恢复：隔了几小时再打开，落在半填的表单上比落在 tab 上更没有道理；其中导入页还
+ * 依赖 `importSchool` 那份 remember 状态，冷启动时它一定是空的，恢复回来只会闪退回去。
+ */
+private val RESTORABLE_ROUTES = setOf(
+    ROUTE_ABOUT,
+    ROUTE_CHANGELOG,
+    ROUTE_LICENSES,
+    ROUTE_NOTIFICATIONS,
+    ROUTE_TIMETABLE,
+    ROUTE_SEMESTERS,
+    ROUTE_COURSE_MANAGE,
+    ROUTE_EXAMS,
+    ROUTE_GRADES,
+)
+
+/** 落点按哪个路由记：许可正文归到许可列表（正文页本身带参数，记下来没法原样回去）。 */
+private fun persistedRouteOf(route: String): String? = when (route) {
+    in RESTORABLE_ROUTES -> route
+    ROUTE_LICENSE_TEXT -> ROUTE_LICENSES
+    else -> null
+}
 
 /** tab 序号。今日在最左，是打开软件的第一屏。 */
 private const val TAB_TODAY = 0
@@ -203,12 +234,48 @@ private fun SubPage(content: @Composable () -> Unit) {
  * 每次切 tab 都是新实例，组件内部的 currentIndex 会被反复重置，切页就卡住。
  */
 @Composable
-fun AppRoot(vm: ScheduleViewModel) {
+fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
+    // 上次离开时停在哪一页（见 NavStateStore）。
+    //
+    // 只在这两种情况之外用：Activity 因配置变更重建、或进程被系统回收后由系统带着
+    // savedInstanceState 拉起来——那两种情况下 rememberSaveable 和 NavController
+    // 自己就能还原，这里读到的值会和栈里的一致，不会多压一页。
+    //
+    // 同步读 SharedPreferences 是有意的：恢复得赶在第一帧之前，走 DataStore 要等异步
+    // 首值，会先画一帧今日页再跳到目标页，用户看到的就是「闪一下」。
+    val context = LocalContext.current
+    val restored = remember(coldStart) {
+        if (!coldStart) {
+            null
+        } else {
+            NavStateStore.read(context.applicationContext)
+                ?.takeIf { it.tab in 0 until TAB_COUNT }
+                // 任务身份对不上，说明上次那条任务已经被划掉了（用户主动关了 App）：
+                // 那不是「被系统回收」，不该回到上次那页，从今日页重开。
+                ?.takeIf { it.taskId >= 0 && it.taskId == NavStateStore.currentTaskId(context) }
+        }
+    }
     val navController = rememberNavController()
     // 路由以 NavController 的真实回退栈为准；停在 ROUTE_TABS 就是普通的 tab 页。
     val backStackEntry by navController.currentBackStackEntryAsState()
     val subRoute = backStackEntry?.destination?.route?.takeIf { it != ROUTE_TABS }
     val hasSubPage = subRoute != null
+
+    // 冷启动把上次打开的那一页补压回来。
+    //
+    // 等 NavHost 把图装好（装图之前 currentDestination 是 null），再确认栈真的停在 tab 根上：
+    // 由系统带着 savedInstanceState 还原的那种情况，这里读到的就是目标页，跳过即可，
+    // 不会出现「恢复一次又压一次」的两层同名页面。
+    LaunchedEffect(Unit) {
+        val route = restored?.route?.takeIf { it in RESTORABLE_ROUTES } ?: return@LaunchedEffect
+        val landing = snapshotFlow { navController.currentDestination?.route }
+            .filterNotNull()
+            .first()
+        if (landing != ROUTE_TABS) return@LaunchedEffect
+        // 让 NavHost 的首次组装先落定，别和它抢这一帧。
+        withFrameNanos { }
+        if (navController.currentDestination?.route == ROUTE_TABS) navController.navigate(route)
+    }
 
     // 二级页 push 时，整块 tab 内容往左让出 22% 屏宽：
     // 子页用 320ms 从右边滑进来盖满屏幕，我的页同一时长里只走 22%，
@@ -223,27 +290,65 @@ fun AppRoot(vm: ScheduleViewModel) {
 
     // 当前 tab 只存在一个 Int 里，不再走导航栈：切 tab 只是换显示对象，
     // 页面不会被销毁重建，所以没有整页重新组合的开销。
-    var tabIndex by rememberSaveable { mutableIntStateOf(TAB_TODAY) }
+    //
+    // 初值取冷启动读到的那一页；由系统还原时 rememberSaveable 会用撤回的旧值盖掉它。
+    var tabIndex by rememberSaveable { mutableIntStateOf(restored?.tab ?: TAB_TODAY) }
+
+    // 记住落点：tab 序号 + 可恢复的二级页（半路表单不记，见 persistedRouteOf）。
+    // 写入走 apply()，不阻塞切页；读取只在冷启动那一次。
+    // 传的是 Compose 手里的 context 而不是 applicationContext：要顺着它找到 Activity
+    // 才能取到当前任务 id（任务被划掉重开时 id 会变，见 NavStateStore）。
+    val persistedRoute = remember(subRoute) { subRoute?.let(::persistedRouteOf) }
+    LaunchedEffect(tabIndex, persistedRoute) {
+        NavStateStore.save(context, tabIndex, persistedRoute)
+    }
     // 选择面板的宿主：面板必须从录制层外面画出来（否则玻璃会采到自己，见 GlassSheet.kt），
     // 各页面只负责 show 一段内容进来。
     val glassSheet = remember { GlassSheetHost() }
     // 已经进入过组合的 tab。放进快照状态：切 tab 时和 tabIndex 一起写，同一帧生效。
-    // 等一周课表（今日页旁边最可能被点开的一页）从第一帧起就参与组合与绘制（alpha=0，看不见）：
-    // 让它在启动那一帧里把「首次布局 + 首次绘制文字」的成本一起付掉，
-    // 用户点进来时就只剩一次很轻的显示切换。付在启动里比付在点击里便宜得多。
     //
-    // 初值带上 tabIndex，不写死 TAB_WEEK：这个集合是普通 remember，而 tabIndex 是
+    // 首帧只组合当前页，**不在数据就绪那一帧预热本周页**。原先这里初值写死
+    // `setOf(tabIndex, TAB_WEEK)`，本周页从第一帧就进组合（数据没到时只铺白底），
+    // 等库读完 dataReady 翻转，它和今日页在同一帧里一起从空态填成全套内容：
+    // 今日页排课程时间轴 + 本周页建 Pager + 整张网格首次布局 / 首次画文字，两件重活挤一帧。
+    // 预热改到数据就绪之后再错开一两帧做（见下面的 effect）：今日页先把首屏画出来，
+    // 再用空闲帧付本周页的网格成本。用户点进本周页时它早已预热好，仍是轻切换。
+    // 把钱从「首屏那一帧」挪到「之后的空闲帧」，总量没变，但首屏不再等它。
+    //
+    // 初值仍带上 tabIndex，不能写死别的：这个集合是普通 remember，而 tabIndex 是
     // rememberSaveable——Activity 因配置变更重建、或从后台被回收后恢复，tabIndex 可以
-    // 恢复成「我的」而集合只剩「本周」。两者错开一步就是：选中的那页压根没进组合
+    // 恢复成「我的」而集合只剩默认。两者错开一步就是：选中的那页压根没进组合
     // （TabSlot 第一行 `if (!composed) return`）→ 整屏空白，只剩 dock 还亮着「我的」。
-    var composedTabs by remember { mutableStateOf(setOf(tabIndex, TAB_WEEK)) }
-    // 预热页同理：初值跟着 tabIndex，否则重建后「正在显示的那页」会被当成 alpha=0 的预热层
-    // 压在底下——tab 高亮正常，内容却看不见。首屏（今日）显示时，预热的是本周页。
-    var warmingTab by remember {
-        mutableIntStateOf(if (tabIndex == TAB_TODAY) TAB_WEEK else tabIndex)
+    var composedTabs by remember { mutableStateOf(setOf(tabIndex)) }
+    // 预热页同理：初值跟着 tabIndex（= 首帧可见页，不为 -1，避免可见页反被当成预热层压底），
+    // 但首帧不真预热——真正要预热的 TAB_WEEK 由下面的 effect 在空闲帧补进来。
+    var warmingTab by remember { mutableIntStateOf(tabIndex) }
+
+    // 首帧画完之后再预热本周页。本周页是整张课表网格，组合 + 首次布局 + 首次画文字是最重的
+    // 一笔冷启动开销；挪到这里付，首屏 TodayScreen 不被它拖住。
+    // 用 withFrameNanos 空两帧：第一帧让首屏（今日页 + dock）真正画出来，第二帧才开始预热，
+    // 免得预热和首屏挤在同一帧、卡感只是从「第一帧」挪到「第二帧」而不是消失。
+    // dataReady 门控：库还没读完时 semester 不确定，此时建 Pager 会先落在第 1 周、
+    // 数据到了再滚到本周（闪一下第一周）。等它就绪，第一帧落点就是本周。
+    val dataReady by vm.dataReady.collectAsState()
+    LaunchedEffect(dataReady) {
+        if (!dataReady) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        // 用户可能在这两帧里就点了 tab（selectTab 会把 warmingTab 置 -1 并纳入该页）：
+        // 那时别再抢占、也别把已经可见的页压成 alpha=0，直接放弃本次预热。
+        if (warmingTab == -1) return@LaunchedEffect
+        if (TAB_WEEK in composedTabs) return@LaunchedEffect
+        // 恢复进来时当前页可能不是今日页：只预热「当前页旁边那一页」，别把用户正在看的
+        // 页当预热层。当前是今日页就预热本周；否则不预热（那页本就在 composedTabs 里可见）。
+        if (tabIndex == TAB_TODAY) {
+            warmingTab = TAB_WEEK
+            composedTabs = composedTabs + TAB_WEEK
+        }
     }
 
-    // 学校选择页选中的学校：选学校传该校（导入页不显示地址栏），自定义传 null（保留地址栏）。
+    // 导课用的学校：入口进去时定死为唯一那所已适配学校；「⋯ → 手动网页导入」会换成
+    // 原始 school（网页页自己切校园网 / WEBVPN）。null 只会在进程回收恢复时出现。
     var importSchool by remember { mutableStateOf<JwSchool?>(null) }
     // 「我的」页那几项（开学日、周数）和加课入口都跟着当前课表走：
     // 用户选中哪张，这些就落在哪张上。
@@ -296,7 +401,6 @@ fun AppRoot(vm: ScheduleViewModel) {
     // 打开二级页时 dock 若是淡出，那 100 多毫秒里新页面的文字全透出来；
     // 返回时同理，二级页还没退干净 dock 就开始淡入，透出来的还是它的字。
     // 所以：进二级页立刻收起（不放退场动画），返回则等二级页收完再淡入。
-    val context = LocalContext.current
     // JSON 导入：入口是课表顶栏右侧「+」的菜单，但导航栈与「导入前课表是否为空」
     // 都记在 AppRoot，所以 launcher 和下面的动作都注册在这一层，回调交给课表页的按钮。
     val uiScope = rememberCoroutineScope()
@@ -325,10 +429,12 @@ fun AppRoot(vm: ScheduleViewModel) {
             }
         }
     }
-    // 「教务导课」入口。导入完直接落回周课表——开学日不用再问：
+    // 「教务导课」入口：已适配学校只有广东海洋大学一所，选学校是多余的一步，
+    // 直接落进教务系统页（ROUTE_IMPORT）。导入完再直接回到周课表——开学日不用再问：
     // 课表是从校历取的（第 1 周周一就是真实开学日），已经有真数据了。
     val openSchoolImport: () -> Unit = {
-        navController.navigate(ROUTE_SCHOOL_PICKER)
+        importSchool = JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
+        navController.navigate(ROUTE_IMPORT)
     }
 
     // 二级页的退场时长要等多久，跟着系统「动画时长缩放」一起伸缩：
@@ -646,15 +752,6 @@ fun AppRoot(vm: ScheduleViewModel) {
                         },
                     ) {
                         composable(ROUTE_TABS) { /* 空根：tab 内容在 NavHost 外面常驻 */ }
-                        subPage(ROUTE_SCHOOL_PICKER) {
-                            SchoolPickerScreen(
-                                onBack = { navController.popBackStack() },
-                                onPickSchool = { picked ->
-                                    importSchool = picked
-                                    navController.navigate(ROUTE_IMPORT)
-                                },
-                            )
-                        }
                         subPage(ROUTE_IMPORT) {
                             // 导入完成直接落到周课表：清空二级页栈。tab 内容本来就常驻，
                             // 不用再导航一次，也就不会出现导入页「复活」的问题。
@@ -665,9 +762,9 @@ fun AppRoot(vm: ScheduleViewModel) {
                             }
                             val picked = importSchool
                             when {
-                                // 进程被系统回收后再恢复：importSchool 只是 remember 状态，
-                                // 已经没了。别拿空 school 去开网页页——那一页已经没有
-                                // 「自定义网址」入口，打开只会是一片空白。退回学校列表重挑。
+                                // 兜底：importSchool 只是 remember 状态，进程被回收后可能为空。
+                                // 别拿空 school 去开网页——那一页没有「自定义网址」入口，
+                                // 打开只会是一片空白。直接退回；正常入口进来一定已设好学校。
                                 picked == null -> LaunchedEffect(Unit) { navController.popBackStack() }
                                 picked.native != null -> {
                                     // 已适配学校：原生登录（账密 + 企业微信动态码），页面上没有 WebView。
@@ -838,9 +935,14 @@ fun AppRoot(vm: ScheduleViewModel) {
                     LiquidBottomTab(onClick = { selectTab(index) }) {
                         NavIcon(
                             icon = when (index) {
-                                TAB_TODAY -> AppIcons.Sun
+                                TAB_TODAY -> AppIcons.CalendarEvent
                                 TAB_WEEK -> AppIcons.CalendarWeek
                                 else -> AppIcons.User
+                            },
+                            filledIcon = when (index) {
+                                TAB_TODAY -> AppIcons.CalendarEventFilled
+                                TAB_WEEK -> AppIcons.CalendarWeekFilled
+                                else -> AppIcons.UserFilled
                             },
                             label = when (index) {
                                 TAB_TODAY -> "今日"
@@ -973,20 +1075,25 @@ private val TAB_ITEM_GAP = 2.dp
 @Composable
 private fun NavIcon(
     icon: ImageVector,
+    filledIcon: ImageVector,
     label: String,
 ) {
     // 未选中的 icon 与文字都是次级灰（TextSecondary），退到glass后面不抢视线；
     // 「选中」不靠给整个 tab 换色：dock 的水滴采样层（LiquidBottomTabs）里那份
     // alpha=0 的副本整层 tint 成 DockInk（黑），所以只有被水滴盖住的那一段变黑，
     // 水滴滑走之后同一位置又回到灰。
+    // 这一层同时也是「水滴内显示实心图标」的开关：LiquidBottomTabs 在水滴层把
+    // LocalLiquidBottomTabDropLayer 置 true，这里据此换成 filled 几何——被水滴盖住的
+    // 图标同时变黑、变实心，滑走后回到描边。两层共用同一份 content，只有图标几何不同。
     // dock tab 的尺码与贴底胶囊的 DOCK_PILL_* **有意分开**：2026-12-10 用户要求
     // 「tab 不要改、还原」，改回 21dp + 9sp 之后不要再把这组并进 DockMetrics。
+    val inDropLayer = LocalLiquidBottomTabDropLayer.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(TAB_ITEM_GAP),
     ) {
         Icon(
-            imageVector = icon,
+            imageVector = if (inDropLayer) filledIcon else icon,
             contentDescription = label,
             modifier = Modifier.size(TAB_ITEM_ICON_SIZE),
             tint = TextSecondary,

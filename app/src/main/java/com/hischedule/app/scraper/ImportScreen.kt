@@ -845,7 +845,14 @@ fun ImportScreen(
                         pendingJw = null
                         confirmPreview = null
                         single?.let { (semester, courses) ->
-                            vm.importFromJw(semester, courses) { ok -> if (ok) onImported() }
+                            vm.importFromJw(semester, courses) { ok ->
+                                if (ok) {
+                                    onImported()
+                                    // 网页导课也补一次考试 / 成绩：会话不一定还在，
+                                    // 拿不到就静默放弃，用户仍可手动刷新。
+                                    vm.syncExamGradesQuietly(context)
+                                }
+                            }
                         }
                     },
                     secondaryLabel = "取消",

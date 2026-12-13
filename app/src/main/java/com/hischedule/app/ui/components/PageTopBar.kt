@@ -1,8 +1,12 @@
 package com.hischedule.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,10 +23,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -31,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.GlassButtonFill
 import com.hischedule.app.ui.theme.TextPrimary
@@ -52,6 +59,8 @@ import com.hischedule.app.ui.theme.TextPrimary
  * 由顶部模糊带糊开；否则内容被顶栏挡在下面，永远得不到那层透视。
  *
  * @param actionIcon 右侧圆形图标按钮（与返回圆钮同一族），传了就优先于 [actionText]。
+ * @param actionIconRotating 右侧图标持续转圈，表示「正在执行」（成绩 / 考试刷新）。
+ *        只旋转圆钮里那枚 Icon，不动玻璃圆钮本身；配合 ViewModel 的 syncing 状态。
  * @param backText 左侧返回键改成文字胶囊（如多选模式下的「取消」）。传了就顶替返回圆钮，
  *        材质仍是同一套液态玻璃，只把形状从圆改成胶囊、内容从箭头改成文字。
  * @param actionTextVariants 右侧动作会出现的那几串文案（如「管理 / 全选 / 取消全选」）。
@@ -68,6 +77,7 @@ fun PageTopBar(
     onAction: () -> Unit = {},
     actionIcon: ImageVector? = null,
     actionIconDescription: String = "",
+    actionIconRotating: Boolean = false,
     onActionIcon: () -> Unit = {},
     backText: String? = null,
     actionTextVariants: List<String> = emptyList(),
@@ -78,8 +88,8 @@ fun PageTopBar(
                 .fillMaxWidth()
                 .height(56.dp),
         ) {
-            // 返回键：白色圆玻璃 + 黑色尖括号。具体样式收在 [RoundBackButton]，
-            // 导入页那种自定义顶栏用的是同一颗，两处不会再长得不一样。
+            // 返回键：白色圆玻璃 + 黑色左箭头。符号和 [RoundBackButton] 同取
+            // AppIcons.ArrowLeft，导入页那种自定义顶栏也走同一颗，三处不会再长得不一样。
             //
             // 多选模式下要变成「取消」文字胶囊：这里始终交给 [LiquidActionButton] 画，
             // 圆态就是「宽=高」的胶囊（圆角 50%），文字态自然摊成胶囊。切换时只让
@@ -114,13 +124,19 @@ fun PageTopBar(
                     ) { label ->
                         if (label == null) {
                             Box(modifier = Modifier.padding(horizontal = BackIconPaddingH)) {
-                                // 尺寸不传：返回键一直是「40dp 圆钮 + 里面 30dp 的符号」
-                                // （见 ChevronStyle.Size 的注释），这里跟着那一档走。
-                                Chevron(
-                                    direction = ChevronDirection.Left,
-                                    tint = tint,
-                                    contentDescription = "返回",
-                                )
+                                // 槽位沿用返回圆钮那一档：30dp 槽 + 24dp 箭头 = 40dp 圆。
+                                // 圆态 ↔「取消」文字胶囊之间补间宽度时才不会先跑偏。
+                                Box(
+                                    modifier = Modifier.size(ChevronStyle.Size),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.ArrowLeft,
+                                        contentDescription = "返回",
+                                        tint = tint,
+                                        modifier = Modifier.size(ChevronStyle.GlyphSize),
+                                    )
+                                }
                             }
                         } else {
                             Text(
@@ -150,10 +166,10 @@ fun PageTopBar(
                         .align(Alignment.CenterEnd)
                         .padding(end = 16.dp),
                 ) {
-                    Icon(
+                    TopBarActionIcon(
                         imageVector = actionIcon,
                         contentDescription = actionIconDescription,
-                        modifier = Modifier.size(RoundButtonIconSize),
+                        rotating = actionIconRotating,
                     )
                 }
             } else if (actionText != null) {
@@ -204,6 +220,46 @@ fun PageTopBar(
             }
         }
     }
+}
+
+/**
+ * 顶栏右侧圆钮里的图标：转圈表示「正在执行」，静止表示可点。
+ *
+ * 旋转只作用在 Icon 这一个矢量上，**不动外层玻璃圆钮**——给玻璃套 `graphicsLayer`
+ * 会建离屏层、把它自绘的阴影按矩形裁出方角（见 MEMORY 的玻璃禁用清单）。Icon 没有
+ * 阴影，转它是安全的；玻璃圆钮连按压形变都照常工作。
+ *
+ * 用 [Animatable] 而不是 infiniteTransition：`rotating` 是外部状态，条件分支里不能调
+ * 组合 API。这里动画对象常驻，`LaunchedEffect` 跟着 `rotating` 启停——转起来就匀速
+ * 循环，停下来 angle 归零，图标回到正朝向（否则会停在某个歪角度上）。
+ */
+@Composable
+private fun TopBarActionIcon(
+    imageVector: ImageVector,
+    contentDescription: String,
+    rotating: Boolean,
+) {
+    val angle = remember { Animatable(0f) }
+    LaunchedEffect(rotating) {
+        if (rotating) {
+            angle.animateTo(
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            )
+        } else {
+            angle.snapTo(0f)
+        }
+    }
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        modifier = Modifier
+            .size(RoundButtonIconSize)
+            .graphicsLayer { rotationZ = angle.value },
+    )
 }
 
 /** 顶栏两侧内容的交叉淡入时长：比整页转场（220ms）快一档，换字先落位。 */
@@ -263,7 +319,7 @@ private fun <T> TopBarContentFade(
 }
 
 /**
- * 返回圆态图标左右的内边距：30dp 的折角 + 两侧各 5dp = 40dp，
+ * 返回圆态图标左右的内边距：30dp 的图标槽 + 两侧各 5dp = 40dp，
  * 正好等于 [RoundButtonSize]，LiquidActionButton 的「胶囊」在这个宽高比下就是一个圆。
  * 圆态和文字态之间切换时只差这几像素的内边距，宽度补间因此很轻。
  */

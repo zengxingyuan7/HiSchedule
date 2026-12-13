@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.theme.IdleCell
 import com.hischedule.app.ui.theme.TextSecondary
@@ -29,6 +30,8 @@ fun FeatureBadge(
         fontWeight = FontWeight.Medium,
         color = TextSecondary,
         maxLines = 1,
+        // 标签被外层限宽时出省略号，不要硬裁掉半个字；宽度上限在 SettingsStyle.TagMaxWidth。
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .background(IdleCell, RoundedCornerShape(4.dp))
             .padding(horizontal = 5.dp, vertical = 1.dp),

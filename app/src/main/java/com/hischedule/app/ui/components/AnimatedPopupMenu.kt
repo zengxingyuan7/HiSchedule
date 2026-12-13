@@ -136,9 +136,9 @@ private const val PILL_PRESSED_SCALE = 1.06f
  *   横竖阻尼略有差异，于是落定时「弹」一下而不是硬停。
  *   阴影固定为展开态的浓度，靠这一层的缩放跟着放大——「展开时阴影变深」由缩放完成，
  *   不逐帧插值（逐帧插值会让 ShadowNode 每帧用 BlurMaskFilter 重录阴影，实测掉帧）。
- * - 长按拖动：整块面板套仓库 LiquidButton 的按压/拖拽形变——按下时整体放大 4dp，
- *   拖动时跟手位移并按方向拉伸（`InteractiveHighlight` 的 spring(0.5, 300) 驱动，
- *   形变公式见 `applyLiquidPress`）；高亮胶囊另由 DampedDragAnimation 在行间滑行。
+ * - 长按拖动：形变只发生在整块面板上（`InteractiveHighlight` 的 spring(0.5, 300) 驱动，
+ *   公式见 `applyLiquidPress`）——位移压到约 1/3、拉伸基准提到 10dp，让面板成为主角；
+ *   高亮胶囊只由 DampedDragAnimation 在行间滑行，不再挤扁拉长，避免整块一起晃。
  * - 关闭：点外部或点条目都先播收起动画，动画真正收敛到 0 才移除 Popup 并执行动作。
  * - 触摸反馈：按下/拖动由列表容器统一处理，高亮胶囊用弹簧在行间滑行，
  *   跟得上一根手指快速划过；每行不再各自 clickable，避免「涟漪 + 背景色」双反馈闪两下。
@@ -278,13 +278,17 @@ fun AnimatedPopupMenu(
                         backdrop = com.kyant.backdrop.backdrops.emptyBackdrop(),
                         shape = { RoundedRectangle(22.dp) },
                         shadow = shadow,
-                        // 仓库 LiquidButton 的 layerBlock 原样搬过来：按下放大 4dp、
-                        // 拖动跟手位移、按拖动方向拉伸。作用在玻璃自己那层，所以
-                        // 高光、阴影、表面色会一起跟着变形，而不是只缩放里面的文字。
+                        // 面板形变只来自拖动方向：位移压到约 1/3（留一点跟手感，但不"被拖着走"），
+                        // 拉伸基准 10dp（126dp 高的面板上约 8%）。按下时不均匀放大，避免
+                        // 「吸气」感、也别和胶囊反馈撞在一起。作用在玻璃自己那层，
+                        // 高光、阴影、表面色一起变形。dock / 圆钮 / 动作按钮仍走默认值。
                         layerBlock = {
                             applyLiquidPress(
                                 pressProgress = interactiveHighlight.pressProgress,
                                 dragOffset = interactiveHighlight.offset,
+                                translationScale = 0.35f,
+                                pressScaleDp = 10f,
+                                growOnPress = false,
                             )
                         },
                         effects = {
@@ -360,17 +364,10 @@ private fun PopupMenuList(
                 }
                 .fillMaxWidth()
                 .height(rowHeight)
-                // alpha 与缩放合成一个 layer：alpha 单独一个 Modifier 会多一层离屏合成。
-                // 缩放直接抄仓库 LiquidBottomTabs 的滑块 layerBlock：
-                // scaleX/Y 来自按下弹簧（会过冲），再按拖动速度做 squash & stretch——
-                // 顺着拖动方向拉长、垂直方向压一点，来回划的时候胶囊像一团被拖着的液体。
-                // 唯一改的是上限：仓库 ±20%（那是对 56dp 高的 dock 滑块），
-                // 我们行高 38dp，±20% 会盖住相邻两行，收到 ±12%（约 4.5dp）。
+                // 胶囊只做淡入淡出 + 行间滑行，不再挤扁拉长——形变交给整块面板去演。
+                // 两处都形变会让菜单「整块都在晃」，看不清哪一项被选中。
                 .graphicsLayer {
                     alpha = pillAlpha
-                    val velocity = dampedDragAnimation.velocity / 10f
-                    scaleX = dampedDragAnimation.scaleX * (1f - (velocity * 0.25f).coerceIn(-0.12f, 0.12f))
-                    scaleY = dampedDragAnimation.scaleY / (1f - (velocity * 0.75f).coerceIn(-0.12f, 0.12f))
                 }
                 .clip(RoundedCornerShape(50))
                 .background(InteractionPale),

@@ -51,6 +51,9 @@ import com.hischedule.app.ui.theme.TextSecondary
  *
  * @param horizontalPadding 行首/行尾留白。平铺在页面上时是 20dp（离屏幕边就是 20dp）；
  * 放进白卡（卡外再留 16dp）时传 16dp，文字最终距屏幕边 32dp，和设置页的分组列表对齐。
+ * @param trailing 行尾那一列里画什么（如「点开候选」的折叠箭头）。给了就占用 [chevron] /
+ *        [inputRow] 预留的同一列，输入框右边缘位置不变。默认 null：只留空列或普通右箭头，
+ *        现有调用点都不传，行为不变。
  */
 @Composable
 fun FormRow(
@@ -59,6 +62,7 @@ fun FormRow(
     inputRow: Boolean = false,
     onClick: (() -> Unit)? = null,
     horizontalPadding: Dp = 20.dp,
+    trailing: (@Composable () -> Unit)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
@@ -97,15 +101,16 @@ fun FormRow(
                 content = content,
             )
         }
-        // 行尾那一列：箭头行放箭头，键盘输入行留空，两者同宽，右侧内容才对得齐。
+        // 行尾那一列：箭头行放箭头，键盘输入行留空 / 交给 trailing，三者同宽，右侧内容才对得齐。
         // 非键盘输入行不占这一列（内容直接贴最右），理由见上面 KDoc。
-        if (chevron || inputRow) {
+        if (chevron || inputRow || trailing != null) {
             Box(
                 modifier = Modifier.width(ChevronStyle.Size),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                if (chevron) {
-                    Chevron(
+                when {
+                    trailing != null -> trailing()
+                    chevron -> Chevron(
                         direction = ChevronDirection.Right,
                         tint = ChevronStyle.Tint,
                     )
