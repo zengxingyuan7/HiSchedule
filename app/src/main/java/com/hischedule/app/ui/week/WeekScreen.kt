@@ -211,7 +211,7 @@ private val WEEK_DATE_DIAMETER = 26.dp
  * 屏幕内只看到左半边的圆角和文字。这样整颗按钮贴着右边缘，右手拇指从边上滑进来
  * 第一个碰到的就是它，不用刻意往屏幕中间够。
  *
- * 可见宽度 = 宽度 - overhang = 104dp，装得下「图标 + 回到本周」四个 14sp 字 + 左右各 12dp 留白。
+ * 可见宽度 = 宽度 - overhang = 104dp，装得下「回到本周」四个 14sp 字 + 左右各 12dp 留白。
  * 再大就占掉太多课表，且显得像枚主按钮——它只在离开本周时出现，是低频的回退操作。
  *
  * 翻进 / 翻出本周时从屏幕右缘滑进 / 滑出（见下方 slide）。胶囊本身保持组合，
@@ -1106,7 +1106,7 @@ fun WeekScreen(
  * 屏幕内只看到左半边的圆角和文字。这样整颗按钮贴着右边缘，右手拇指从边上滑进来
  * 第一个碰到的就是它，不用刻意往屏幕中间够。
  *
- * 可见宽度 = 宽度 - overhang = 104dp，装得下「图标 + 回到本周」四个 14sp 字 + 左右各 12dp 留白。
+ * 可见宽度 = 宽度 - overhang = 104dp，装得下「回到本周」四个 14sp 字 + 左右各 12dp 留白。
  * 再大就占掉太多课表，且显得像枚主按钮——它只在离开本周时出现，是低频的回退操作。
  *
  * 翻进 / 翻出本周时从屏幕右缘滑进 / 滑出（见下方 slide）。胶囊本身保持组合，
@@ -1169,27 +1169,6 @@ private fun BackToWeekPill(
         // 字号收回到 labelLarge(14sp)：离手近的回退胶囊，16sp 显得太抢眼。
         textStyle = MaterialTheme.typography.labelLarge,
         textPadding = PaddingValues(horizontal = 12.dp),
-        // 图标在文字前：环形箭头（重置 / 回到的意思），比日历更像「跳回本周」这个动作。
-        content = { tint ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            ) {
-                Icon(
-                    imageVector = AppIcons.Refresh,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "回到本周",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = tint,
-                    maxLines = 1,
-                )
-            }
-        },
     )
 }
 

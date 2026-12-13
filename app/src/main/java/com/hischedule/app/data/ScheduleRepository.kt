@@ -36,8 +36,12 @@ class ScheduleRepository(
     fun courses(semesterId: String): Flow<List<Course>> =
         dao.courses(semesterId).map { list -> list.map(CourseEntity::toDomain) }
 
-    /** 考试：按开考时间从早到晚，没有日期的排在最后（「时间待定」不该挤在最前）。 */
-    val exams: Flow<List<Exam>> = dao.exams().map { list ->
+    /**
+     * 某张课表的考试：按开考时间从早到晚，没有日期的排在最后（「时间待定」不该挤在最前）。
+     *
+     * 只取这一学期的行：考试是按学期缓存、按学期刷新的，别的学期那批留在库里但不出现在这页。
+     */
+    fun exams(semesterId: String): Flow<List<Exam>> = dao.exams(semesterId).map { list ->
         list.map(ExamEntity::toDomain).sortedWith(
             compareBy<Exam> { it.date ?: LocalDate.MAX }
                 .thenBy { it.start ?: LocalTime.MAX },
@@ -50,7 +54,8 @@ class ScheduleRepository(
             .sortedWith(compareByDescending<Grade> { it.termOrder }.thenByDescending { it.credit })
     }
 
-    suspend fun replaceExams(exams: List<Exam>) = dao.replaceExams(exams.map(Exam::toEntity))
+    suspend fun replaceExams(semesterId: String, exams: List<Exam>) =
+        dao.replaceExams(semesterId, exams.map { it.copy(semesterId = semesterId).toEntity() })
 
     suspend fun replaceGrades(grades: List<Grade>) = dao.replaceGrades(grades.map(Grade::toEntity))
 
@@ -277,6 +282,7 @@ private fun Course.toEntity() = CourseEntity(
 
 private fun ExamEntity.toDomain() = Exam(
     id = id,
+    semesterId = semesterId,
     courseName = courseName,
     courseCode = courseCode,
     examType = examType,
@@ -304,6 +310,7 @@ private fun Exam.toEntity() = ExamEntity(
     seat = seat,
     campus = campus,
     invigilator = invigilator,
+    semesterId = semesterId,
 )
 
 private fun GradeEntity.toDomain() = Grade(
@@ -320,6 +327,8 @@ private fun GradeEntity.toDomain() = Grade(
     examNature = examNature,
     teacher = teacher,
     passed = passed,
+    gpaEstimated = gpaEstimated,
+    scoreEstimated = scoreEstimated,
 )
 
 private fun Grade.toEntity() = GradeEntity(
@@ -336,4 +345,6 @@ private fun Grade.toEntity() = GradeEntity(
     examNature = examNature,
     teacher = teacher,
     passed = passed,
+    gpaEstimated = gpaEstimated,
+    scoreEstimated = scoreEstimated,
 )

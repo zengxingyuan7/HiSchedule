@@ -107,8 +107,8 @@ fun MineScreen(
                 // 开学日从「课表管理」里独立出来：它决定整个课表是哪一周，
                 // 属于跨课表都要看一眼的设置项，放在这一页一步可达。
                 SettingsNavRow(
-                    // 用旗子而不是日历：上面「课表管理」已经是日历图标，两枚日历挨在一起分不清。
-                    icon = AppIcons.Flag,
+                    // 日历 + 星标：仍是日历，一眼知道是日期；星标把它和上面「课表管理」的纯日历分开。
+                    icon = AppIcons.CalendarStar,
                     title = "开学日期",
                     // 显示用中文年月日（2026年9月1日），不暴露 LocalDate 的 2026-09-01 横杠写法。
                     value = semester.startDate
@@ -120,10 +120,9 @@ fun MineScreen(
                 // 周数和开学日一起决定「今天是第几周」：一个定起点，一个定全长。
                 // 挨着放，改完日期顺手就能调周数，不用绕去学期管理的弹窗里。
                 SettingsNavRow(
-                    // 用「123」而不是周视图：dock 上的「本周」tab 已经是 ViewWeek，
-                    // 而 dock 在「我的」页常驻——同一屏两枚一样的图形，会读成同一个东西。
-                    // 这一行本来就是讲一个数（共 20 周），数字符号也更贴它的含义。
-                    icon = AppIcons.ListOrdered,
+                    // 纯数字：这一行讲的就是一个数（共 20 周），数字几何和右侧读数一致。
+                    // 不用周视图——dock 上的「本周」tab 已经是日历周视图，同一屏两枚会读成同一件事。
+                    icon = AppIcons.Numbers,
                     title = "教学周数",
                     value = "共 ${semester.totalWeeks} 周",
                     onClick = { onOpenWeeks() },
@@ -141,7 +140,8 @@ fun MineScreen(
             // 课表显示：开关本身说明一切，右侧就放一枚开关，不再挂箭头。
             // 只有点开关才切换：行本身不挂 onClick，点文字不会误触。
             SettingsSwitchRow(
-                icon = AppIcons.Eye,
+                // 睁眼=显示、闭眼=不看，图标跟着开关状态走，和右侧开关读成同一件事。
+                icon = if (showOtherChecked) AppIcons.Eye else AppIcons.EyeClosed,
                 title = "显示非本周课程",
                 checked = showOtherChecked,
                 onCheckedChange = { toggleShowOther() },
@@ -150,7 +150,9 @@ fun MineScreen(
 
         SettingsCard {
             SettingsNavRow(
-                icon = AppIcons.BellRinging,
+                // 两种提醒都关时右侧摘要为空，图标也跟着换成静音铃——两边读成同一件事：
+                // 摘要列出「每日 / 课前」= 响铃铃铛，摘要为空 = 划掉的铃铛。
+                icon = if (notificationSummary == null) AppIcons.BellOff else AppIcons.BellRinging,
                 title = "课程提醒",
                 badge = "测试功能",
                 value = notificationSummary,

@@ -14,6 +14,14 @@ import java.time.temporal.ChronoUnit
  */
 data class Exam(
     val id: String,
+    /**
+     * 这场考试属于 App 里的哪张课表（[Semester.id]）。
+     *
+     * 考试是**按学期缓存**的：刷新一次只覆盖当前学期的行，切学期看到的就是那张课表对应的一批。
+     * 从教务拿到的只有 `xnm/xqm` 两个参数，落库时换成 App 自己的学期 id，
+     * 这样手建学期（没有 `jwTermKey`）也能挂上考试。
+     */
+    val semesterId: String,
     val courseName: String,
     val courseCode: String,
     val examType: String,
@@ -38,6 +46,32 @@ private val WEEKDAY_SHORT = listOf("周一", "周二", "周三", "周四", "周�
 
 /** 「周四」：考试日期后面那一小截，比「星期四」短，也不会把一行撑断。 */
 fun LocalDate.shortWeekday(): String = WEEKDAY_SHORT[dayOfWeek.value - 1]
+
+/**
+ * 考试类型标签的短版：教务的 `examType` 偶尔不是「闭卷 / 补考」，而是一整串
+ * 「2026-2027-1学院安排考试（阳江校区）…」元信息。原串直接当徽章会撑满整行，
+ * 把课程名挤到 0 宽——那门课在列表里就「没有名字」了。
+ *
+ * 口径照参考实现 `GDOU-haida-schedule` 的 `getShortExamBadgeLabel()`：
+ * 先按关键词判考试性质，认不出来且超过 4 个字就退回笼统的「考试」。
+ * 不认识的原串仍在 [Exam.examType] 里，只是不拿它占列表宽度。
+ */
+fun shortExamType(examType: String): String {
+    val text = examType.trim()
+    if (text.isEmpty()) return "考试"
+    return when {
+        text.contains("期末") -> "期末考"
+        text.contains("期中") -> "期中考"
+        text.contains("补考") -> "补考"
+        text.contains("缓考") -> "缓考"
+        text.contains("重修") -> "重修考"
+        text.contains("测验") || text.contains("小测") -> "测验"
+        text.contains("机考") || text.contains("上机") -> "机考"
+        text.contains("答辩") -> "答辩"
+        text.length <= 4 -> text
+        else -> "考试"
+    }
+}
 
 /**
  * 算考试倒计时。
@@ -94,6 +128,13 @@ data class Grade(
     val examNature: String,
     val teacher: String,
     val passed: Boolean,
+    /**
+     * 绩点是本机折算的（教务没给官方 `jd`）。等级制成绩、部分百分制记录都会走到折算，
+     * 汇总卡上的加权绩点因此可能不是教务处那个数——界面必须标出来。
+     */
+    val gpaEstimated: Boolean = false,
+    /** 数值分是本机按等级制对照表补的（教务没给 `bfzcj`）。 */
+    val scoreEstimated: Boolean = false,
 )
 
 /** 一个学期的成绩汇总（同课多次修读只取最好的一次，见 [bestAttempts]）。 */

@@ -603,7 +603,13 @@ fun NativeImportScreen(
             vm.importFromJwBatch(bundles) { ok ->
                 importing = false
                 note = null
-                if (ok) onImported() else error = "写入课表失败，请重试"
+                if (ok) {
+                    onImported()
+                    // 顺手把考试 / 成绩也抓回来：同一份会话、失败不打扰（见 ViewModel 注释）。
+                    vm.syncExamGradesQuietly(context)
+                } else {
+                    error = "写入课表失败，请重试"
+                }
             }
         }
     }
@@ -739,7 +745,9 @@ fun NativeImportScreen(
         importing || scanning || busy || restoring || probing -> AppIcons.Refresh
         reauth != null && reauthSent -> AppIcons.ShieldCheck
         reauth != null -> AppIcons.Mail
-        resumed -> AppIcons.Refresh
+        // 已连上、胶囊写着「获取课表」：这是「把教务那边的课表取回本机」的动作，
+        // 用 download；上面那几支才是「正在转」的状态，仍用 Refresh，两者别同图。
+        resumed -> AppIcons.Download
         else -> AppIcons.Login
     }
 

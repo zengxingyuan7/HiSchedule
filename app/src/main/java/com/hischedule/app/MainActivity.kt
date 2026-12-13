@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hischedule.app.data.NavStateStore
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.notification.CourseReminder
@@ -63,6 +64,18 @@ class MainActivity : ComponentActivity() {
         (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
 
+    /**
+     * 用户连按返回退到底时补一刀，清掉「上次停在哪」，下次打开从今日页开始。
+     *
+     * 划掉最近任务这条更常见的路径收不到这个回调（系统直接杀进程，真机实测不走
+     * onDestroy），那一路由 NavStateStore 里的 taskId 比对负责认出来——任务没了
+     * 就是新任务，不恢复。
+     */
+    override fun onDestroy() {
+        if (isFinishing) NavStateStore.clear(applicationContext)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -84,7 +97,7 @@ class MainActivity : ComponentActivity() {
                 // 通知权限不再开机就申请：默认关闭课前提醒，等用户在「课程提醒」里
                 // 手动打开开关时再申请，没权限就不排闹钟（见 CourseReminder.schedule）。
 
-                AppRoot(vm)
+                AppRoot(vm, coldStart = savedInstanceState == null)
                 // 重排闹钟的订阅必须隔离在这个小 composable 里：
                 // 周课表每翻一周都会写「上次浏览的周次」，settings 会跟着重新发射；
                 // 如果在顶层读 settings，AppRoot(vm) 因为 vm 非 stable 无法跳过，

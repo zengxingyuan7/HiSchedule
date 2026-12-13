@@ -94,10 +94,7 @@ fun NotificationSettingsScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
         ),
         spacing = SettingsStyle.CardGap,
     ) {
-        SettingsCard(
-            title = "课程消息设置",
-            dividerStart = SettingsStyle.DividerStartNoIcon,
-        ) {
+        SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
             SettingsSwitchRow(
                 title = "每日提醒",
                 subtitle = "每天固定时刻，提醒第二天的课程",

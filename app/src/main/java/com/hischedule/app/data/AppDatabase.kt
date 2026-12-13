@@ -70,7 +70,8 @@ data class CourseEntity(
  * 一场考试（教务「考试安排」抓下来的缓存）。
  *
  * 不挂学期外键：考试可能排在一个 App 里还没有课表的学期上，绑外键会让那条记录存不进来。
- * 每次刷新整表覆盖，所以主键只需要在这一次抓取里唯一（`exam-0`、`exam-1`…）。
+ * 归属只记 [semesterId] 这个普通列：刷新一次**只覆盖该学期的行**，别的学期那批留着；
+ * 页面按当前课表过滤，所以切学期不会看到串学期的一批考试。
  */
 @Entity(tableName = "exams", primaryKeys = ["id"])
 data class ExamEntity(
@@ -87,6 +88,8 @@ data class ExamEntity(
     val seat: String,
     val campus: String,
     val invigilator: String,
+    /** 所属课表（Semester.id）。v13 之前的旧缓存没有这一列，迁移时整表清掉。 */
+    val semesterId: String = "",
 )
 
 /**
@@ -111,6 +114,10 @@ data class GradeEntity(
     val examNature: String,
     val teacher: String,
     val passed: Boolean,
+    /** 绩点是本机折算的（教务没给官方 `jd`），界面要标「估算」。 */
+    val gpaEstimated: Boolean = false,
+    /** 数值分是本机按等级制对照表补的（教务没给 `bfzcj`）。 */
+    val scoreEstimated: Boolean = false,
 )
 
 /** 一套作息时间表：节次序列化为 "节号|开始|结束;..."。 */
@@ -150,19 +157,23 @@ interface ScheduleDao {
     @Query("SELECT * FROM schedule_templates ORDER BY createdAt DESC")
     fun templates(): Flow<List<ScheduleTemplateEntity>>
 
-    @Query("SELECT * FROM exams")
-    fun exams(): Flow<List<ExamEntity>>
+    @Query("SELECT * FROM exams WHERE semesterId = :semesterId")
+    fun exams(semesterId: String): Flow<List<ExamEntity>>
 
-    @Query("DELETE FROM exams")
-    suspend fun clearExams()
+    @Query("DELETE FROM exams WHERE semesterId = :semesterId")
+    suspend fun clearExams(semesterId: String)
 
     @Upsert
     suspend fun upsertExams(exams: List<ExamEntity>)
 
-    /** 整表覆盖：刷新拿到的就是全量，留着上次的行只会多出已经改期的旧记录。 */
+    /**
+     * 按学期覆盖：刷新拿到的就是该学期的全量，留着上次的行只会多出已经改期的旧记录。
+     *
+     * 只删这一学期的：别的学期的考试是各自刷出来的缓存，不该被这次刷新顺手清掉。
+     */
     @Transaction
-    suspend fun replaceExams(exams: List<ExamEntity>) {
-        clearExams()
+    suspend fun replaceExams(semesterId: String, exams: List<ExamEntity>) {
+        clearExams(semesterId)
         upsertExams(exams)
     }
 
@@ -224,7 +235,7 @@ interface ScheduleDao {
         ExamEntity::class,
         GradeEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -393,6 +404,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v12 → v13：考试挂学期、成绩标「估算」。
+         *
+         * 考试：加 `semesterId`。旧缓存是「每次整表覆盖」的，只存着最近一次抓的那批，
+         * 没人知道它属于哪个学期——留着会被当成任何学期的考试显示出来，所以整表清掉，
+         * 下次刷新按学期重新写（这两张表本来就是派生缓存，不是用户数据）。
+         *
+         * 成绩：加两个布尔列。旧行里等级制（`scoreText` 不含数字：优秀 / 合格 / 缺考…）
+         * 的分数与绩点本来就是本机折算的，就地补上标记，不必等用户重新刷新一次。
+         */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE exams ADD COLUMN semesterId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("DELETE FROM exams")
+                db.execSQL("ALTER TABLE grades ADD COLUMN gpaEstimated INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE grades ADD COLUMN scoreEstimated INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE grades SET gpaEstimated = 1, scoreEstimated = 1 " +
+                        "WHERE scoreText NOT GLOB '*[0-9]*'"
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "hischedule.db")
                 .addMigrations(
@@ -407,6 +441,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
+                    MIGRATION_12_13,
                 )
                 .build()
                 .also { instance = it }

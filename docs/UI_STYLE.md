@@ -110,7 +110,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
-| `SettingsCard` | `components/settings/SettingsCard.kt` | 唯一的分组卡片（白底 20dp 圆角 + 可选组标题） |
+| `SettingsCard` | `components/settings/SettingsCard.kt` | 唯一的分组卡片（白底 20dp 圆角 + 可选组标题）。标题要能切本组取值时传 `titleAction`（标题整行可点 + 右侧双尖角）与 `titlePopup`（菜单锚在标题行）；不传则标题仍是静态灰字 |
 | `SettingsStyle` | 同上 | 卡片 / 行 / 图标的全部尺寸常量 |
 | `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头） |
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
@@ -127,6 +127,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `LiquidActionButton` | `components/LiquidActionButton.kt` | **功能层**（顶栏 / dock / 浮在滚动内容之上）的玻璃胶囊，默认填 `GlassButtonFill` |
 | `TextActionButton` | `components/TextActionButton.kt` | 玻璃容器**内部**的「取消 / 确定」（glass on glass 禁止，退成纯文字） |
 | `RoundIconButton` | `components/RoundIconButton.kt` | 圆形玻璃图标按钮（返回 / 更多 / 导入），默认填 `GlassButtonFill` |
+| `FlatIconAction` | `design/FlatIconAction.kt` | 页面正文里的扁平图标 + 文字入口（今日页课程上方的「考试 / 成绩」）。整格可点用 `pressHighlight`。玻璃层 / 主要动作别用它，见 KDoc |
 | `PillStyle` | `components/PillStyle.kt` | 胶囊尺寸（40dp 高 / 18dp 圆角），供上面两个复用 |
 | `SoftPillHeight` / `SoftPillPaddingH` | `design/SoftPillButton.kt` | 需要给胶囊**定宽**时用来算宽度（换字不横移） |
 
@@ -177,16 +178,16 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
 | `AppTag` | `design/AppTag.kt` | 小标签（「预发布」「当前版本」「测试功能」）。**不要另写 Tag** |
-| `AppIcons` | `design/AppIcons.kt` | **全 App 唯一的图标出处**：24 网格、2dp 描边、圆头圆角（几何取自 Lucide Icons，ISC）。新增图标加在这里，不要在页面里另找一套 |
+| `AppIcons` | `design/AppIcons.kt` | **全 App 唯一的图标出处**：24 网格、2dp 描边、圆头圆角（几何取自 Tabler Icons，MIT）。新增图标加在这里，不要在页面里另找一套 |
 | `PageNote` | `design/PageText.kt` | 卡片外的一段灰色说明 |
 | `EmptyScheduleHint` | `components/EmptyScheduleHint.kt` | 课表类空态：细线日历 + 一句 13sp 灰字（「今天没有课」「本周没有课」「还没有课表」）。加载中 / 失败别用它 |
-| `EmptyHint` | `components/EmptyHint.kt` | 通用空态：**属于这一页的** `AppIcons` 线稿 + 一句 13sp 灰字（考试页 `SquarePen`、成绩页 `ChartColumn`）。课表类空态仍用 `EmptyScheduleHint`；加载中 / 失败用 `HintSlot` |
+| `EmptyHint` | `components/EmptyHint.kt` | 通用空态：**属于这一页的** `AppIcons` 线稿 + 一句 13sp 灰字（考试页 `ClipboardCheck`、成绩页 `ChartColumn`）。课表类空态仍用 `EmptyScheduleHint`；加载中 / 失败用 `HintSlot` |
 | `PageFooterNote` | `design/PageText.kt` | 页面最后一行小字（版权、页脚） |
 | `DialogNote` | `design/PageText.kt` | 弹窗正文的一段说明（13sp 居中）。当「结论」读的那句传 `color = TextPrimary` |
 | `HintSlot` + `CenteredHint` | `design/StatusHint.kt` | 加载中 / 空 / 失败在滚动页里的居中落点 |
 | `ReleaseNotes` | `components/ReleaseNotes.kt` | 更新说明的排版（Markdown 子集） |
 | `FeatureBadge` | `components/FeatureBadge.kt` | 「测试功能」徽章（内部用 `AppTag` 的实现） |
-| `Chevron` / `ChevronStyle` | `components/Chevron.kt` | 唯一的箭头（前进 / 展开 / 收起三个方向），几何取 `AppIcons` 的 Lucide `chevron-*` |
+| `Chevron` / `ChevronStyle` | `components/Chevron.kt` | 唯一的箭头（前进 / 展开 / 收起三个方向），几何取 `AppIcons` 的 Tabler `chevron-*`；行尾折角 20dp / 1.5dp 线，返回键箭头 24dp / 2dp（主操作，不弱化） |
 
 ### 反馈与动效
 
@@ -292,7 +293,7 @@ Main 通道是子先父后，第一段位移会白丢一帧。
   `ModalBottomSheet` / `TopAppBar` / `FloatingActionButton`（全仓 0 处，别再引回来）。
 - 不用独立 `Dialog` 窗口；弹窗一律 `AppDialog`。
 - 不新增第二种胶囊、开关、卡片、标签、箭头、图标：图标只从 `AppIcons` 取，
-  线宽 / 网格 / 线帽已定死（2dp / 24 / 圆头），不要在调用处改。
+  网格 / 线帽已定死（24 / 圆头），线宽主图标 2dp、行尾折角 1.5dp，不要在调用处改。
 
 ### 玻璃
 

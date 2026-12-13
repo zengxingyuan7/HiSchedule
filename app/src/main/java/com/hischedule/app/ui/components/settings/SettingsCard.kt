@@ -1,24 +1,35 @@
 package com.hischedule.app.ui.components.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.ChevronStyle
+import com.hischedule.app.ui.components.pressHighlight
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextSecondary
 
 /**
@@ -89,6 +100,14 @@ object SettingsStyle {
     val DividerStartNoIcon = RowPaddingStart
 
     val DividerEnd = RowPaddingEnd
+
+    /**
+     * 标题后那枚小灰标签的宽度上限。
+     *
+     * 标签按内容自然宽排布且不参与弹性分配，教务偶尔会塞进很长的考试类型 / 课程性质；
+     * 不限宽时它会吃光整行，把左边的课程名挤成省略号（看上去就是「课程名不显示」）。
+     */
+    val TagMaxWidth = 120.dp
 }
 
 /** 分割线的两端缩进。卡片按自己有没有图标改这一对值，行内不用重复传。 */
@@ -106,6 +125,11 @@ val LocalSettingsDividerInsets = compositionLocalOf {
  * 和整机的黑白灰语言更一致。
  *
  * @param title 卡片上方的小标题，灰色小字，可省略。
+ * @param titleAction 传了就把标题整行变成可点入口（右侧加一枚上下双尖角表示「这里能切」）。
+ *   用在本组的取值需要切换、而切换动作又该和这组标题待在一起时（如成绩页切学期）。
+ *   不传则标题仍是静态灰字，所有现有页面不受影响。
+ * @param titlePopup 挂在标题行上的菜单（一般是 `AnimatedPopupMenu`），Popup 会锚在标题
+ *   这一行上、从标题下沿展开。只在传了 [titleAction] 时有意义。
  * @param dividerStart 组内分割线的左端缩进，默认与标题文字对齐；无图标的组传
  *   [SettingsStyle.DividerStartNoIcon]。
  */
@@ -113,22 +137,52 @@ val LocalSettingsDividerInsets = compositionLocalOf {
 fun SettingsCard(
     modifier: Modifier = Modifier,
     title: String? = null,
+    titleAction: (() -> Unit)? = null,
+    titlePopup: (@Composable () -> Unit)? = null,
     dividerStart: Dp = SettingsStyle.DividerStart,
     dividerEnd: Dp = SettingsStyle.DividerEnd,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = modifier) {
         if (title != null) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = TextSecondary,
-                modifier = Modifier.padding(
-                    // 卡片外留白 16dp 之后再加 4dp，标题比卡片边略缩进一点。
-                    start = SettingsStyle.ScreenPadding + 4.dp,
-                    bottom = 8.dp,
-                ),
-            )
+            Box {
+                Row(
+                    modifier = Modifier
+                        .padding(
+                            // 卡片外留白 16dp 之后再加 4dp，标题比卡片边略缩进一点。
+                            start = SettingsStyle.ScreenPadding + 4.dp,
+                            bottom = 8.dp,
+                        )
+                        .then(
+                            if (titleAction != null) {
+                                Modifier.clickable(
+                                    interactionSource = null,
+                                    indication = pressHighlight(RowPressed),
+                                    onClick = titleAction,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextSecondary,
+                    )
+                    if (titleAction != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = AppIcons.Selector,
+                            contentDescription = "切换",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+                if (titlePopup != null) titlePopup()
+            }
         }
         CompositionLocalProvider(
             LocalSettingsDividerInsets provides SettingsDividerInsets(dividerStart, dividerEnd),

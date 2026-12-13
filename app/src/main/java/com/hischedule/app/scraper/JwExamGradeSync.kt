@@ -3,6 +3,7 @@ package com.hischedule.app.scraper
 import android.content.Context
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.Grade
+import com.hischedule.app.domain.shortExamType
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -87,8 +88,11 @@ object JwExamGradeSync {
 
     // ---------------------------------------------------------------- 考试
 
-    /** 取一个学期的考试安排。[term] 决定 `xnm` / `xqm` 两个参数。 */
-    fun fetchExams(session: JwNativeSession, term: JwTerm): List<Exam> {
+    /**
+     * 取一个学期的考试安排。[term] 决定 `xnm` / `xqm` 两个参数，
+     * [semesterId] 是 App 里那张课表的 id——落库时按它归属，切学期不会串。
+     */
+    fun fetchExams(session: JwNativeSession, term: JwTerm, semesterId: String): List<Exam> {
         val now = System.currentTimeMillis()
         val body = form(
             "xnm" to term.xnm,
@@ -110,11 +114,11 @@ object JwExamGradeSync {
         if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
             throw IOException("登录已过期，请重新登录")
         }
-        return parseExams(text)
+        return parseExams(text, semesterId)
     }
 
     /** 解析正方 `/kwgl/kscx_cxXsksxxIndex.html?doType=query` 的 JSON。 */
-    fun parseExams(json: String): List<Exam> {
+    fun parseExams(json: String, semesterId: String): List<Exam> {
         val list = rows(json) ?: return emptyList()
         val seen = LinkedHashSet<String>()
         val exams = mutableListOf<Exam>()
@@ -139,17 +143,25 @@ object JwExamGradeSync {
             }
             val location = first(item, "cdmc", "jsmc", "ksdd").ifBlank { "考场待公布" }
             val seat = first(item, "zwh", "jsz")
-            val examType = listOf(first(item, "ksfs"), first(item, "ksxzmc"))
-                .filter { it.isNotBlank() }
-                .joinToString(" · ")
-                .ifBlank { first(item, "ksmc") }
-                .ifBlank { "期末考试" }
+            // 原串可能是「开卷 · 正常考试」，也可能是一整串学院安排考试的元信息。
+            // 落库前压成短标签（口径同参考实现的 getShortExamBadgeLabel），
+            // 免得列表里一枚徽章把课程名整行挤没。
+            val examType = shortExamType(
+                listOf(first(item, "ksfs"), first(item, "ksxzmc"))
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                    .ifBlank { first(item, "ksmc") }
+                    .ifBlank { "期末考试" }
+            )
 
             val dedup = "$courseName|$rawTime|$location|$seat"
             if (!seen.add(dedup)) continue
 
             exams += Exam(
-                id = "exam-$i",
+                // 稳定 id：同一场考试每次刷新都落到同一行（只有改期 / 换考场才换行），
+                // 键里带学期 id，不同学期的同名考试也不会撞主键。
+                id = "exam-" + Integer.toHexString("$semesterId|$dedup".hashCode()),
+                semesterId = semesterId,
                 courseName = courseName,
                 courseCode = first(item, "kch", "kch_id"),
                 examType = examType,
@@ -240,16 +252,18 @@ object JwExamGradeSync {
             val mapped = TEXT_SCORES[scoreText]
             val score = scoreRaw ?: mapped?.score
 
-            val gpaRaw = first(item, "jd").toDoubleOrNull()
+            // 负数 / 缺失都当「教务没给官方绩点」。
+            val officialGpa = first(item, "jd").toDoubleOrNull()?.takeIf { it >= 0 }
             // 教务没给绩点时本机按分数折算（60 分起每 10 分 1 个绩点），等级制用对照表。
+            // 这两种都算「估算」，要逐条标出来：汇总卡上的加权绩点会用到它们。
             val gpa = when {
-                gpaRaw != null && gpaRaw >= 0 -> gpaRaw
+                officialGpa != null -> officialGpa
                 mapped != null -> mapped.gpa
                 score != null -> scoreToGpa(score)
                 else -> 0.0
             }
             val passed = when {
-                gpaRaw != null && gpaRaw >= 0 -> gpaRaw > 0 || (score ?: 0.0) >= 60
+                officialGpa != null -> officialGpa > 0 || (score ?: 0.0) >= 60
                 mapped != null -> mapped.passed
                 else -> (score ?: 0.0) >= 60
             }
@@ -276,6 +290,8 @@ object JwExamGradeSync {
                 examNature = examNature,
                 teacher = first(item, "jsxm"),
                 passed = passed,
+                gpaEstimated = officialGpa == null && (mapped != null || score != null),
+                scoreEstimated = scoreRaw == null && mapped != null,
             )
         }
         return grades.sortedWith(
