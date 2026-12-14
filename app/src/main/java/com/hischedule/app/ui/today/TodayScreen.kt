@@ -54,7 +54,6 @@ import com.hischedule.app.ui.DOCK_BOTTOM_MARGIN
 import com.hischedule.app.ui.DOCK_HEIGHT
 import com.hischedule.app.ui.LocalTabVisible
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.components.CourseDetailSheet
 import com.hischedule.app.ui.components.EmptyScheduleHint
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.courseBarBand
@@ -107,7 +106,6 @@ fun TodayScreen(
     onOpenExams: () -> Unit,
     onOpenGrades: () -> Unit,
     onOpenEmptyRooms: () -> Unit,
-    onOpenCourseEditor: (Long) -> Unit,
 ) {
     val reminderSemester by vm.reminderSemester.collectAsState()
     val selectedSemester by vm.selectedSemester.collectAsState()
@@ -120,13 +118,18 @@ fun TodayScreen(
 
     // 页面要画的那张课表：先按提醒口径取，取不到再退回用户选中的那张。
     val semester = reminderSemester ?: selectedSemester
-    // 两路课程各自只跟着自己的课表；选中那张和提醒那张是同一张时，用选中那份，
-    // 免得多挂一条 flow 的收集。
-    val courses = when {
-        semester == null -> emptyList()
-        semester.id == selectedSemester?.id -> selectedCourses
-        else -> reminderCourses
-    }
+    // 课程数据源必须和 semester 的**来源**一一对应，不能按「两张表是不是同一张」选：
+    //
+    // 冷启动时 semesters 先到、selectedSemesterId 晚一拍。老写法在 id 到达前走
+    // reminderCourses（读到课 → 数据头「已上 N 节」进度行出现），id 到达后 selectedSemester
+    // 变成同一张表、判断翻成 true → 数据源切到 selectedCourses，而它此刻还停在 stateIn
+    // 的初值 emptyList() → courseCount 归零 → 进度行消失；等那路读完又出现。用户看到的就是
+    // 进度行一会出现一会消失。
+    //
+    // 改成直接看 reminderSemester：它非空时 semester 就是它、课程自然取 reminderCourses；
+    // 它为空时 semester 退到 selectedSemester、课程取 selectedCourses。数据源全程不换，
+    // 冷启动只会有一次「空 → 课到齐」，不再来回跳。
+    val courses = if (reminderSemester != null) reminderCourses else selectedCourses
 
     val tabVisible = LocalTabVisible.current
     var now by remember { mutableStateOf(LocalDateTime.now()) }
@@ -148,8 +151,6 @@ fun TodayScreen(
     val toneMap = remember(courses, tones) {
         courseToneMap(courses.sortedBy { it.id }.map { it.name }, tones)
     }
-    // 点清单里的一行：摊开这门课这一节的详情卡（和本周页点课表格子同一个卡片）。
-    var detailCourse by remember { mutableStateOf<Course?>(null) }
 
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -272,26 +273,10 @@ fun TodayScreen(
                     slots = rest,
                     toneMap = toneMap,
                     fallbackTone = tones.first(),
-                    onCourseClick = { detailCourse = it },
                 )
             }
         }
     }
-
-    // 详情卡只讲今天这一节：周次写今天所在的周，教室 / 老师也只取这一行。
-    CourseDetailSheet(
-        courses = listOfNotNull(detailCourse),
-        semester = semester,
-        periodTimes = settings.periodTimes,
-        toneMap = toneMap,
-        week = semester?.let { currentTeachingWeek(it, today) },
-        // 先收起详情卡再跳整门课详情，不然卡片窗口会停在新页面上方。
-        onEdit = { course ->
-            detailCourse = null
-            onOpenCourseEditor(course.id)
-        },
-        onDismiss = { detailCourse = null },
-    )
 }
 
 /**
@@ -712,8 +697,8 @@ private fun examTodayMeta(exam: Exam): String {
  * 其余课：一张紧凑清单，一行一节——行首一个课程色点 + 课名/节次地点 + 右侧时间。
  *
  * 色点只给「还没上 / 已上完」的课：这一列是「后面还有什么」，点是最轻的识别标记，
- * 一列色带反而抢戏（色带留给当前那节课的大卡）。点一行摊开这门课这一节的详情卡
- * （和本周页点课表格子同一个）。
+ * 一列色带反而抢戏（色带留给当前那节课的大卡）。清单是只读的——点一行不展开详情卡，
+ * 今日页只回答「今天要上什么」，要改课去本周页或课程管理。
  *
  * 已结束的压成次级色，和焦点大卡形成「主一次多」的层级。
  */
@@ -722,7 +707,6 @@ private fun TodayList(
     slots: List<TodaySlot>,
     toneMap: Map<String, CourseTone>,
     fallbackTone: CourseTone,
-    onCourseClick: (Course) -> Unit,
 ) {
     val dimmedTone = DimmedCourseTone
     Surface(
@@ -739,7 +723,6 @@ private fun TodayList(
                         slot = slot,
                         tone = toneMap[slot.course.name] ?: fallbackTone,
                         dimmedTone = dimmedTone,
-                        onClick = { onCourseClick(slot.course) },
                     )
                 }
                 if (index < slots.lastIndex) {
@@ -760,7 +743,6 @@ private fun TodayListRow(
     slot: TodaySlot,
     tone: CourseTone,
     dimmedTone: CourseTone,
-    onClick: () -> Unit,
 ) {
     val isPast = slot.state == SlotState.PAST
     Row(
@@ -768,12 +750,6 @@ private fun TodayListRow(
             .fillMaxWidth()
             // 行高定死 56dp：有没有结束时间、课名长短，行都不跟着变——列表最怕一高一矮。
             .height(TodayRowHeight)
-            .clickable(
-                interactionSource = null,
-                indication = pressHighlight(RowPressed),
-                role = Role.Button,
-                onClick = onClick,
-            )
             .padding(horizontal = AppSpacing.Lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {

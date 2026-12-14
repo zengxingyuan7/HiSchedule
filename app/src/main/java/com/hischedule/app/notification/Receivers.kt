@@ -3,6 +3,7 @@ package com.hischedule.app.notification
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.hischedule.app.ui.widget.WidgetRefresh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,6 +35,8 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 CourseReminder.rescheduleFromStore(context.applicationContext)
+                // 开机后挂件进程被杀、闹钟也随之清空：和课提醒一起把挂件的边界闹钟排回来。
+                WidgetRefresh.refresh(context.applicationContext)
             } finally {
                 pending.finish()
             }

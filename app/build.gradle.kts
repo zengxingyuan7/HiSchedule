@@ -93,6 +93,9 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.jsoup)
+    // 桌面小组件：Glance（Compose 风格的 AppWidget 壳，跑在桌面进程里，只能用它自己的
+    // 那套基础组件——没有 backdrop、没有阴影，见 ui/widget/ 的说明）。
+    implementation(libs.androidx.glance.appwidget)
     // 本地移植的 kyant0/backdrop（见 backdrop/ 模块），不再依赖 Maven 上的 2.0.1。
     implementation(project(":backdrop"))
     implementation(libs.kyant.shapes)

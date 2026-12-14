@@ -22,6 +22,7 @@ import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.Updater
 import com.hischedule.app.ui.AppRoot
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.widget.WidgetRefresh
 import com.hischedule.app.ui.theme.HiScheduleTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -170,6 +171,9 @@ private fun ReminderRescheduleEffect(appContext: android.content.Context, vm: Sc
             // 取消/重排是几十次 binder 往返 + 逐课解析周次表达式，别占主线程。
             withContext(Dispatchers.Default) {
                 CourseReminder.schedule(appContext, semester, settings, courses)
+                // 同一批数据变更也要重画挂件：改课表/导课/改作息后回到桌面，
+                // 不该还看到上一版内容。挂件自己读库算边界，不依赖这里算出的 semester。
+                WidgetRefresh.refresh(appContext)
             }
         }
     }

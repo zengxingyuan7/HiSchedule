@@ -110,6 +110,10 @@
 | `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊、系统拉伸过卷、边缘渐隐 |
 | `PageTopBar` | `components/PageTopBar.kt` | 二级页顶栏（返回 + 居中标题 + 可选右动作）。换字用 `TopBarContentFade` |
 | `RoundBackButton` | `components/RoundBackButton.kt` | 顶栏左侧圆玻璃返回键（`PageTopBar` 内部已用） |
+| `PageTopScrim` / `rememberTopBarInk` | `components/PageTopScrim.kt` | **固定顶栏 + 标题要反白**的页面（「我的」、周课表）。内容滑到标题下面时压一层灰幕、字翻白；标题不反白的页面别用，多一层灰只会让顶栏发脏 |
+
+顶栏标题要读滚动位置时，从外面把 `scrollState` 传给 `ScrollPage(scrollState = …)`——
+`ScrollPage` 默认自己新建一个，那种页面里的顶栏读不到滚动。
 
 二级页一律这样注册（`AppRoot.kt`）：
 

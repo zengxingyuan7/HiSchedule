@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.util.Log
 import com.hischedule.app.data.ScheduleRepository
+import com.hischedule.app.domain.BackupData
+import com.hischedule.app.domain.BackupJsonException
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseMergePreview
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
@@ -18,10 +20,12 @@ import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.ScheduleJsonException
 import com.hischedule.app.domain.parseScheduleJson
+import com.hischedule.app.domain.parseBackup
 import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.reminderSemesterFor
 import com.hischedule.app.domain.scheduleToJson
 import com.hischedule.app.domain.semesterCoveringToday
+import com.hischedule.app.notification.CourseReminder
 import com.hischedule.app.scraper.JwEmptyRoomSync
 import com.hischedule.app.scraper.JwExamGradeSync
 import com.hischedule.app.scraper.JwSessionExpiredException
@@ -459,6 +463,90 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     /** 页面自产的提示（如导出成功/失败）也走同一个 Snackbar 通道。 */
     fun postMessage(text: String) {
         MessageCenter.post(text)
+    }
+
+    // ── 完整备份 / 恢复 ────────────────────────────────────────────────────────
+
+    /**
+     * 已解析、**还没写库**的备份：确认弹窗读它显示「将替换成什么」。
+     *
+     * 解析放在确认之前，是为了让用户先看清「这份文件里到底有什么」再按下破坏性按钮；
+     * 解析失败也在这一步拦下，本机数据一个字节都不会动。
+     */
+    private val _pendingRestore = MutableStateFlow<BackupData?>(null)
+    val pendingRestore: StateFlow<BackupData?> = _pendingRestore.asStateFlow()
+
+    /** 正在写库：防止确认按钮连点两次（第二次会拿同一份备份再覆盖一遍）。 */
+    private val _restoring = MutableStateFlow(false)
+    val restoring: StateFlow<Boolean> = _restoring.asStateFlow()
+
+    /** 最近一次导出备份的日期（`2026-12-14`），「数据」卡右侧那行灰字。 */
+    val lastBackupAt: StateFlow<String?> = repo.lastBackupAt
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** 导出整库备份。返回 (建议文件名, JSON)。不在这里写盘：走系统「另存为」由用户挑位置。 */
+    suspend fun exportBackup(): Pair<String, String> = repo.exportBackup()
+
+    /** 导出成功后才记日期：用户取消另存为时不该显示「已备份」。 */
+    fun markBackupExported() {
+        viewModelScope.launch { repo.markBackupExported() }
+    }
+
+    /**
+     * 读入一份备份文件，解析成功后挂起等确认。
+     *
+     * 这一步不写库。所有失败都在这里给一句人话——[BackupJsonException] 的 message
+     * 已经是照着用户写的（「这是单张课表文件…」「请先更新 App…」），直接透出；
+     * 其它异常（内存不足等）不透技术细节。
+     */
+    fun prepareRestore(text: String) {
+        viewModelScope.launch {
+            runCatching { parseBackup(text) }
+                .onSuccess { _pendingRestore.value = it }
+                .onFailure { error ->
+                    val reason = (error as? BackupJsonException)?.message ?: "文件没能读取，请再试一次"
+                    MessageCenter.post("恢复失败：$reason")
+                }
+        }
+    }
+
+    fun cancelRestore() {
+        _pendingRestore.value = null
+    }
+
+    /**
+     * 确认恢复：整库覆盖 + 重排闹钟。
+     *
+     * 必须重排：闹钟（PendingIntent）挂在旧课程的时段上，课表换了一整套之后不会自己跟着变，
+     * 用户会得到「课表是新的、提醒还是旧的」——而且很难察觉是哪一步错了。
+     */
+    fun confirmRestore(context: Context) {
+        val data = _pendingRestore.value ?: return
+        if (_restoring.value) return
+        _restoring.value = true
+        viewModelScope.launch {
+            runCatching { repo.restoreBackup(data) }
+                .onSuccess {
+                    _pendingRestore.value = null
+                    // 内存里的「当前课表」也要跟着换：设置虽然已经写盘，但这一份是 StateFlow，
+                    // 不主动对齐就会停在恢复前那张（恢复出来的那张 id 可能完全不同）。
+                    val restored = data.settings.selectedSemesterId
+                        ?.takeIf { id -> data.semesters.any { it.id == id } }
+                    selectedSemesterId.value = restored
+                    // 闹钟按新库重排；失败不影响恢复本身的结果。
+                    runCatching { CourseReminder.rescheduleFromStore(context.applicationContext) }
+                    // 挂件同样要按新库重画+重排边界，否则桌面还是恢复前的课。
+                    runCatching { com.hischedule.app.ui.widget.WidgetRefresh.refresh(context.applicationContext) }
+                    MessageCenter.post("已恢复 ${data.semesters.size} 张课表 / ${data.courseCount} 门课")
+                }
+                .onFailure { error ->
+                    // 事务回滚过，本机数据保持恢复前的样子——提示要明确说出这一点，
+                    // 否则用户会以为「恢复失败 = 数据被清空了」。
+                    Log.w("HiSchedule", "restore backup failed", error)
+                    MessageCenter.post("恢复失败，本机数据没有被改动")
+                }
+            _restoring.value = false
+        }
     }
 
     private val termKeyRe = Regex("""(20\d{2})\s*[-–—]\s*(20\d{2}).*?([一二两12])\s*学期""")

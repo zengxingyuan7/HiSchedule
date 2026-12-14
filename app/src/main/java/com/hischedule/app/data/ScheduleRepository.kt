@@ -1,6 +1,8 @@
 package com.hischedule.app.data
 
 import android.content.Context
+import com.hischedule.app.domain.BACKUP_FILE_PREFIX
+import com.hischedule.app.domain.BackupData
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseMergePlan
 import com.hischedule.app.domain.CourseOrigin
@@ -14,6 +16,9 @@ import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.ScheduleTemplate
 import com.hischedule.app.domain.Semester
+import com.hischedule.app.domain.backupToJson
+import com.hischedule.app.domain.toBackupSettings
+import com.hischedule.app.domain.toUserSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -228,7 +233,70 @@ class ScheduleRepository(
         settings.setActiveTemplate(DEFAULT_TEMPLATE_ID)
     }
 
+    // ── 完整备份 / 恢复 ────────────────────────────────────────────────────────
+
+    /**
+     * 把整库读成一份备份文本。返回 (文件名, JSON)。
+     *
+     * 空库也照样导出：那是「我这里真的是空的」的凭据，恢复它等于清空本机——
+     * 界面会照实念「0 张课表」，由用户自己判断要不要按下去。
+     */
+    suspend fun exportBackup(): Pair<String, String> {
+        val templates = dao.templatesOnce()
+        val data = BackupData(
+            semesters = dao.semestersOnce().map(SemesterEntity::toDomain),
+            courses = dao.allCoursesOnce().map(CourseEntity::toDomain),
+            // 全 App 只有一套作息：优先内置那行，旧库里多行时退回第一行（和 ensureTimetable 同序）。
+            template = (templates.firstOrNull { it.id == DEFAULT_TEMPLATE_ID } ?: templates.firstOrNull())
+                ?.toDomain(),
+            exams = dao.examsOnce().map(ExamEntity::toDomain),
+            grades = dao.gradesOnce().map(GradeEntity::toDomain),
+            settings = settings.settings.first().toBackupSettings(),
+            exportedAt = LocalDateTime.now(),
+        )
+        return "$BACKUP_FILE_PREFIX${LocalDate.now()}.json" to backupToJson(data)
+    }
+
+    /**
+     * 用一份备份整库覆盖。
+     *
+     * 库与设置是两套存储（Room / DataStore），没法放进同一个事务，所以顺序固定为
+     * **先库、后设置**：库写成功后设置写失败，用户看到的是「课表换了、设置没换」——
+     * 再恢复一次就好；反过来会出现「选中的课表 id 指向一张不存在的课表」，课表页直接空掉，
+     * 用户不知道该怎么办。
+     *
+     * 作息只留一行（id 固定为 [DEFAULT_TEMPLATE_ID]），`activeTemplateId` 指回它：
+     * 否则恢复后第一次 `ensureTimetable()` 还得再收敛一次，中间那一瞬读到的是旧作息。
+     */
+    suspend fun restoreBackup(data: BackupData) {
+        val template = data.template
+        dao.restoreAll(
+            semesters = data.semesters.map(Semester::toEntity),
+            // 备份里不带课程 id，落库时让 Room 重新发号（见 BackupData 的说明）。
+            courses = data.courses.map { it.copy(id = 0).toEntity() },
+            templates = template?.let { listOf(it.toEntity()) }.orEmpty(),
+            exams = data.exams.map(Exam::toEntity),
+            grades = data.grades.map(Grade::toEntity),
+        )
+        // 节次时间以库里的作息为准：课表、课前提醒、导入解析读的都是 settings.periodTimes。
+        val periods = template?.periodTimes ?: data.settings.periodTimes
+        settings.restore(
+            data.settings.copy(
+                periodTimes = periods,
+                activeTemplateId = if (template != null) DEFAULT_TEMPLATE_ID else null,
+            ).toUserSettings(),
+        )
+    }
+
+    /** 最近一次导出完整备份的日期；没导过就是 null。 */
+    val lastBackupAt: Flow<String?> = settings.lastBackupAt
+
+    /** 导出成功后记下日期（用户取消「另存为」时不该调这个）。 */
+    suspend fun markBackupExported(date: LocalDate = LocalDate.now()) =
+        settings.setLastBackupAt(date.toString())
+
     suspend fun setNotifications(enabled: Boolean) = settings.setNotifications(enabled)
+
     suspend fun setClassReminderMinutes(minutes: Int) = settings.setClassReminderMinutes(minutes)
     suspend fun setDailyReminder(enabled: Boolean) = settings.setDailyReminder(enabled)
     suspend fun setDailyReminderTime(time: java.time.LocalTime) =
@@ -275,13 +343,28 @@ private fun SemesterEntity.toDomain() =
 private fun Semester.toEntity() =
     SemesterEntity(id, name, startDate?.toString().orEmpty(), totalWeeks, jwTermKey)
 
-private fun ScheduleTemplateEntity.toDomain() = ScheduleTemplate(
-    id = id,
+private fun ScheduleTemplateEntity.toDomain() = ScheduleTemplate(    id = id,
     classMinutes = classMinutes,
     breakMinutes = breakMinutes,
     groupSizes = groupSizes.split(",").mapNotNull { it.trim().toIntOrNull() }
         .takeIf { it.size == 3 } ?: listOf(4, 4, 2),
     periodTimes = decodeTemplatePeriods(periods),
+)
+
+/**
+ * 作息写回实体：id 固定为 [DEFAULT_TEMPLATE_ID]、名字用旧库那行（界面已不显示名字）。
+ *
+ * 恢复备份时不能沿用文件里的 id：全 App 只认这一行，写进别的 id 之后
+ * `ensureTimetable()` 还得再搬一次，中间那一瞬读到的是旧作息。
+ */
+private fun ScheduleTemplate.toEntity() = ScheduleTemplateEntity(
+    id = DEFAULT_TEMPLATE_ID,
+    name = DEFAULT_TEMPLATE_NAME,
+    createdAt = LocalDateTime.now().format(TEMPLATE_TIME_FORMAT),
+    classMinutes = classMinutes,
+    breakMinutes = breakMinutes,
+    groupSizes = groupSizes.joinToString(","),
+    periods = encodeTemplatePeriods(periodTimes),
 )
 
 private fun encodeTemplatePeriods(list: List<PeriodTime>): String = list.joinToString(";") {

@@ -320,6 +320,70 @@ interface ScheduleDao {
     /** 删学期即可：courses 上的外键是 CASCADE，课程跟着一起走。 */
     @Query("DELETE FROM semesters WHERE id = :semesterId")
     suspend fun deleteSemester(semesterId: String)
+
+    // ── 完整备份 / 恢复 ────────────────────────────────────────────────────────
+    // 「恢复」是整库覆盖，所以要有「读一次全表」（Flow 在事务里拿不到固定快照）和
+    // 「清空 + 重写」。清空与重写必须同一个事务：中途失败（进程被杀、磁盘满）时
+    // 用户看到的会是「备份还没写进来、旧数据已经没了」——那比恢复失败严重得多。
+
+    @Query("SELECT * FROM semesters ORDER BY id DESC")
+    suspend fun semestersOnce(): List<SemesterEntity>
+
+    @Query("SELECT * FROM courses ORDER BY semesterId, dayOfWeek, startPeriod")
+    suspend fun allCoursesOnce(): List<CourseEntity>
+
+    @Query("SELECT * FROM exams")
+    suspend fun examsOnce(): List<ExamEntity>
+
+    @Query("SELECT * FROM grades")
+    suspend fun gradesOnce(): List<GradeEntity>
+
+    @Query("SELECT * FROM schedule_templates ORDER BY createdAt DESC")
+    suspend fun templatesOnce(): List<ScheduleTemplateEntity>
+
+    @Query("DELETE FROM courses")
+    suspend fun clearAllCourses()
+
+    @Query("DELETE FROM semesters")
+    suspend fun clearAllSemesters()
+
+    @Query("DELETE FROM schedule_templates")
+    suspend fun clearAllTemplates()
+
+    @Upsert
+    suspend fun upsertSemesters(semesters: List<SemesterEntity>)
+
+    @Upsert
+    suspend fun upsertTemplates(templates: List<ScheduleTemplateEntity>)
+
+    /**
+     * 用一份备份整库覆盖：先清空五张表，再按备份写回去，全在一个事务里。
+     *
+     * 课程用 [insertCourse]（自增主键）而不是 Upsert：备份里不带课程 id，
+     * 让数据库重新发号，避免和本机残留的 id 撞上。
+     */
+    @Transaction
+    suspend fun restoreAll(
+        semesters: List<SemesterEntity>,
+        courses: List<CourseEntity>,
+        templates: List<ScheduleTemplateEntity>,
+        exams: List<ExamEntity>,
+        grades: List<GradeEntity>,
+    ) {
+        // 先删子表再删父表：courses 上有 semesterId 外键（CASCADE），
+        // 反过来删在某些 SQLite 编译选项下会直接报约束冲突。
+        clearAllCourses()
+        clearAllSemesters()
+        clearAllTemplates()
+        clearExams()
+        clearGrades()
+
+        if (semesters.isNotEmpty()) upsertSemesters(semesters)
+        courses.forEach { insertCourse(it) }
+        if (templates.isNotEmpty()) upsertTemplates(templates)
+        if (exams.isNotEmpty()) upsertExams(exams)
+        if (grades.isNotEmpty()) upsertGrades(grades)
+    }
 }
 
 @Database(

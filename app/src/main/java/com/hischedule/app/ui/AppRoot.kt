@@ -92,6 +92,7 @@ import com.hischedule.app.scraper.NativeImportScreen
 import com.hischedule.app.ui.components.CreateSemesterSheet
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.GlassSheetHost
+import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.AppDialogOverlay
 import com.hischedule.app.ui.components.GlassSheetOverlay
 import com.hischedule.app.ui.components.LocalGlassSheetHost
@@ -119,6 +120,9 @@ import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.theme.WarningInk
+import com.hischedule.app.ui.design.DialogNote
+import com.hischedule.app.domain.BACKUP_MAX_BYTES
 import com.hischedule.app.ui.today.TodayScreen
 import com.hischedule.app.ui.week.WeekScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -570,6 +574,73 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
             }
         }
     }
+    // ── 完整备份 / 恢复 ──────────────────────────────────────────────────────
+    // 和上面「单张课表 JSON」是两条通路：那条导一张课表，这条导整库（含学期、作息、
+    // 考试、成绩、设置）。导出同样走系统「另存为」，恢复用 OpenDocument 读回来。
+    var pendingBackup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val (_, json) = pendingBackup ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use {
+                    it.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("无法写入所选位置")
+            }.onSuccess {
+                // 只有真写成功了才记日期：用户在「另存为」里取消，不该显示「已备份」。
+                vm.markBackupExported()
+                vm.postMessage("已导出备份")
+            }.onFailure {
+                vm.postMessage("导出失败：${it.message ?: "无法写入所选位置"}")
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            // 先看大小再读，和 JSON 导入同一套理由（见 MAX_SCHEDULE_JSON_BYTES）：
+            // 用户完全可能选到一个视频，几十 MB 全进堆里就直接 OOM。备份的门槛放宽到 8 MB。
+            val size = runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+            }.getOrNull()
+            if (size != null && size > BACKUP_MAX_BYTES) {
+                vm.postMessage("恢复失败：文件太大，不像备份")
+                return@launch
+            }
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use {
+                    readCappedUtf8(it, BACKUP_MAX_BYTES)
+                }
+            }.onSuccess { text ->
+                if (text == null) {
+                    vm.postMessage("恢复失败：文件太大，不像备份")
+                } else {
+                    // 解析成功后才弹确认框：本机数据在用户按下「替换」之前一个字节都不动。
+                    vm.prepareRestore(text)
+                }
+            }.onFailure {
+                vm.postMessage("恢复失败：读不到文件内容")
+            }
+        }
+    }
+
+    val exportBackup: () -> Unit = {
+        uiScope.launch {
+            val result = runCatching { vm.exportBackup() }.getOrNull()
+            if (result == null) {
+                vm.postMessage("导出失败，请再试一次")
+            } else {
+                pendingBackup = result
+                exportBackupLauncher.launch(result.first)
+            }
+        }
+    }
+
     // 「教务导课」入口：已适配学校只有广东海洋大学一所，选学校是多余的一步，
     // 直接落进教务系统页（ROUTE_IMPORT）。导入完再直接回到周课表——开学日不用再问：
     // 课表是从校历取的（第 1 周周一就是真实开学日），已经有真数据了。
@@ -825,10 +896,6 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     onOpenExams = { navigateSub(ROUTE_EXAMS) },
                                     onOpenGrades = { navigateSub(ROUTE_GRADES) },
                                     onOpenEmptyRooms = { navigateSub(ROUTE_EMPTY_ROOMS) },
-                                    // 今日页清单里点一行 → 课程详情卡右上角的编辑 → 整门课详情页。
-                                    onOpenCourseEditor = { id ->
-                                        navigateSub(courseEditorAllRoute(id))
-                                    },
                                 )
                             },
                             week = {
@@ -905,6 +972,13 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     onOpenNotifications = { navigateSub(ROUTE_NOTIFICATIONS) },
                                     onOpenTimetable = { navigateSub(ROUTE_TIMETABLE) },
                                     onOpenAbout = { navigateSub(ROUTE_ABOUT) },
+                                    // 备份：导出走「另存为」，恢复走系统选文件。
+                                    onExportBackup = exportBackup,
+                                    onRestoreBackup = {
+                                        restoreBackupLauncher.launch(
+                                            arrayOf("application/json", "text/plain", "application/octet-stream"),
+                                        )
+                                    },
                                 )
                             },
                         )
@@ -1162,6 +1236,50 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             },
                         )
                     }
+                }
+            }
+        }
+
+        // 恢复确认：整库覆盖不可撤销，所以先把「将替换成什么」摆出来再让用户按。
+        val pendingRestore by vm.pendingRestore.collectAsState()
+        val restoring by vm.restoring.collectAsState()
+        val restoreData = pendingRestore
+        if (restoreData != null) {
+            AppConfirmDialog(
+                title = "恢复这份备份？",
+                icon = AppIcons.Restore,
+                // 破坏性动作：标题下面这句是用户唯一会读的一行，必须说清后果。
+                subtitle = "本机现有的课表、考试、成绩与设置都会被替换。",
+                destructive = true,
+                // 写库期间不允许再按：连点两次会拿同一份备份覆盖两遍。
+                primaryLabel = if (restoring) "正在恢复…" else "替换本机数据",
+                primaryEnabled = !restoring,
+                onPrimary = { vm.confirmRestore(context) },
+                secondaryLabel = "取消",
+                onSecondary = { if (!restoring) vm.cancelRestore() },
+                // 写库中按返回 / 点空白不关：让人看着它走完，而不是以为「没恢复成」。
+                onDismiss = { if (!restoring) vm.cancelRestore() },
+            ) {
+                val exportedAt = restoreData.exportedAt
+                    ?.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm"))
+                DialogNote(
+                    buildString {
+                        append("学期 ${restoreData.semesters.size} 张")
+                        append(" · 课程 ${restoreData.courseCount} 门")
+                        if (restoreData.exams.isNotEmpty()) append(" · 考试 ${restoreData.exams.size} 场")
+                        if (restoreData.grades.isNotEmpty()) append(" · 成绩 ${restoreData.grades.size} 条")
+                    },
+                )
+                if (exportedAt != null) {
+                    Spacer(Modifier.height(6.dp))
+                    DialogNote("备份于 $exportedAt 导出")
+                }
+                if (restoreData.skipped > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    DialogNote(
+                        "文件里有 ${restoreData.skipped} 条数据读不懂，已跳过；其余内容照常恢复。",
+                        color = WarningInk,
+                    )
                 }
             }
         }

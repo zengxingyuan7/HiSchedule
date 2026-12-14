@@ -102,6 +102,11 @@ fun parseScheduleJson(text: String): ImportedSchedule {
     if (root.has("courses") && root.optJSONArray("courses") == null) {
         throw ScheduleJsonException("这不是课表文件")
     }
+    // 完整备份（`BackupJson.kt`）里也有 courses 数组，照单张课表读会把所有学期的课
+    // 一股脑塞进一个「导入的课表」。这里先认出来，指回真正的入口。
+    if (root.optString("kind") == BACKUP_KIND) {
+        throw ScheduleJsonException("这是完整备份文件，请到「我的 → 数据 → 从备份恢复」还原")
+    }
     val semesterJson = root.optJSONObject("semester") ?: JSONObject()
     val name = semesterJson.optString("name", "导入的课表").trim().ifBlank { "导入的课表" }
     // 文件里没有开学日（或写坏了）= 不知道，不再兜底成「今天」：那会凭空造出一个
