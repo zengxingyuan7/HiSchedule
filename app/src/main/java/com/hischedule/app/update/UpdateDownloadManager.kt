@@ -99,6 +99,9 @@ object UpdateDownloadManager {
                     context = appContext,
                     url = url,
                     versionName = release.versionName,
+                    // 发布信息里带的摘要 / 大小：有就校验（GitHub 会给 sha256 摘要）。
+                    expectedSha256 = release.apkSha256,
+                    expectedSize = release.apkSize,
                 ) { progress ->
                     _state.value = State.Downloading(progress)
                 }
@@ -113,6 +116,10 @@ object UpdateDownloadManager {
                 }
             } catch (e: ApkInstaller.DownloadCancelled) {
                 _state.value = State.Idle
+            } catch (e: ApkInstaller.VerificationFailed) {
+                // 校验失败已经带着具体原因（大小 / 摘要 / 签名），原样给用户看：
+                // 混成「请检查网络」只会让人一直重试同一个坏包。
+                _state.value = State.Failed(e.message ?: "更新包校验失败，请重新下载")
             } catch (e: Exception) {
                 _state.value = State.Failed("下载失败，请检查网络后重试")
             }

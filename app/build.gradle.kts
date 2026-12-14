@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 24
-        // 1.3.0-beta3 预发布：带 `-betaN` 后缀，只会推给「预发布通道」；
+        versionCode = 25
+        // 1.3.0-beta4 预发布：带 `-betaN` 后缀，只会推给「预发布通道」；
         // 与 1.2.0 同签名，覆盖安装不丢数据。
-        versionName = "1.3.0-beta3"
+        versionName = "1.3.0-beta4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -106,4 +106,21 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+/**
+ * 发版后执行 `./gradlew archiveMapping`：把 R8 的 mapping.txt 按版本号存一份到
+ * `release-backup/mapping/`（该目录在 .gitignore 里，不进仓库）。
+ *
+ * 为什么单独做成任务：mapping.txt 是在 `assembleRelease` 里顺手生成的，但它在
+ * `build/` 下面——`clean`、换分支、换机器都会把它抹掉。线上崩溃栈一旦没有对应的
+ * mapping，就只能看一串 a.b.c，永久无法还原。所以每发一版都要把它挪到 build 目录之外。
+ */
+tasks.register<Copy>("archiveMapping") {
+    val mapping = layout.buildDirectory.file("outputs/mapping/release/mapping.txt")
+    val version = android.defaultConfig.versionName.orEmpty()
+    from(mapping)
+    into(rootProject.layout.projectDirectory.dir("release-backup/mapping"))
+    rename { "mapping-v$version.txt" }
+    onlyIf { mapping.get().asFile.isFile }
 }

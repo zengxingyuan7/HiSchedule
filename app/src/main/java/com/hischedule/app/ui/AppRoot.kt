@@ -1,5 +1,6 @@
 package com.hischedule.app.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
@@ -62,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -206,6 +209,79 @@ private const val TAB_PARALLAX = 0.22f
  */
 private const val MAX_SCHEDULE_JSON_BYTES = 4L * 1024 * 1024
 
+/**
+ * 读到上限就停：返回 `null` 表示超限（调用方按「不是课表备份」提示）。
+ *
+ * 不用 `readBytes()`——它是「有多少读多少」，十几 MB 的视频照样会全进堆里；
+ * 也不信 `InputStream.available()` / provider 报的 `length()`，那些在网盘、
+ * 剪贴板、部分云服务里常年是 -1 或假值。唯一可靠的办法是自己数。
+ */
+private fun readCappedUtf8(stream: java.io.InputStream, maxBytes: Long): String? {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    while (true) {
+        val n = stream.read(buffer)
+        if (n < 0) break
+        total += n
+        if (total > maxBytes) return null
+        out.write(buffer, 0, n)
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
+
+/**
+ * 导航时间闸门：push 与 pop 共用同一套「多久之内只放行一次」。
+ *
+ * 快速连点同一入口由 `launchSingleTop` 拦（栈顶已是该页就不压栈）。但两根手指几乎同时
+ * 点「考试」和「成绩」时，两次 navigate 的 route 不同，singleTop 管不着；而 tab 层的
+ * 输入锁要等 `dockVisible` 重组才生效，同帧的第二下赶在重组前就进来了。
+ * 这道闸门按时间挡：一次成功导航后的极短窗口内不再放行第二次，专治同帧双击。
+ *
+ * 返回侧同样要用它（见 [NAV_BACK_GUARD_MS]）：子页滑出要 320ms，这期间返回键还在原位，
+ * 连点两下会一次退两级——第二下落在刚露出来的上一页返回键上。
+ *
+ * 窗口取值有讲究：够拦同帧/紧邻帧的第二下，又不误伤「进关于页 → 看清后再点更新日志」
+ * 这种正常连续导航（那要几百毫秒）。
+ */
+private class NavigateThrottle(private val windowMs: Long) {
+    private var lastAt = 0L
+
+    fun tryAcquire(now: Long = SystemClock.uptimeMillis()): Boolean {
+        if (now - lastAt < windowMs) return false
+        lastAt = now
+        return true
+    }
+}
+
+/** 两次二级页 push 之间的最小间隔。见 [NavigateThrottle]。 */
+private const val NAV_PUSH_GUARD_MS = 150L
+
+/**
+ * 两次「返回」之间的最小间隔：略大于二级页滑出的 320ms。
+ *
+ * 短于它时第二下按在正在移动的画面上——用户本来就看不清自己退到了哪；
+ * 长于它则会误吞「返回上一页、看清后马上又点进去」这种正常操作。
+ */
+private const val NAV_BACK_GUARD_MS = 360L
+
+/**
+ * 转场期给底层 tab 层用的触摸锁：在 Initial pass（父先子后）把 down 吃掉。
+ *
+ * 子按钮的 `clickable` 在 Main pass 用 `awaitFirstDown(requireUnconsumed = true)` 取 down，
+ * 父层在 Initial pass 先 consume 掉，它就拿不到未消费的 down，点击不触发。用默认 Main
+ * pass 不行——那里子先父后，子按钮早就抢先把 down 消费并触发了。
+ *
+ * 只挂在被盖住的 tab 层：它和 NavHost 是兄弟节点，子页的触摸走不到这把锁，不会被误伤。
+ */
+private fun Modifier.swallowTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+}
 
 /** 课程管理里点一门课：只带 id，编辑页会把整门课的全部时段都铺开。 */
 private fun courseEditorAllRoute(id: Long) = "courseEditorAll/$id"
@@ -270,6 +346,23 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     val subRoute = backStackEntry?.destination?.route?.takeIf { it != ROUTE_TABS }
     val hasSubPage = subRoute != null
 
+    // 二级页入口统一走这里，**禁止裸调 navController.navigate**。
+    // 两道闸：时间闸门挡「两指同帧点两个不同入口」（route 不同，singleTop 管不着）；
+    // launchSingleTop 挡「同一入口连点」（栈顶已是该页就不压栈）。
+    // throttle 必须 remember：它是跨重组保存上次 push 时刻的，重建一次窗口就失效了。
+    val navThrottle = remember { NavigateThrottle(NAV_PUSH_GUARD_MS) }
+    val navigateSub: (String) -> Unit = { route ->
+        if (navThrottle.tryAcquire()) {
+            navController.navigate(route) { launchSingleTop = true }
+        }
+    }
+
+    // 返回统一走这里，**禁止裸调 navController.popBackStack**（详见上面的闸门说明）。
+    // 单独一颗闸门、不用 navThrottle：push 之后紧接着退回是正常操作（误吞会像卡住），
+    // 而连点两下返回一定是误触。两件事的时间窗口本来就不该共用一个值。
+    val backThrottle = remember { NavigateThrottle(NAV_BACK_GUARD_MS) }
+    val popBack: () -> Unit = { if (backThrottle.tryAcquire()) navController.popBackStack() }
+
     // 冷启动把上次打开的那一页补压回来。
     //
     // 等 NavHost 把图装好（装图之前 currentDestination 是 null），再确认栈真的停在 tab 根上：
@@ -283,7 +376,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         if (landing != ROUTE_TABS) return@LaunchedEffect
         // 让 NavHost 的首次组装先落定，别和它抢这一帧。
         withFrameNanos { }
-        if (navController.currentDestination?.route == ROUTE_TABS) navController.navigate(route)
+        if (navController.currentDestination?.route == ROUTE_TABS) navigateSub(route)
     }
 
     // 二级页 push 时，整块 tab 内容往左让出 22% 屏宽：
@@ -428,7 +521,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                 ?.takeIf { it == ROUTE_EXAMS || it == ROUTE_GRADES }
                             importSchool = JwSchools.all.firstOrNull { it.native != null }
                                 ?: JwSchools.all.first()
-                            navController.navigate(ROUTE_IMPORT)
+                            navigateSub(ROUTE_IMPORT)
                         }
                         else -> Unit
                     }
@@ -460,11 +553,18 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                 return@launch
             }
             runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    stream.readBytes().toString(Charsets.UTF_8)
-                } ?: error("读不到文件内容")
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: error("读不到文件内容")
+                // 边读边数：`length()` 只对付得了会报长度、且报得准的 provider
+                // （文件管理器、网盘常常给 UNKNOWN_LENGTH，甚至给个假的），
+                // 真正拦住 OOM 的必须是「读到上限就停」这一层。
+                stream.use { readCappedUtf8(it, MAX_SCHEDULE_JSON_BYTES) }
             }.onSuccess { text ->
-                vm.importScheduleJson(text)
+                if (text == null) {
+                    vm.postMessage("导入失败：文件太大，不像课表备份")
+                } else {
+                    vm.importScheduleJson(text)
+                }
             }.onFailure {
                 vm.postMessage("导入失败：读不到文件内容")
             }
@@ -477,7 +577,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         // 常规入口不设来源页：导完照旧回周课表。
         importReturnRoute = null
         importSchool = JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
-        navController.navigate(ROUTE_IMPORT)
+        navigateSub(ROUTE_IMPORT)
     }
 
     // 离开导课页（导完、或只登录就返回）时统一走这里。
@@ -698,6 +798,10 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            // 二级页转场期锁住底层 tab 的输入：dockVisible 进子页立刻 false、
+                            // 返回等子页退干净才 true，正好覆盖「子页在动、tab 还露着」的全程。
+                            // 不锁的话这段窗口里点露出来的 tab 按钮，会再开一个二级页。
+                            .then(if (!dockVisible) Modifier.swallowTouches() else Modifier)
                             // 子页盖上来时整块 tab 内容往左让 22%：位移在 graphicsLayer 上做，
                             // 不触发布局，每帧只改一个图层属性。
                             .graphicsLayer { translationX = tabShift.value * size.width }
@@ -718,9 +822,13 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     vm = vm,
                                     // 课程上方那一行入口：考试 / 成绩 / 空教室。三者都从这一页进，
                                     // 是一次性的「去查教务的另一件事」，不占 dock 的位置。
-                                    onOpenExams = { navController.navigate(ROUTE_EXAMS) },
-                                    onOpenGrades = { navController.navigate(ROUTE_GRADES) },
-                                    onOpenEmptyRooms = { navController.navigate(ROUTE_EMPTY_ROOMS) },
+                                    onOpenExams = { navigateSub(ROUTE_EXAMS) },
+                                    onOpenGrades = { navigateSub(ROUTE_GRADES) },
+                                    onOpenEmptyRooms = { navigateSub(ROUTE_EMPTY_ROOMS) },
+                                    // 今日页清单里点一行 → 课程详情卡右上角的编辑 → 整门课详情页。
+                                    onOpenCourseEditor = { id ->
+                                        navigateSub(courseEditorAllRoute(id))
+                                    },
                                 )
                             },
                             week = {
@@ -735,15 +843,15 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     onOpenAddCourse = {
                                         when {
                                             selectedSemester != null ->
-                                                navController.navigate(ROUTE_ADD_COURSE)
+                                                navigateSub(ROUTE_ADD_COURSE)
                                             vm.semesters.value.orEmpty().isNotEmpty() ->
-                                                navController.navigate(ROUTE_SEMESTERS)
+                                                navigateSub(ROUTE_SEMESTERS)
                                             else -> glassSheet.show { close ->
                                                 CreateSemesterSheet(
                                                     onCreate = { name, startDate ->
                                                         close()
                                                         vm.addSemester(name, startDate)
-                                                        navController.navigate(ROUTE_ADD_COURSE)
+                                                        navigateSub(ROUTE_ADD_COURSE)
                                                     },
                                                     onDismiss = close,
                                                 )
@@ -755,17 +863,17 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                             arrayOf("application/json", "text/plain", "application/octet-stream"),
                                         )
                                     },
-                                    onOpenCourseManage = { navController.navigate(ROUTE_COURSE_MANAGE) },
+                                    onOpenCourseManage = { navigateSub(ROUTE_COURSE_MANAGE) },
                                     // 详情卡右上角的编辑：直达整门课详情，不再先绕到课程管理列表。
                                     onOpenCourseEditor = { id ->
-                                        navController.navigate(courseEditorAllRoute(id))
+                                        navigateSub(courseEditorAllRoute(id))
                                     },
                                 )
                             },
                             mine = {
                                 MineScreen(
                                     vm = vm,
-                                    onOpenSemester = { navController.navigate(ROUTE_SEMESTERS) },
+                                    onOpenSemester = { navigateSub(ROUTE_SEMESTERS) },
                                     // 这两个值以前各占一张二级页，现在是底部玻璃面板：
                                     // 改一个值不该让用户走「进页 → 保存 → 返回」三步。
                                     onOpenStartDate = {
@@ -794,9 +902,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                             )
                                         }
                                     },
-                                    onOpenNotifications = { navController.navigate(ROUTE_NOTIFICATIONS) },
-                                    onOpenTimetable = { navController.navigate(ROUTE_TIMETABLE) },
-                                    onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+                                    onOpenNotifications = { navigateSub(ROUTE_NOTIFICATIONS) },
+                                    onOpenTimetable = { navigateSub(ROUTE_TIMETABLE) },
+                                    onOpenAbout = { navigateSub(ROUTE_ABOUT) },
                                 )
                             },
                         )
@@ -875,7 +983,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                         // 有两个入口（校园网 / WEBVPN），默认 WEBVPN，顶栏可切。
                                         onOpenWeb = { web ->
                                             importSchool = web
-                                            navController.navigate(ROUTE_IMPORT_WEB)
+                                            navigateSub(ROUTE_IMPORT_WEB)
                                         },
                                     )
                                 }
@@ -907,7 +1015,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     // 从考试 / 成绩的「去登录」转进来则直接回来源页并补刷。
                                     onBack = {
                                         if (importReturnRoute != null) finishImportReturn()
-                                        else navController.popBackStack()
+                                        else popBack()
                                     },
                                     onImported = finishImportReturn,
                                 )
@@ -915,61 +1023,59 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                         }
                         subPage(ROUTE_SEMESTERS) {
                             // 新建课表只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。
-                            SemesterScreen(vm = vm, onBack = { navController.popBackStack() })
+                            SemesterScreen(vm = vm, onBack = popBack)
                         }
                         subPage(ROUTE_NOTIFICATIONS) {
-                            NotificationSettingsScreen(vm) { navController.popBackStack() }
+                            NotificationSettingsScreen(vm, onBack = popBack)
                         }
                         subPage(ROUTE_TIMETABLE) {
                             // 全 App 只有一套作息，入口直接落在编辑页，没有再套一层列表。
-                            TimetableSettingsScreen(vm = vm, onBack = { navController.popBackStack() })
+                            TimetableSettingsScreen(vm = vm, onBack = popBack)
                         }
                         subPage(ROUTE_ADD_COURSE) {
-                            AddCourseScreen(vm) { navController.popBackStack() }
+                            AddCourseScreen(vm, onBack = popBack)
                         }
                         subPage(ROUTE_COURSE_MANAGE) {
                             // 整页课程列表：点一门进整门课的详情（全部时段铺开）。
                             CourseManageScreen(
                                 vm = vm,
-                                onBack = { navController.popBackStack() },
+                                onBack = popBack,
                                 onOpenCourse = { id ->
-                                    navController.navigate(courseEditorAllRoute(id))
+                                    navigateSub(courseEditorAllRoute(id))
                                 },
                             )
                         }
                         composable(ROUTE_COURSE_EDITOR_ALL) { entry ->
                             val id = entry.arguments?.getString("courseId")?.toLongOrNull()
                             SubPage {
-                                AddCourseScreen(vm, editingId = id, allSlots = true) {
-                                    navController.popBackStack()
-                                }
+                                AddCourseScreen(vm, editingId = id, allSlots = true, onBack = popBack)
                             }
                         }
                         subPage(ROUTE_EXAMS) {
-                            ExamScreen(vm = vm, onBack = { navController.popBackStack() })
+                            ExamScreen(vm = vm, onBack = popBack)
                         }
                         subPage(ROUTE_GRADES) {
-                            GradeScreen(vm = vm, onBack = { navController.popBackStack() })
+                            GradeScreen(vm = vm, onBack = popBack)
                         }
                         subPage(ROUTE_EMPTY_ROOMS) {
-                            EmptyRoomScreen(vm = vm, onBack = { navController.popBackStack() })
+                            EmptyRoomScreen(vm = vm, onBack = popBack)
                         }
                         subPage(ROUTE_ABOUT) {
                             AboutScreen(
                                 vm = vm,
-                                onBack = { navController.popBackStack() },
-                                onOpenChangelog = { navController.navigate(ROUTE_CHANGELOG) },
-                                onOpenLicenses = { navController.navigate(ROUTE_LICENSES) },
+                                onBack = popBack,
+                                onOpenChangelog = { navigateSub(ROUTE_CHANGELOG) },
+                                onOpenLicenses = { navigateSub(ROUTE_LICENSES) },
                             )
                         }
                         subPage(ROUTE_CHANGELOG) {
-                            ChangelogScreen(onBack = { navController.popBackStack() })
+                            ChangelogScreen(onBack = popBack)
                         }
                         subPage(ROUTE_LICENSES) {
                             LicenseScreen(
-                                onBack = { navController.popBackStack() },
+                                onBack = popBack,
                                 onOpenText = { doc ->
-                                    navController.navigate("license/${doc.key}")
+                                    navigateSub("license/${doc.key}")
                                 },
                             )
                         }
@@ -979,7 +1085,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             SubPage {
                                 LicenseTextScreen(
                                     doc = LicenseDoc.fromKey(entry.arguments?.getString("doc")),
-                                    onBack = { navController.popBackStack() },
+                                    onBack = popBack,
                                 )
                             }
                         }

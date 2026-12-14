@@ -31,6 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -144,10 +147,78 @@ private val TimeSlot.isBlankDraft: Boolean
  * 再添加一段时编号还从缺掉的那个继续（2026-12-09 用户反馈）。
  * 每段发一个自增 key、渲染时用 `key()` 包住，状态就跟着这一段走。
  */
-private class SlotKeySource {
-    private var next = 0L
+private class SlotKeySource(private var next: Long = 0L) {
     fun next(): Long = next++
+
+    /** 当前发到第几号：进程重建后要继续往后发，否则新段会撞上已恢复的 key。 */
+    fun snapshot(): Long = next
 }
+
+/**
+ * 表单状态的「救人」工具：`remember` 在进程被系统回收后一律清零，
+ * 用户填了半天的课名、周次、教室会一起白填。下面是给四张平行列表和发号器用的 Saver。
+ *
+ * 都存成扁平的基本类型数组（Bundle 只接受这些），不用 JSON 字符串：
+ * 少一次序列化解析，也不用担心分隔符出现在用户输入里。
+ */
+private const val TIME_SLOT_FIELDS = 6
+
+/** 时段列表 → 每段 6 个字段（星期 / 起 / 止 / 周次 / 地点 / 老师）依次摊平。 */
+private val SlotsSaver: Saver<SnapshotStateList<TimeSlot>, ArrayList<Any>> = Saver(
+    save = { slots ->
+        ArrayList<Any>(slots.size * TIME_SLOT_FIELDS).apply {
+            slots.forEach {
+                add(it.day)
+                add(it.start)
+                add(it.end)
+                add(it.weeksExpr)
+                add(it.location)
+                add(it.teacher)
+            }
+        }
+    },
+    restore = { flat ->
+        mutableStateListOf<TimeSlot>().apply {
+            flat.chunked(TIME_SLOT_FIELDS).forEach { chunk ->
+                add(
+                    TimeSlot(
+                        day = chunk[0] as Int,
+                        start = chunk[1] as Int,
+                        end = chunk[2] as Int,
+                        weeksExpr = chunk[3] as String,
+                        location = chunk[4] as String,
+                        teacher = chunk[5] as String,
+                    ),
+                )
+            }
+        }
+    },
+)
+
+/** 时段行 id：`null`（本轮新加的段）用 -1 代替——Bundle 里没有可空 Long。 */
+private const val NO_SLOT_ID = -1L
+
+private val SlotIdsSaver: Saver<SnapshotStateList<Long?>, ArrayList<Long>> = Saver(
+    save = { ids -> ArrayList<Long>(ids.size).apply { ids.forEach { add(it ?: NO_SLOT_ID) } } },
+    restore = { raw ->
+        mutableStateListOf<Long?>().apply { raw.forEach { add(if (it == NO_SLOT_ID) null else it) } }
+    },
+)
+
+private val LongListSaver: Saver<SnapshotStateList<Long>, ArrayList<Long>> = Saver(
+    save = { list -> ArrayList<Long>(list.size).apply { addAll(list) } },
+    restore = { raw -> mutableStateListOf<Long>().apply { addAll(raw) } },
+)
+
+private val IntListSaver: Saver<SnapshotStateList<Int>, ArrayList<Int>> = Saver(
+    save = { list -> ArrayList<Int>(list.size).apply { addAll(list) } },
+    restore = { raw -> mutableStateListOf<Int>().apply { addAll(raw) } },
+)
+
+private val SlotKeySourceSaver: Saver<SlotKeySource, Long> = Saver(
+    save = { it.snapshot() },
+    restore = { SlotKeySource(it) },
+)
 
 private fun TimeSlot.label(): String {
     val from = minOf(start, end)
@@ -181,6 +252,8 @@ fun AddCourseScreen(
     // 加课 / 改课都落在当前课表上：用户选中哪张，就在这里改哪张。
     val semester by vm.selectedSemester.collectAsState()
     val settings by vm.settings.collectAsState()
+    // 有落库任务在跑：顶栏「保存」置灰，落库结束（成功则页面已关）再恢复。
+    val saving by vm.saving.collectAsState()
     // 打开任何底部面板前先收键盘、清焦点：
     // - 键盘还开着时面板和输入法窗口同时做动画，页面每帧都在重排，非常卡；
     // - 不清焦点的话，面板「取消」后焦点还在输入框上，键盘又会弹出来。
@@ -222,9 +295,11 @@ fun AddCourseScreen(
         }
     }
 
-    var name by remember(editingId) { mutableStateOf(editingCourse?.name.orEmpty()) }
+    // 进程被系统回收再回来时这些状态要原样还在（`rememberSaveable` + 下面几个 Saver）：
+    // 课名、时段、行 id、编号、动画 key 是一组平行列表，必须同一批存同一批恢复。
+    var name by rememberSaveable(editingId) { mutableStateOf(editingCourse?.name.orEmpty()) }
     // 每个时段自带周次 / 节数 / 教室 / 老师；默认只有一个时段，点底部横幅增加。
-    val slots = remember(editingId, editingRows) {
+    val slots = rememberSaveable(editingId, editingRows, saver = SlotsSaver) {
         mutableStateListOf<TimeSlot>().apply {
             val focus = editingRows.getOrNull(focusIndex)
             when {
@@ -240,7 +315,7 @@ fun AddCourseScreen(
     }
     // 每个时段对应的数据库行 id：null 表示这轮新加的时段，保存时按插入处理。
     // 与 [slots] 同步增删，索引一一对应。
-    val slotIds = remember(editingId, editingRows) {
+    val slotIds = rememberSaveable(editingId, editingRows, saver = SlotIdsSaver) {
         mutableStateListOf<Long?>().apply {
             val focus = editingRows.getOrNull(focusIndex)
             when {
@@ -252,7 +327,7 @@ fun AddCourseScreen(
     }
     // 时段号按「整门课的第几段」算，不按页面里的第几个块：
     // 只展示点中的那一段时，标题仍然要说出它在整门课里的位置。
-    val slotNumbers = remember(editingId, editingRows) {
+    val slotNumbers = rememberSaveable(editingId, editingRows, saver = IntListSaver) {
         mutableStateListOf<Int>().apply {
             val focus = editingRows.getOrNull(focusIndex)
             when {
@@ -264,8 +339,10 @@ fun AddCourseScreen(
     }
     // 每个时段的稳定身份（配合下面的 `key()`）：与 [slots] 同步增删，索引一一对应。
     // 必须是「每段唯一且不随位置变」，所以用自增号而不是下标或内容（内容会重复、下标会变）。
-    val slotKeySource = remember(editingId, editingRows) { SlotKeySource() }
-    val slotKeys = remember(editingId, editingRows) {
+    val slotKeySource = rememberSaveable(editingId, editingRows, saver = SlotKeySourceSaver) {
+        SlotKeySource()
+    }
+    val slotKeys = rememberSaveable(editingId, editingRows, saver = LongListSaver) {
         mutableStateListOf<Long>().apply {
             val focus = editingRows.getOrNull(focusIndex)
             val count = when {
@@ -349,7 +426,7 @@ fun AddCourseScreen(
         val course = editingCourse ?: return
         glassSheet?.confirm(
             title = deleteCourseTitle(),
-            onConfirm = { vm.deleteCourseEntirely(course) { onBack() } },
+            onConfirm = { vm.deleteCourseEntirely(course) { done -> if (done) onBack() } },
         ) {
             DialogNote(deleteCourseNote())
         }
@@ -426,25 +503,27 @@ fun AddCourseScreen(
                 originalName = editingCourse.name,
                 originalIds = slotIds.toList() + untouched.map { it.id },
                 courses = edited + untouched,
-            ) { onBack() }
+                // 落库成功才关页面：失败时 ViewModel 已经弹了一句提示，这里留在原地让人重试。
+            ) { saved -> if (saved) onBack() }
             return
         }
         // 学期可能还不存在（没导入过课表）：semesterId 先传空串，
-        // ViewModel 保存时会自动建一个兜底学期并写入正确的 id。
-        vm.addCourses(slots.map { slot ->
-            Course(
-                semesterId = semester?.id ?: "",
-                name = name.trim(),
-                teacher = slot.teacher.trim(),
-                location = slot.location.trim(),
-                colorArgb = courseColor(name.trim()),
-                weeksExpr = slot.weeksExpr,
-                dayOfWeek = slot.day,
-                startPeriod = slot.start,
-                endPeriod = slot.end,
-            )
-        })
-        onBack()
+        // ViewModel 找不到可落的学期时会提示「先建一张课表」，不会静默丢数据。
+        vm.addCourses(
+            slots.map { slot ->
+                Course(
+                    semesterId = semester?.id ?: "",
+                    name = name.trim(),
+                    teacher = slot.teacher.trim(),
+                    location = slot.location.trim(),
+                    colorArgb = courseColor(name.trim()),
+                    weeksExpr = slot.weeksExpr,
+                    dayOfWeek = slot.day,
+                    startPeriod = slot.start,
+                    endPeriod = slot.end,
+                )
+            },
+        ) { saved -> if (saved) onBack() }
     }
 
     // 撞课时不直接落库：先弹一张确认卡把冲突摆到眼前，用户点「仍然保存」才真写进去。
@@ -484,7 +563,8 @@ fun AddCourseScreen(
                 title = if (editingCourse != null) "课程详情" else "添加课程",
                 onBack = onBack,
                 actionText = "保存",
-                actionEnabled = canSave,
+                // 写库期间禁用「保存」：连点会再来一次落库（ViewModel 那边也有闸门，这里是明面上的反馈）。
+                actionEnabled = canSave && !saving,
                 onAction = { save() },
             )
         },
@@ -833,7 +913,7 @@ fun AddCourseScreen(
             onDismiss = { pendingDeleteWhole = false },
             onConfirm = {
                 pendingDeleteWhole = false
-                editingCourse?.let { vm.deleteCourseEntirely(it) { onBack() } }
+                editingCourse?.let { vm.deleteCourseEntirely(it) { done -> if (done) onBack() } }
             },
         ) {
             DialogNote(deleteCourseNote())

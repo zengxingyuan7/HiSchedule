@@ -43,6 +43,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -496,6 +498,54 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         }
     }
 
+    // ── 写库闸门 ────────────────────────────────────────────────────────────
+
+    /**
+     * 写库任务互斥：同一时刻只允许一条保存 / 删除落库。
+     *
+     * 连点「保存」、在撞课确认卡里连点「仍然保存」、刚保存完又点删除，都会再来一次调用。
+     * 直接放行的话两次都读到同一份旧快照再各写一遍，课表里就多出重复行。这里用一次
+     * 非阻塞的 `compareAndSet` 挡掉后来的那几次——被挡的点击不排队、不重试：
+     * 界面那边按钮此时已经是禁用态，再排一次队只会让状态更绕。
+     */
+    private val saveInFlight = AtomicBoolean(false)
+
+    private val _saving = MutableStateFlow(false)
+
+    /** 有落库任务在跑：页面据此禁用「保存」，避免用户在写库中途再点一次。 */
+    val saving: StateFlow<Boolean> = _saving.asStateFlow()
+
+    /**
+     * 跑一次落库任务。
+     *
+     * [block] 返回 false 表示业务上没成功（比如学期还没建），此时只弹一句提示、不关页面。
+     * 抛异常一律按失败处理——以前写库是 `launch { … }` 一把梭，抛了没人接，用户看到的是
+     * 「点了保存、页面关了、课没了」。`onDone(true)` 才是「真的写进去了」。
+     */
+    private fun launchSave(
+        failureMessage: String = "保存失败，请重试",
+        onDone: (Boolean) -> Unit = {},
+        block: suspend () -> Boolean,
+    ) {
+        if (!saveInFlight.compareAndSet(false, true)) return
+        _saving.value = true
+        viewModelScope.launch {
+            val ok = try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("ScheduleViewModel", "落库失败", t)
+                false
+            } finally {
+                saveInFlight.set(false)
+                _saving.value = false
+            }
+            if (!ok) MessageCenter.post(failureMessage)
+            onDone(ok)
+        }
+    }
+
     /**
      * 手动添课：一次加多段上课时间。
      *
@@ -503,29 +553,28 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 一股脑插进去：同名课已经在课表里时，新时段并进那门课——颜色、课程性质沿用已有的
      * 那套，免得同一门课在课表里出现两种色；完全相同的一段（同一天、同节次、同周次）
      * 直接跳过，不然课表里会多出一条和原来一模一样的记录。
+     *
+     * 去重与落库都在 `ScheduleDao.insertCoursesDeduped` 的同一个事务里完成（先读后写），
+     * 连点保存或与教务同步撞车时不会写两遍。
+     *
+     * [onDone] 在落库结束回调：`true` 才可以关页面——以前是先关页面再异步写库，
+     * 写到一半进程被回收就等于「保存成功但课没了」。
      */
-    fun addCourses(courses: List<Course>) {
+    fun addCourses(courses: List<Course>, onDone: (Boolean) -> Unit = {}) {
         if (courses.isEmpty()) return
-        viewModelScope.launch {
+        launchSave(onDone = onDone) {
             // 课程表有外键约束：semesterId 必须指向真实存在的学期。
-            val semester = resolveTargetSemester() ?: return@launch
-            val existingByName = repo.courses(semester.id).first().groupBy { it.name }
-            courses.forEach { incoming ->
-                val same = existingByName[incoming.name].orEmpty()
-                val merged = same.firstOrNull()?.let { origin ->
-                    incoming.copy(
-                        colorArgb = origin.colorArgb,
-                        nature = incoming.nature.ifBlank { origin.nature },
-                    )
-                } ?: incoming
-                val duplicate = same.any {
-                    it.dayOfWeek == merged.dayOfWeek &&
-                        it.startPeriod == merged.startPeriod &&
-                        it.endPeriod == merged.endPeriod &&
-                        it.weeksExpr.trim() == merged.weeksExpr.trim()
-                }
-                if (!duplicate) repo.addCourse(merged.copy(semesterId = semester.id))
+            val semester = resolveTargetSemester()
+            if (semester == null) {
+                MessageCenter.post("还没有课表，先建一张再添加课程")
+                return@launchSave false
             }
+            val inserted = repo.addCourseSlots(semester.id, courses)
+            if (inserted == 0) {
+                // 不是失败：这些时段本来就在课表里，页面可以正常关掉，只是告诉用户一声。
+                MessageCenter.post("这些时段已经在课表里了")
+            }
+            true
         }
     }
 
@@ -554,49 +603,36 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * id 为空的时段按新增落库，id 非空的按原行更新；
      * 同名同学期里没出现在保留集合里的旧行，就是这轮被删掉的时段，一并清掉。
      * [originalName] 用改动前的课名找旧行——课名可能也被改了。
+     *
+     * 三步在同一个事务里（见 `ScheduleDao.rewriteCourseGroup`），
+     * [onDone] 回调 `true` 才关页面。
      */
     fun saveCourseSlots(
         originalName: String,
         originalIds: List<Long?>,
         courses: List<Course>,
-        onDone: () -> Unit = {},
+        onDone: (Boolean) -> Unit = {},
     ) {
         if (courses.isEmpty()) return
-        viewModelScope.launch {
-            val base = courses.first()
-            val keptIds = originalIds.filterNotNull().toSet()
-            // 被删掉的时段：同名同学期、id 不在保留集合里的行。
-            repo.courses(base.semesterId).first()
-                .filter { it.name == originalName && it.id !in keptIds }
-                .forEach { repo.deleteCourse(it) }
-            courses.forEachIndexed { index, course ->
-                val id = originalIds.getOrNull(index)
-                if (id != null) {
-                    repo.updateCourse(course.copy(id = id))
-                } else {
-                    // 新时段：id 归零让 Room 自增，避免撞上已有行的主键。
-                    repo.addCourse(course.copy(id = 0))
-                }
-            }
-            onDone()
+        launchSave(onDone = onDone) {
+            repo.saveCourseSlots(originalName, originalIds, courses)
+            true
         }
     }
 
-    /** 删除整门课（含全部时段）；[onDone] 在落库完成后回调页面关闭。 */
-    fun deleteCourseEntirely(course: Course, onDone: () -> Unit = {}) {
-        viewModelScope.launch {
-            repo.courses(course.semesterId).first()
-                .filter { it.name == course.name }
-                .forEach { repo.deleteCourse(it) }
-            onDone()
+    /** 删除整门课（含全部时段），同一事务；[onDone] 回调 `true` 才关页面。 */
+    fun deleteCourseEntirely(course: Course, onDone: (Boolean) -> Unit = {}) {
+        launchSave(failureMessage = "删除失败，请重试", onDone = onDone) {
+            repo.deleteCourseGroup(course.semesterId, course.name)
+            true
         }
     }
 
     /** 保存「修改课程」的结果；成功后回调页面，让编辑页自己关掉。 */
-    fun updateCourse(course: Course, onDone: () -> Unit = {}) {
-        viewModelScope.launch {
+    fun updateCourse(course: Course, onDone: (Boolean) -> Unit = {}) {
+        launchSave(onDone = onDone) {
             repo.updateCourse(course)
-            onDone()
+            true
         }
     }
 
@@ -861,9 +897,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         /** 这次条件已经查过一轮（用来区分「还没查」和「查了但一间都没有」）。 */
         val queried: Boolean = false,
         val rooms: List<EmptyRoom> = emptyList(),
+        /** 这一轮结果的查询时刻；页面用它写「21:47 更新」。 */
+        val queriedAt: LocalDateTime? = null,
         /** 校区 / 楼栋清单：从查询页的 `<select>` 读，整个进程共用。 */
         val campuses: List<EmptyRoomOption> = emptyList(),
         val buildings: List<EmptyRoomOption> = emptyList(),
+        /** [buildings] 属于哪个校区；null 表示还是不带校区的那份全校清单。 */
+        val buildingsCampusId: String? = null,
+        /** 正在按校区读楼栋清单。 */
+        val optionsLoading: Boolean = false,
         /** 可显示的错误（会话失效也是这一条，提示里另挂了「去登录」）。 */
         val error: String? = null,
     )
@@ -874,6 +916,9 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     /** 两台并发查询会互相覆盖结果：上次还没回来就别再发第二次。 */
     private var emptyRoomJob: Job? = null
     private var emptyRoomOptionsJob: Job? = null
+    private var emptyRoomBuildingsJob: Job? = null
+    /** 每个校区只读一次楼栋，换回来不再走网络。 */
+    private val emptyRoomBuildingsCache = mutableMapOf<String, List<EmptyRoomOption>>()
 
     /**
      * 先把校区 / 楼栋清单读回来。
@@ -884,20 +929,89 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     fun loadEmptyRoomOptions(context: Context) {
         val state = _emptyRoomState.value
         if (emptyRoomOptionsJob?.isActive == true) return
-        // 校区与楼栋清单是全校一份（教务按校区渲染的那份并不按参数变），读到一次就够。
         if (state.campuses.isNotEmpty() && state.buildings.isNotEmpty()) return
         emptyRoomOptionsJob = viewModelScope.launch {
-            val options = withContext(Dispatchers.IO) {
-                runCatching {
+            _emptyRoomState.value = _emptyRoomState.value.copy(optionsLoading = true)
+            val options = try {
+                withContext(Dispatchers.IO) {
                     JwExamGradeSync.withSession(context) { session ->
                         JwEmptyRoomSync.fetchOptions(session)
                     }
-                }.getOrNull()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 会话失效要和成绩 / 考试页一样挂「去登录」：这页没有登录入口，
+                // 只写一句「没读到校区」的话，用户不知道该去哪儿补票。
+                if (e is JwSessionExpiredException) {
+                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
+                }
+                null
             }
             if (options != null) {
                 _emptyRoomState.value = _emptyRoomState.value.copy(
                     campuses = options.campuses,
+                    // 不带校区拿到的是全校楼栋，只用来给页面一个初始值；
+                    // 页面选定校区后会再用 loadEmptyRoomBuildings 换成该校区的那份。
                     buildings = options.buildings,
+                    buildingsCampusId = null,
+                    optionsLoading = false,
+                )
+            } else {
+                _emptyRoomState.value = _emptyRoomState.value.copy(optionsLoading = false)
+            }
+        }
+    }
+
+    /**
+     * 按校区读楼栋清单。
+     *
+     * 教务的楼栋下拉是跟着校区渲染的：不带 `xqh_id` 会拿到全校楼栋，
+     * 和校区拼在一起就会出现「这栋楼不在这个校区」。这里按校区取，取到就缓存。
+     */
+    fun loadEmptyRoomBuildings(context: Context, campusId: String) {
+        // 先停掉上一个校区的请求：它回来得晚会把当前校区的楼栋盖掉。
+        emptyRoomBuildingsJob?.cancel()
+        emptyRoomBuildingsCache[campusId]?.let { cached ->
+            _emptyRoomState.value = _emptyRoomState.value.copy(
+                buildings = cached,
+                buildingsCampusId = campusId,
+                optionsLoading = false,
+            )
+            return
+        }
+        _emptyRoomState.value = _emptyRoomState.value.copy(optionsLoading = true)
+        emptyRoomBuildingsJob = viewModelScope.launch {
+            val options = try {
+                withContext(Dispatchers.IO) {
+                    JwExamGradeSync.withSession(context) { session ->
+                        JwEmptyRoomSync.fetchOptions(session, campusId)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is JwSessionExpiredException) {
+                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
+                }
+                null
+            }
+            val current = _emptyRoomState.value
+            if (options != null) {
+                emptyRoomBuildingsCache[campusId] = options.buildings
+                _emptyRoomState.value = current.copy(
+                    campuses = if (options.campuses.isNotEmpty()) options.campuses else current.campuses,
+                    buildings = options.buildings,
+                    buildingsCampusId = campusId,
+                    optionsLoading = false,
+                )
+            } else {
+                // 读失败也标记成「这个校区试过了」：页面给一句「没有可查询的楼栋」，
+                // 比一直停在「正在读取」诚实；下次重新进页面缓存是空的，会再试一次。
+                _emptyRoomState.value = current.copy(
+                    buildings = emptyList(),
+                    buildingsCampusId = campusId,
+                    optionsLoading = false,
                 )
             }
         }
@@ -907,7 +1021,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 按条件查一次空教室。
      *
      * 条件变了就再查一次，上一次未完成的直接取消——这里没有「先来后到」的语义，
-     * 用户看的是最后一组条件的结果。
+     * 用户看的是最后一组条件的结果。发新查询时先把上一组 rooms 收掉：
+     * 否则改完条件到结果回来之间，页面会挂着上一组条件的房间。
      */
     fun queryEmptyRooms(
         context: Context,
@@ -926,6 +1041,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             _emptyRoomState.value = _emptyRoomState.value.copy(
                 loading = false,
                 queried = false,
+                rooms = emptyList(),
+                queriedAt = null,
                 error = "这张课表不是从教务导入的，查不了空教室",
             )
             return
@@ -936,23 +1053,24 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 loading = false,
                 queried = false,
                 rooms = emptyList(),
+                queriedAt = null,
                 error = null,
             )
             return
         }
         emptyRoomJob?.cancel()
-        _emptyRoomState.value = _emptyRoomState.value.copy(loading = true, error = null)
+        _emptyRoomState.value = _emptyRoomState.value.copy(
+            loading = true,
+            queried = false,
+            rooms = emptyList(),
+            queriedAt = null,
+            error = null,
+        )
         emptyRoomJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     JwExamGradeSync.withSession(context) { session ->
-                        val cached = _emptyRoomState.value
-                        val options = if (cached.buildings.isEmpty()) {
-                            runCatching { JwEmptyRoomSync.fetchOptions(session) }.getOrNull()
-                        } else {
-                            JwEmptyRoomSync.Options(cached.campuses, cached.buildings)
-                        }
-                        val rooms = JwEmptyRoomSync.query(
+                        JwEmptyRoomSync.query(
                             session = session,
                             context = context,
                             xnm = term.xnm,
@@ -962,17 +1080,16 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                             sections = sections,
                             buildingId = buildingId,
                         )
-                        options to rooms
                     }
                 }
             }
-            result.onSuccess { (options, rooms) ->
-                _emptyRoomState.value = EmptyRoomState(
+            result.onSuccess { rooms ->
+                _emptyRoomState.value = _emptyRoomState.value.copy(
                     loading = false,
                     queried = true,
                     rooms = rooms,
-                    campuses = options?.campuses.orEmpty(),
-                    buildings = options?.buildings.orEmpty(),
+                    queriedAt = LocalDateTime.now(),
+                    error = null,
                 )
             }.onFailure { error ->
                 // 取消不算失败：用户只是又改了一次条件，新的一轮已经在路上。
@@ -985,6 +1102,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     loading = false,
                     queried = true,
                     rooms = emptyList(),
+                    queriedAt = null,
                     error = if (expired) {
                         "登录状态已失效，请重新登录教务"
                     } else {

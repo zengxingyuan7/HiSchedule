@@ -73,8 +73,8 @@ class ScheduleRepository(
 
     /** 导入只覆盖当前学期，其他学期不受影响。 */
     suspend fun replaceCourses(semesterId: String, courses: List<Course>) {
-        dao.clearCourses(semesterId)
-        dao.upsertCourses(courses.map { it.copy(semesterId = semesterId).toEntity() })
+        // 清空 + 重写在同一个事务里（见 ScheduleDao.replaceCoursesFor）：中途失败不留空表。
+        dao.replaceCoursesFor(semesterId, courses.map { it.copy(semesterId = semesterId).toEntity() })
     }
 
     /**
@@ -87,11 +87,58 @@ class ScheduleRepository(
     suspend fun mergeCourses(semesterId: String, incoming: List<Course>): CourseMergePlan {
         val existing = dao.courses(semesterId).first().map(CourseEntity::toDomain)
         val plan = planCourseMerge(existing, incoming.map { it.copy(semesterId = semesterId) })
-        if (plan.deletes.isNotEmpty()) dao.deleteCourses(plan.deletes.map { it.toEntity() })
-        if (plan.updates.isNotEmpty()) dao.upsertCourses(plan.updates.map { it.toEntity() })
-        if (plan.inserts.isNotEmpty()) dao.upsertCourses(plan.inserts.map { it.toEntity() })
+        // 删 / 改 / 增三步一个事务：对账本身就是「一删一插」成对出现的，拆开写会留下半截。
+        dao.writeCourseChanges(
+            deletes = plan.deletes.map { it.toEntity() },
+            updates = plan.updates.map { it.toEntity() },
+            inserts = plan.inserts.map { it.toEntity() },
+        )
         return plan
     }
+
+    /**
+     * 新增一批时段（手动添课）：重复判断与落库都在一个事务里，连点保存不会写两遍。
+     * @return 实际插入的行数；0 表示这些时段本来就在课表里。
+     */
+    suspend fun addCourseSlots(semesterId: String, courses: List<Course>): Int =
+        dao.insertCoursesDeduped(
+            semesterId,
+            courses.map { it.copy(semesterId = semesterId).toEntity() },
+        )
+
+    /**
+     * 「修改课程」整组重写：[originalIds] 与 [courses] 一一对应，id 为空的按新增落库；
+     * 同名同学期里没出现在保留集合里的旧行一并清掉。删除、更新、插入同一事务。
+     */
+    suspend fun saveCourseSlots(
+        originalName: String,
+        originalIds: List<Long?>,
+        courses: List<Course>,
+    ) {
+        val base = courses.first()
+        val updates = mutableListOf<CourseEntity>()
+        val inserts = mutableListOf<CourseEntity>()
+        courses.forEachIndexed { index, course ->
+            val id = originalIds.getOrNull(index)
+            if (id != null) {
+                updates += course.copy(id = id).toEntity()
+            } else {
+                // 新时段：id 归零让 Room 自增，避免撞上已有行的主键。
+                inserts += course.copy(id = 0).toEntity()
+            }
+        }
+        dao.rewriteCourseGroup(
+            semesterId = base.semesterId,
+            originalName = originalName,
+            keptIds = originalIds.filterNotNull(),
+            updates = updates,
+            inserts = inserts,
+        )
+    }
+
+    /** 删整门课（同名全部时段），同一事务。 */
+    suspend fun deleteCourseGroup(semesterId: String, name: String) =
+        dao.deleteCourseGroup(semesterId, name)
 
     suspend fun addCourse(course: Course): Long = dao.insertCourse(course.toEntity())
 

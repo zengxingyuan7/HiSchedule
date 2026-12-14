@@ -226,6 +226,97 @@ interface ScheduleDao {
     @Delete
     suspend fun deleteCourses(courses: List<CourseEntity>)
 
+    /** 非 Flow 的一次性读：事务里「先读后写」用（Flow 在事务里拿不到固定快照）。 */
+    @Query("SELECT * FROM courses WHERE semesterId = :semesterId")
+    suspend fun coursesOnce(semesterId: String): List<CourseEntity>
+
+    /**
+     * 课表「一组行」的写入：删 / 改 / 增必须在同一个事务里。
+     *
+     * 分开调的危险不在于慢，而在于中途失败（进程被杀、OOM、磁盘满）会留下
+     * 「旧行删了、新行没插」的半张课表——用户看到的是课程凭空少了一半，
+     * 而且没有任何地方能补回。Room 的 `@Transaction` 让这三次要么全成、要么全不成。
+     */
+    @Transaction
+    suspend fun writeCourseChanges(
+        deletes: List<CourseEntity>,
+        updates: List<CourseEntity>,
+        inserts: List<CourseEntity>,
+    ) {
+        if (deletes.isNotEmpty()) deleteCourses(deletes)
+        if (updates.isNotEmpty()) upsertCourses(updates)
+        if (inserts.isNotEmpty()) upsertCourses(inserts)
+    }
+
+    /** 整学期覆盖（JSON 导入 / 重建课表）：清空与重写同一事务，不留空表。 */
+    @Transaction
+    suspend fun replaceCoursesFor(semesterId: String, courses: List<CourseEntity>) {
+        clearCourses(semesterId)
+        upsertCourses(courses)
+    }
+
+    /** 删整门课（同名全部时段）：读 + 删同一事务，避开并发下「读到旧快照又删一遍」。 */
+    @Transaction
+    suspend fun deleteCourseGroup(semesterId: String, name: String) {
+        val rows = coursesOnce(semesterId).filter { it.name == name }
+        if (rows.isNotEmpty()) deleteCourses(rows)
+    }
+
+    /**
+     * 新增一批时段：**先读后写放在同一个事务里**。
+     *
+     * 去重（同名 + 同星期 + 同节次 + 同周次）和「沿用同名课的颜色 / 性质」都要读现库，
+     * 分两次调的话，两个并发保存（连点保存、或保存与教务同步撞车）都会读到插入前那份快照，
+     * 于是同一门课被写两遍。事务里读写在 SQLite 上串行执行，第二次进来一定看得见第一次的结果。
+     *
+     * @return 真正插入的行数（因为重复被跳过的不算）。
+     */
+    @Transaction
+    suspend fun insertCoursesDeduped(semesterId: String, incoming: List<CourseEntity>): Int {
+        val existing = coursesOnce(semesterId)
+        var inserted = 0
+        incoming.forEach { candidate ->
+            val same = existing.filter { it.name == candidate.name }
+            val origin = same.firstOrNull()
+            val row = if (origin != null) {
+                candidate.copy(
+                    colorArgb = origin.colorArgb,
+                    nature = candidate.nature.ifBlank { origin.nature },
+                )
+            } else {
+                candidate
+            }
+            val duplicate = same.any {
+                it.dayOfWeek == row.dayOfWeek &&
+                    it.startPeriod == row.startPeriod &&
+                    it.endPeriod == row.endPeriod &&
+                    it.weeksExpr.trim() == row.weeksExpr.trim()
+            }
+            if (!duplicate) {
+                insertCourse(row)
+                inserted++
+            }
+        }
+        return inserted
+    }
+
+    /**
+     * 「修改课程」整组重写：同名课里没出现在保留集合中的旧行删掉，其余更新 / 新增。
+     * 三步同一事务——这是最容易写坏课表的一条路径（改一门课可能同时删两段、加一段）。
+     */
+    @Transaction
+    suspend fun rewriteCourseGroup(
+        semesterId: String,
+        originalName: String,
+        keptIds: List<Long>,
+        updates: List<CourseEntity>,
+        inserts: List<CourseEntity>,
+    ) {
+        val deletes = coursesOnce(semesterId)
+            .filter { it.name == originalName && it.id !in keptIds }
+        writeCourseChanges(deletes, updates, inserts)
+    }
+
     /** 删学期即可：courses 上的外键是 CASCADE，课程跟着一起走。 */
     @Query("DELETE FROM semesters WHERE id = :semesterId")
     suspend fun deleteSemester(semesterId: String)
