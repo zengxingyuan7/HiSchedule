@@ -74,6 +74,17 @@
 `IdleCell` · `WarningBg` / `WarningInk` · `DangerInk` · `TopScrim` · `CourseTones` / `DimmedCourseTone`
 
 `Accent`（浅 `#4A7CF0` / 深 `#8FB2FF`）**只有一个用途**：课表里「选中的周次」。
+
+**课程色的三件套按「尺寸」分工，别混用**（`CourseTone`）：
+
+- **小尺寸识别标记 → `ink`（深）**：卡片左缘的竖色带（`courseBarBand`）、清单行的色点、
+  进度条「已过」那一段。理由是对比度：`header` 是 pastel，压在白卡上只有约 1.4:1，
+  4dp 宽的一条几乎看不见；`ink` 是这门课自己的文字色（倒计时、`AppTag` 字、课表文字同色），
+  一眼就能把「这条颜色」和「这节课的文字」对起来。已结束退成 `DimmedCourseTone.ink`。
+- **大面积的柔和面 → `body` / `header`（浅）**：课表格子的底色（`body`）、格子顶部的横色带
+  （`header`）、`AppTag` 的底（`body`）。这里识别靠的是整块面积，横带只是「染色」；
+  换成 `ink` 会变成一列深色横杠，网格会吵。
+- **进度条轨道**保持 `header`：它是背景面，不是标记。
 别扩散到开关、按钮、选中态。
 
 **周次的选中态分两种画法**（`WeekPickStyle`，别再统一成一种）：
@@ -116,6 +127,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
 | `SettingsDivider` | 同上 | 组内发丝线，缩进由卡片下发 |
 | `FormRow` | `components/FormRow.kt` | 表单里的「标签 + 输入 / 选择」行 |
+| `courseBarBand` | `components/CourseBar.kt` | 白卡左缘的课程色带：中间贴边笔直、两端按比卡片圆角更平缓的弧被裁细到消失（今日页焦点卡、课程详情卡共用）。**调用方必须已按同一圆角裁切卡片**，否则弯尾会探出卡外；课表格子里的横色带不用它 |
 | `AppSwitch` | `components/AppSwitch.kt` | 唯一的开关 |
 | `SuggestList` | `design/SuggestList.kt` | **输入框获得焦点后在下方列候选**（账号簿）：点一行即选中，行尾 × 删除（两步确认） |
 

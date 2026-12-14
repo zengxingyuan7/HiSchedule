@@ -39,6 +39,10 @@ object Updater {
         val versionName: String,
         val notes: String,
         val downloadUrl: String?,
+        /** 发布时 GitHub 给的 `sha256:…`（有才校验，没有就只靠签名与包名比对）。 */
+        val apkSha256: String? = null,
+        /** 资产字节数，用来先拦「下到一半」的包。 */
+        val apkSize: Long? = null,
         val releasePageUrl: String,
         /** 发布时间（ISO 8601，如 2026-12-07T06:27:29Z）。只有更新日志页会用到。 */
         val publishedAt: String = "",
@@ -185,12 +189,20 @@ object Updater {
         val tag = json.optString("tag_name").removePrefix("v")
         val assets = json.optJSONArray("assets")
         var downloadUrl: String? = null
+        var apkSha256: String? = null
+        var apkSize: Long? = null
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name")
                 if (name.endsWith(".apk")) {
                     downloadUrl = asset.optString("browser_download_url")
+                    // GitHub 从 2023 起给每个资产算摘要（`sha256:<hex>`）。有就拿来校验，
+                    // 没有（老接口 / 镜像）留空，安装前还有签名比对那一道。
+                    apkSha256 = asset.optString("digest")
+                        .removePrefix("sha256:")
+                        .takeIf { it.length == 64 }?.lowercase()
+                    apkSize = asset.optLong("size").takeIf { it > 0 }
                     break
                 }
             }
@@ -200,6 +212,8 @@ object Updater {
             versionName = tag,
             notes = stripVersionHeading(json.optString("body").trim(), tag),
             downloadUrl = downloadUrl,
+            apkSha256 = apkSha256,
+            apkSize = apkSize,
             releasePageUrl = json.optString("html_url").ifEmpty { "$REPO_URL/releases" },
             publishedAt = json.optString("published_at"),
         )

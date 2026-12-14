@@ -2,6 +2,8 @@ package com.hischedule.app.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -12,6 +14,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /**
  * APK 应用内下载与安装。
@@ -27,6 +30,14 @@ object ApkInstaller {
     class DownloadCancelled : CancellationException("download cancelled")
 
     /**
+     * 下完了但「不是我们要的那个包」：大小 / 摘要 / 包名 / 签名对不上。
+     *
+     * 单独一个类型是为了让上层能说清原因——把校验失败混在「下载失败，请检查网络」里，
+     * 用户会一直重试同一个坏包。抛出时文件已经被删掉，不会留个半成品在缓存里。
+     */
+    class VerificationFailed(message: String) : IllegalStateException(message)
+
+    /**
      * 把 APK 下载到内部缓存目录并返回文件。开下前清掉旧版本残留，
      * [onProgress] 在 IO 线程回调（0..100），Compose 状态写入是线程安全的，直接赋值即可。
      * 协程取消时立刻中断并抛 [DownloadCancelled]，半截文件下次开下前会被清掉。
@@ -35,6 +46,8 @@ object ApkInstaller {
         context: Context,
         url: String,
         versionName: String,
+        expectedSha256: String? = null,
+        expectedSize: Long? = null,
         onProgress: (Int) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
@@ -72,11 +85,83 @@ object ApkInstaller {
                     }
                 }
             }
+            // 落盘之后再验：下载过程的长度比对只覆盖 content-length，代理截断、
+            // 中间人换包、CDN 缓存了旧版本这些都拦不住。
+            verify(context, target, expectedSha256, expectedSize)
             target
+        } catch (e: Throwable) {
+            // 半截 / 验不过的包一律不留：留着只会让下次「点击安装」装到一个坏文件。
+            target.delete()
+            throw e
         } finally {
             conn.disconnect()
         }
     }
+
+    /**
+     * 安装前自检四件事：大小、摘要（发布信息带才查）、包名、签名。
+     *
+     * 系统安装器本来就会拦「同包名不同签名」，但它的报错是一句笼统的「安装失败」，
+     * 用户看不出是包坏了还是手机不让装；而且它拦不住「同签名但内容被截断」这种。
+     * 自己先比对，失败时能说清楚，也不给系统安装器一次莫名其妙的机会。
+     */
+    private fun verify(
+        context: Context,
+        apk: File,
+        expectedSha256: String?,
+        expectedSize: Long?,
+    ) {
+        if (expectedSize != null && apk.length() != expectedSize) {
+            throw VerificationFailed("更新包不完整（大小对不上），请重新下载")
+        }
+        if (!expectedSha256.isNullOrBlank()) {
+            val actual = sha256(apk)
+            if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                throw VerificationFailed("更新包摘要对不上，已丢弃，请重新下载")
+            }
+        }
+        val pm = context.packageManager
+        val archive = pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            ?: throw VerificationFailed("下载到的不是可安装的 APK，请重新下载")
+        if (archive.packageName != context.packageName) {
+            throw VerificationFailed("下载到的不是本应用的更新包，已丢弃")
+        }
+        val ours = runCatching {
+            signerDigests(pm, pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES))
+        }.getOrDefault(emptySet())
+        val theirs = signerDigests(pm, archive)
+        // 读不到自己的签名（极少数 ROM）就不拦：系统安装器仍会拒绝不同签名的包。
+        if (ours.isNotEmpty() && theirs.isNotEmpty() && ours.intersect(theirs).isEmpty()) {
+            throw VerificationFailed("更新包签名与应用不一致，已丢弃")
+        }
+    }
+
+    /** 签名证书的 SHA-256 集合：多签 / 换过密钥时按「有交集即可」判断。 */
+    private fun signerDigests(pm: PackageManager, info: PackageInfo): Set<String> {
+        val signing = info.signingInfo ?: return emptySet()
+        val signers = if (signing.hasMultipleSigners()) {
+            signing.apkContentsSigners
+        } else {
+            signing.apkContentsSigners + signing.signingCertificateHistory
+        }
+        return signers.orEmpty()
+            .map { digest(it.toByteArray()) }
+            .toSet()
+    }
+
+    private fun sha256(file: File): String = file.inputStream().use { input ->
+        val md = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            md.update(buffer, 0, n)
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun digest(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     /** 未拿到「安装未知应用」授权时返回 false，先去授权页。 */
     fun canInstall(context: Context): Boolean =

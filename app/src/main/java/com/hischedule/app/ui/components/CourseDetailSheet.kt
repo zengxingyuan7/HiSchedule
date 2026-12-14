@@ -585,67 +585,6 @@ private fun DetailCardSurface(
 private val EditActionSize = 40.dp
 private val EditIconSize = 20.dp
 
-/** 课程色带宽度。 */
-private val BarWidth = 5.dp
-
-/**
- * 弯尾圆弧半径 = 卡片圆角半径 × 这个倍数。
- *
- * 必须是大于 1 的数：弧比卡片圆角平缓，色带才会越走越往外偏、被圆角裁细到消失。
- * 越接近 1，色带贴得越紧、弯得越久才消失；越大，越早离开卡片、尾巴越短。
- */
-private const val BAR_TAIL_RADIUS_SCALE = 1.35f
-
-/** 弯尾扫过的角度：画到整条完全越出卡片为止，多画的部分反正会被裁掉。 */
-private const val BAR_TAIL_SWEEP = 80f
-
-/**
- * 左侧课程色带的**填充面积**（不是中心线）：中间贴左边缘笔直走，上下两端各接一段半径更大的弧。
- *
- * 整条色带是一笔连续的路径，两处衔接点切线连续，所以不会出现断口、台阶或粗细突变。
- * 用 [android.graphics.Paint.getFillPath] 把描边换算成实心轮廓，好让它能和卡片轮廓做布尔运算——
- * 白底要减掉这块面积，边界像素里才不会混进白色。
- */
-private fun courseBarArea(density: Density, size: Size, cornerRadius: Float): Path {
-    // 宽度取整像素：5dp 在某些密度下是 17.5px，内缘正好压在半个像素上，
-    // 抗锯齿会把那条边抹成一条淡色细线（看着像白边）。取整后边缘就干净了。
-    val barWidth = with(density) { BarWidth.toPx().roundToInt().toFloat() }
-    val r = cornerRadius
-    // 外缘往卡片外多探 1px：边界完全交给卡片裁切，色带自己的抗锯齿不参与。
-    val outerEdge = -1f
-    val centerX = outerEdge + barWidth / 2f
-    // 弯尾半径比圆角大：圆心与直段相切于 (centerX, r)，往右偏一个弯尾半径。
-    val tailRadius = r * BAR_TAIL_RADIUS_SCALE
-    val ovalSize = Size(tailRadius * 2f, tailRadius * 2f)
-
-    val centerline = Path()
-    // 上弯尾：从弧尾倒着画回直段起点 (centerX, r)，接上直段。
-    centerline.arcTo(
-        Rect(Offset(centerX, r - tailRadius), ovalSize),
-        180f + BAR_TAIL_SWEEP,
-        -BAR_TAIL_SWEEP,
-        true,
-    )
-    // 直段：贴左边缘，从上圆角起点走到下圆角起点。
-    centerline.lineTo(centerX, size.height - r)
-    // 下弯尾：往下拐出去。
-    centerline.arcTo(
-        Rect(Offset(centerX, size.height - r - tailRadius), ovalSize),
-        180f,
-        -BAR_TAIL_SWEEP,
-        false,
-    )
-
-    // 描边 → 实心轮廓，和 Compose 的 drawPath(Stroke) 是同一套光栅规则。
-    val area = android.graphics.Path()
-    android.graphics.Paint().apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeWidth = barWidth
-        strokeJoin = android.graphics.Paint.Join.ROUND
-    }.getFillPath(centerline.asAndroidPath(), area)
-    return area.asComposePath()
-}
-
 /** 星期节次：一节写「第3节」，连堂写「第3-4节」。 */
 private fun periodText(course: Course): String =
     if (course.startPeriod == course.endPeriod) {
