@@ -69,6 +69,8 @@ import kotlinx.coroutines.flow.collectLatest
  *        底栏是浮层，内容底部留白要自己把底栏高度算进去。
  * @param spacing 相邻两块内容之间的固定间距，等价于 `Arrangement.spacedBy`。
  * @param bottomBar 钉在屏幕底部的行动区（如 [GlassDockSlot] 包一颗 [GlassDock]），浮在内容之上。
+ * @param scrollState 这一页的滚动状态。默认在内部新建，只有「顶栏要读滚动位置」的页面
+ *        才需要从外面传进来（例如「我的」页标题要跟着反白，见 [PageTopScrim]）。
  */
 @Composable
 fun ScrollPage(
@@ -78,9 +80,9 @@ fun ScrollPage(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     spacing: Dp = 0.dp,
     bottomBar: (@Composable () -> Unit)? = null,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scrollState = rememberScrollState()
     // 顶栏自己带 statusBarsPadding（见 PageTopBar），所以这里只补状态栏这一截，
     // 就能算出「内容静止时应该从哪开始」。
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

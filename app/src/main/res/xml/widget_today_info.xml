@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面挂件「今日」的声明。
+
+  尺寸给的是「几乘几格」而不是像素：Android 12+ 的 launcher 自己按网格换算，
+  targetCell* 决定用户拖出来时默认多大，minResize* 决定能缩到多小。
+
+  最小高度 70dp：挂件在 116dp 以下（连一行课块都放不下）才退化成一行紧凑态，
+  常见的 4x2 尺寸走正常网格，能同时显示两节课以上。
+
+  minWidth 350dp：对齐本机 ColorOS 官方 4×2 组件的声明宽度（dumpsys 读到 350dp）。
+  国产 ROM 常忽略 targetCellWidth，只按 minWidth 换算占几格——250dp 只够 3 格、
+  320dp 仍比官方窄一截。350dp 才占满一整行。minResizeWidth 保持 180dp 允许往回缩。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_today_description"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:minHeight="70dp"
+    android:minResizeHeight="70dp"
+    android:minResizeWidth="180dp"
+    android:minWidth="350dp"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="4"
+    android:widgetCategory="home_screen" />

@@ -37,6 +37,8 @@ class SettingsDataStore(private val context: Context) {
         val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
         val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
         val DEFAULT_SEMESTER_CREATED = booleanPreferencesKey("default_semester_created")
+        /** 最近一次导出完整备份的日期（`2026-12-14`），只用于「数据」卡右侧那行灰字。 */
+        val LAST_BACKUP_AT = stringPreferencesKey("last_backup_at")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -136,6 +138,44 @@ class SettingsDataStore(private val context: Context) {
         prefs[Keys.PERIODS] = encodePeriods(
             current.map { if (it.period == period) PeriodTime(period, start, end) else it }
         )
+    }
+
+    /** 最近一次完整备份的日期（`2026-12-14`）；没导过就是 null。 */
+    val lastBackupAt: Flow<String?> = context.dataStore.data.map { it[Keys.LAST_BACKUP_AT] }
+
+    suspend fun setLastBackupAt(date: String) = context.dataStore.edit {
+        it[Keys.LAST_BACKUP_AT] = date
+    }
+
+    /**
+     * 恢复备份里的设置：**一次 `edit {}` 写全**。
+     *
+     * 不能沿用上面那十来个 setter 逐个调：每个 setter 都是一次独立事务，中途失败或
+     * 被进程杀掉会留下「提醒开关是新值、作息还是旧值」的混合状态，而用户看到的是
+     * 「恢复完了，但东西不对」。一次写完要么全生效要么全不生效。
+     *
+     * [UserSettings.defaultSemesterCreated] 会在 [restore] 里被强制写 true：
+     * 备份里可能是「零张课表」的状态，写 false 会让 App 下次启动自动建一张默认学期。
+     */
+    suspend fun restore(settings: UserSettings) = context.dataStore.edit { prefs ->
+        val selected = settings.selectedSemesterId
+        if (selected == null) prefs.remove(Keys.SEMESTER) else prefs[Keys.SEMESTER] = selected
+        val template = settings.activeTemplateId
+        if (template == null) prefs.remove(Keys.ACTIVE_TEMPLATE) else prefs[Keys.ACTIVE_TEMPLATE] = template
+
+        prefs[Keys.NOTIFY] = settings.notificationsEnabled
+        prefs[Keys.CLASS_REMINDER_MINUTES] = settings.classReminderMinutes.coerceIn(1, 60)
+        prefs[Keys.DAILY_REMINDER] = settings.dailyReminderEnabled
+        prefs[Keys.DAILY_TIME] = settings.dailyReminderTime.format(TIME_KEY_FORMAT)
+        prefs[Keys.PERIODS] = encodePeriods(settings.periodTimes)
+        prefs[Keys.LAST_WEEK] = settings.lastViewedWeek.coerceAtLeast(1)
+        prefs[Keys.SHOW_OTHER_WEEK_COURSES] = settings.showOtherWeekCourses
+        prefs[Keys.AUTO_CHECK_UPDATE] = settings.autoCheckUpdate
+        prefs[Keys.RELEASE_CHANNEL] = settings.releaseChannel.name
+        // 恢复完就算「学期这事已经落定」：哪怕备份里一张课表都没有，也不要再自动建。
+        prefs[Keys.DEFAULT_SEMESTER_CREATED] = true
+        // 旧版「正在看」键已废：留着一个指向备份里学期 id 的值没有意义。
+        prefs.remove(Keys.LEGACY_BROWSING)
     }
 
     private fun encodePeriods(list: List<PeriodTime>): String = list.joinToString(";") {

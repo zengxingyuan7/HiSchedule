@@ -238,6 +238,31 @@ object AppIcons {
         )
     }
 
+    /**
+     * 把东西交出去（完整备份「导出」）。
+     *
+     * 与 [Download] 是一对：箭头朝上 = 送出去，朝下 = 收进来。两者都带底座，
+     * 一眼能认出是「文件」而不是「云」。
+     */
+    val Upload: ImageVector by lazy {
+        strokeIcon(
+            "upload",
+            "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2",
+            "M7 9l5 -5l5 5",
+            "M12 4l0 12",
+        )
+    }
+
+    /** 从一份文件恢复（「从备份恢复」）。循环箭头 = 回到之前的状态，别拿 [Refresh] 顶替。 */
+    val Restore: ImageVector by lazy {
+        strokeIcon(
+            "restore",
+            "M3.06 13a9 9 0 1 0 .49 -4.4",
+            "M3 4.05v4.95h4.95",
+            "M12 7.5v4.75h4",
+        )
+    }
+
     val Refresh: ImageVector by lazy {
         strokeIcon(
             "refresh",

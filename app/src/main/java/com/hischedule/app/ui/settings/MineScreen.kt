@@ -1,7 +1,15 @@
 package com.hischedule.app.ui.settings
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -12,13 +20,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.components.PageTopScrim
+import com.hischedule.app.ui.components.ScrimTail
 import com.hischedule.app.ui.components.ScrollPage
-import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.components.rememberTopBarInk
+import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsNavRow
@@ -45,11 +57,14 @@ fun MineScreen(
     onOpenNotifications: () -> Unit = {},
     onOpenTimetable: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onRestoreBackup: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
     // 这一页的课表信息跟着「当前课表」走：上面三行（课表管理、开学日期、教学周数）
     // 显示的就是用户选中的那张，改也改在那张上。
     val semester = vm.selectedSemester.collectAsState().value
+    val lastBackupAt = vm.lastBackupAt.collectAsState().value
 
     // 通知入口右侧摘要：哪些提醒开着就显示哪几项；全关时右侧留空——
     // 原来写一句灰字「已关闭」，看着像又一条状态，其实是把「没有」也摆出来。
@@ -71,24 +86,45 @@ fun MineScreen(
         Unit
     }
 
-    // 顶上留一句「我的」大标题：列表原来紧贴状态栏，手指要够到最边缘才好点，
-    // 现在标题把列表整体下推，同时页面也有了层级。
+    // 「我的」标题固定在顶栏，和课表页「第 X 周」同一套行为：内容往上滑到自己下面时
+    // 顶上压一层灰幕、字反白，滑回去再退掉。这一页卡片是白的，白色标题压在白卡上
+    // 等于消失，所以反白必须连着灰幕一起出现（只反白不加灰是上一轮的错法）。
     //
-    // 这一页没有固定顶栏（标题本身就是页面开头），所以只借 ScrollPage 的滚动与顶栏模糊：
-    // 往上拖时标题和卡片会滑进状态栏，那一截被糊开，底下的内容原样透上来。
+    // 滚动状态要从外面建：顶栏读它才能知道「内容有没有滑到字底下」（见 PageTopScrim）。
+    val scrollState = rememberScrollState()
+    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 灰幕高度 = 状态栏 + 标题行 + 渐隐段：少了渐隐段，下沿会露出一条硬边。
+    val scrimHeight = statusBarHeight + MineTitleHeight + ScrimTail
+
     ScrollPage(
-        contentPadding = PaddingValues(top = 10.dp, bottom = 112.dp),
+        scrollState = scrollState,
+        topBarHeight = MineTitleHeight,
+        contentPadding = PaddingValues(top = AppSpacing.Sm, bottom = 112.dp),
         spacing = SettingsStyle.CardGap,
+        topBar = {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // 灰幕自己就是这条顶栏的一部分：它比标题行高（多出的那段盖住内容），
+                // 但 ScrollPage 只按 topBarHeight 把内容推开，所以灰幕正好压在首卡上沿。
+                PageTopScrim(scrollState = scrollState, height = scrimHeight)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(MineTitleHeight),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = "我的",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        // 没滚时是正常墨色，滑进内容后翻白（深色页不翻，见 rememberTopBarInk）。
+                        color = rememberTopBarInk(scrollState),
+                        modifier = Modifier.padding(start = AppSpacing.Xl),
+                    )
+                }
+            }
+        },
     ) {
-        Text(
-            text = "我的",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            // 显式绑语义前景色：默认的 LocalContentColor 在这一带可能被上层
-            // Surface 固定成浅色模式的黑，切深色后这两个字就留着黑字不跟着变。
-            color = TextPrimary,
-            modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 8.dp),
-        )
 
         // 课表与它的几个参数：决定「今天第几周、上哪些课」的一组，放在第一块。
         SettingsCard {
@@ -160,6 +196,25 @@ fun MineScreen(
             )
         }
 
+        // 数据：整库搬家用。放在「课程提醒」与「关于」之间——它比设置项重，
+        // 但又不属于「关于这个 App」的自我描述。
+        SettingsCard {
+            SettingsNavRow(
+                // 箭头朝上 = 把数据交出去；与下面「收回来」的循环箭头成对。
+                icon = AppIcons.Upload,
+                title = "导出备份",
+                // 只显示日期：备份是「某一天的全部数据」，写到分钟反而像定时任务。
+                value = lastBackupAt?.let(::formatBackupDate),
+                onClick = onExportBackup,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = AppIcons.Restore,
+                title = "从备份恢复",
+                onClick = onRestoreBackup,
+            )
+        }
+
         SettingsCard {
             SettingsNavRow(
                 icon = AppIcons.InfoCircle,
@@ -168,4 +223,20 @@ fun MineScreen(
             )
         }
     }
+}
+
+/**
+ * 标题行高度（不含状态栏）：22sp 大标题 + 上下各一点余量。
+ *
+ * 和课表页顶栏的 64dp 不是一个数——那边标题下面还有一行学期名，这里是单行标题。
+ */
+private val MineTitleHeight = 52.dp
+
+/** `2026-12-14` → `2026年12月14日`：右侧灰字不暴露 ISO 的横杠写法。 */
+private fun formatBackupDate(raw: String): String? {
+    val parts = raw.split("-")
+    if (parts.size != 3) return null
+    val month = parts[1].toIntOrNull() ?: return null
+    val day = parts[2].toIntOrNull() ?: return null
+    return "${parts[0]}年${month}月${day}日"
 }
