@@ -73,12 +73,26 @@ object ChevronStyle {
 enum class ChevronDirection { Left, Right, Down, Up }
 
 /**
+ * 折角的粗细档位——**跟着它身边的字走**，不是跟着「折角」这个符号走。
+ *
+ * - [Fold]：行尾折角、下拉、展开/收起。身边是 13~14sp 正文或浅灰的值，1.5 线正好。
+ * - [Title]：和粗体标题排在同一行（本周页顶栏「第 X 周 ⌄」）。身边是 24sp Bold 和
+ *   2dp 圆钮，1.5 线渲染出来只有 1.25dp，细得像一根发丝，一行里出现两种粗细；
+ *   这一档用 2dp 线（同主图标），渲染后约 1.67dp，和右边的圆钮落在同一档。
+ *
+ * 别为了「看起来更精致」到处往 [Title] 升——除了标题行，其它地方的折角都该是细的。
+ */
+enum class ChevronWeight { Fold, Title }
+
+/**
  * 统一的尖括号：`>` `<` `v` `^` 只有这一个入口。
  *
  * 只画符号本身，不带点击区域——需要点击时由调用方在外面套 Box / clickable，
  * 这样符号尺寸和点击热区分得开（比如返回键是 40dp 圆钮，里面放 30dp 的符号）。
  *
  * @param tint 不传时跟随 [LocalContentColor]，和所在文字同色。
+ * @param weight 线宽档位，默认 [ChevronWeight.Fold]（细的那档）；只有和粗体标题同行的
+ *   折角才传 [ChevronWeight.Title]。
  */
 @Composable
 fun Chevron(
@@ -86,6 +100,7 @@ fun Chevron(
     modifier: Modifier = Modifier,
     size: Dp = ChevronStyle.Size,
     tint: Color = Color.Unspecified,
+    weight: ChevronWeight = ChevronWeight.Fold,
     contentDescription: String? = null,
 ) {
     val color = if (tint == Color.Unspecified) LocalContentColor.current else tint
@@ -112,10 +127,14 @@ fun Chevron(
     ) {
         Icon(
             imageVector = when (arrow) {
-                ChevronDirection.Left -> AppIcons.ChevronLeft
-                ChevronDirection.Right -> AppIcons.ChevronRight
-                ChevronDirection.Down -> AppIcons.ChevronDown
-                ChevronDirection.Up -> AppIcons.ChevronUp
+                ChevronDirection.Left ->
+                    if (weight == ChevronWeight.Title) AppIcons.ChevronLeftTitle else AppIcons.ChevronLeft
+                ChevronDirection.Right ->
+                    if (weight == ChevronWeight.Title) AppIcons.ChevronRightTitle else AppIcons.ChevronRight
+                ChevronDirection.Down ->
+                    if (weight == ChevronWeight.Title) AppIcons.ChevronDownTitle else AppIcons.ChevronDown
+                ChevronDirection.Up ->
+                    if (weight == ChevronWeight.Title) AppIcons.ChevronUpTitle else AppIcons.ChevronUp
             },
             contentDescription = null,
             tint = color,

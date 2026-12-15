@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -139,10 +140,12 @@ import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronDirection
+import com.hischedule.app.ui.components.ChevronWeight
 import com.hischedule.app.ui.components.CourseDetailSheet
 import com.hischedule.app.ui.components.EmptyScheduleHint
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.components.LiquidActionButton
+import com.hischedule.app.ui.components.LocalGlassSamplingBackdrop
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PopupMenuItem
 import com.hischedule.app.ui.components.RoundButtonIconSize
@@ -784,6 +787,13 @@ fun WeekScreen(
         containerColor = AppSurface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
+            // 顶栏里的玻璃圆钮**真采样**下面那层课表：它们不在 topBlurBackdrop 的录制范围里
+            // （那层只录 weight(1f) 的课表视口），所以采自己不会形成自引用 ——
+            // 顶部模糊带一直是这么采的。没滚起来时那层是空的，退回空采样
+            // （那种情况下顶栏背后也只有页面底色，看不出差别）。
+            CompositionLocalProvider(
+                LocalGlassSamplingBackdrop provides if (topBlurAttached) topBlurBackdrop else null,
+            ) {
             // app 自绘顶栏：左上角「第 X 周 ▾」切周，右侧两颗圆钮 ——
             // 「更多」在左、「+」导入在右。透明底，不再用 Material TopAppBar。
             Row(
@@ -893,6 +903,7 @@ fun WeekScreen(
                         )
                     }
                 }
+            }
             }
         },
     ) { _ ->
@@ -1298,6 +1309,10 @@ private fun WeekTitle(
                     // （20dp / 1.5dp 线）：以前这里是 20dp 的实心倒三角，色块面积比字还重。
                     // 跟文字同色，滚进课表反白时一起变白；面板开着时翻上去 180°，
                     // 和添加课程页那些「展开/收起」的折角是同一个动作。
+                    //
+                    // 这一处用**粗一档**（[ChevronWeight.Title]，2dp 线）：它和 24sp Bold 的
+                    // 周数、右边两颗 2dp 圆钮排在同一行，1.5 线渲染出来只有 1.25dp，
+                    // 一行里两三种粗细并存，细的那根像掉队的发丝（用户反馈「粗细不统一」）。
                     val turned by animateFloatAsState(
                         targetValue = if (pickerOpen()) 180f else 0f,
                         animationSpec = tween(
@@ -1309,6 +1324,7 @@ private fun WeekTitle(
                     Chevron(
                         direction = ChevronDirection.Down,
                         tint = titleColor,
+                        weight = ChevronWeight.Title,
                         contentDescription = "选择周次",
                         modifier = Modifier
                             .padding(start = 2.dp)

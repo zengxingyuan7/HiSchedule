@@ -69,8 +69,6 @@ import com.hischedule.app.ui.design.FlatIconAction
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.CourseTones
-import com.hischedule.app.ui.theme.DimmedCourseTone
-import com.hischedule.app.ui.theme.InteractionFill
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -87,12 +85,13 @@ import java.time.format.DateTimeFormatter
 /**
  * 今日页：只讲今天，一眼看到「现在上到哪」。
  *
- * 页面三层：页头一块（问候 · 日期 · 三个入口）→ 焦点大卡（今天最该关注的那一节课，
+ * 页面三层：页头一块（日期 · 周次 · 还剩几节 · 三个入口）→ 焦点大卡（今天最该关注的那一节课，
  * 所有信息逐行铺开）→ 其余课的紧凑清单。
  *
  * 之前的版本把一天所有课压在一条时间轴上，一行里同时塞时间、课名、节次、地点、倒计时，
  * 结果地点被省略号吞掉、信息挤成一小坨。现在把「当前这一节」单独提出来做大卡：
- * 它是今天唯一值得放大读的课，其余课只要能扫到时间地点就够。
+ * 它是今天唯一值得放大读的课，其余课只要能扫到时间地点就够。已上完的课不再画——
+ * 全上完时收尾卡一句「今天的课都上完了」就够，清单只列还没上的。
  *
  * 课表口径和课前提醒一致（`reminderSemester`）：选中的那张今天在学期范围内就用它，
  * 否则用今天真正在上的那张；两者都没有才退回用户选中的那张。
@@ -121,10 +120,10 @@ fun TodayScreen(
     // 课程数据源必须和 semester 的**来源**一一对应，不能按「两张表是不是同一张」选：
     //
     // 冷启动时 semesters 先到、selectedSemesterId 晚一拍。老写法在 id 到达前走
-    // reminderCourses（读到课 → 数据头「已上 N 节」进度行出现），id 到达后 selectedSemester
+    // reminderCourses（读到课 → 页头「还剩 N 节」出现），id 到达后 selectedSemester
     // 变成同一张表、判断翻成 true → 数据源切到 selectedCourses，而它此刻还停在 stateIn
-    // 的初值 emptyList() → courseCount 归零 → 进度行消失；等那路读完又出现。用户看到的就是
-    // 进度行一会出现一会消失。
+    // 的初值 emptyList() → 节数归零 → 那行消失；等那路读完又出现。用户看到的就是
+    // 那行字一会出现一会消失。
     //
     // 改成直接看 reminderSemester：它非空时 semester 就是它、课程自然取 reminderCourses；
     // 它为空时 semester 退到 selectedSemester、课程取 selectedCourses。数据源全程不换，
@@ -161,8 +160,11 @@ fun TodayScreen(
         exams.filter { it.date == today }
             .sortedWith(compareBy(nullsFirst()) { it.start })
     }
-    // 页头要报的三个数：今天几节、已上几节、还剩几节（进行中的那节算「还剩」）。
-    val doneCount = slots.count { it.state == SlotState.PAST }
+    // 还没上完的课（进行中 + 即将开始）才是这一页要列的内容；已结束的不再画——
+    // 原来把过去的课留在清单里，页面越到晚上越长，还得靠灰色解释它们不重要。
+    val liveSlots = slots.filter { it.state != SlotState.PAST }
+    // 「还剩几节」按还没上完的算，进行中的那节也算还剩，和「已上完」严格分开。
+    val remainingCount = liveSlots.size
     // 今天没课时补一句「下一节课在哪天几点」：空着的页面最该回答的就是「下次什么时候来」。
     val nextCourse = remember(semester, courses, settings.periodTimes, today) {
         nextCourseAfter(semester, courses, settings.periodTimes, today)
@@ -176,29 +178,51 @@ fun TodayScreen(
             bottom = navBar + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + AppSpacing.Xl,
         ),
     ) {
-        // 顶部是这一页的「数据头」：日期 + 周次 + 今天过到哪了 + 三个入口。
+        // 顶部是这一页的「数据头」：日期 + 周次 + 三个入口。还剩几节挪到页头下方单独一行。
         TodayHeaderModule(
             today = today,
             semester = semester,
             week = semester?.let { currentTeachingWeek(it, today) },
             courseCount = slots.size,
-            doneCount = doneCount,
             examCount = todayExams.size,
-            nextCourse = nextCourse,
             onOpenEmptyRooms = onOpenEmptyRooms,
             onOpenExams = onOpenExams,
             onOpenGrades = onOpenGrades,
         )
+
+        // 课程区上方那行概要：有课报「还剩几节」，今天没课报「下一节课何时」。
+        // 全上完时不报「还剩 0 节」——下面那张收尾卡已经说了「今天的课都上完了」。
+        if (semester != null && liveSlots.isNotEmpty()) {
+            Spacer(Modifier.height(AppSpacing.Sm))
+            Text(
+                text = "今天还剩 $remainingCount 节",
+                fontSize = AppType.Footnote,
+                color = TextSecondary,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
+            )
+        } else if (semester != null && slots.isEmpty() && nextCourse != null) {
+            Spacer(Modifier.height(AppSpacing.Sm))
+            Text(
+                text = buildString {
+                    append(nextCourse.dayLabel)
+                    append("第一节")
+                    if (nextCourse.time != null) append(" ${nextCourse.time}")
+                    append("  ·  ${nextCourse.name}")
+                },
+                fontSize = AppType.Footnote,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
+            )
+        }
 
         todayExams.forEach { exam ->
             Spacer(Modifier.height(AppSpacing.Md))
             TodayExamCard(exam = exam, now = now, onClick = onOpenExams)
         }
 
-        // 已经上完的课不再画：这一页回答的是「现在这节、接下来还有什么」，
-        // 把过去的课留在清单里只会让页面越到晚上越长，还得靠灰色去解释它们不重要。
-        // 计数不丢——数据头的「已上 N 节」和那条进度条仍然按全部课时算。
-        val liveSlots = slots.filter { it.state != SlotState.PAST }
         if (liveSlots.isEmpty()) {
             Spacer(Modifier.height(AppSpacing.Md))
             // 空态继续用与本周页同款的那张卡：这是「确实没有课」，不是这一页的另一种版式。
@@ -280,24 +304,24 @@ fun TodayScreen(
 }
 
 /**
- * 顶部模块：这一页的**数据头**——日期、周次、今天过到哪了、三个入口，直接落在页面底色上。
+ * 顶部模块：这一页的**数据头**——日期、周次、三个入口，直接落在页面底色上。
  *
  * 为什么不是问候语：原来最显眼那行字是「下午好」，信息量约等于零（用户自己知道是下午），
  * 却把真正的数据挤进 12sp 的同一行里，得逐字读完才知道有几个信息。现在那一行的位置
- * 给日期，第二行给周次与考试，第三行是「已上 N 节 ── 还剩 M 节」加一条 2dp 进度——
- * 存在感来自结构，不靠字号（课名仍然是全页唯一的 22sp）。
+ * 给日期，第二行给周次与考试，课名仍然是全页唯一的 22sp。
  *
- * 三条规矩：
+ * 两条规矩：
  * - **不套白卡**：这页只有焦点大卡和清单两张卡；页头再包一层，三张卡同色同圆角、体量相近，
  *   页面就没有主角了。抬头也不是「一块可以点的内容」。
- * - **数据成对出现**：已上 / 还剩夹着一条进度条，一眼看出今天走到哪；只有一个数字时
- *   读者还得自己算「总共几节」。
  * - **入口从左往右排、每格定宽**（[ShortcutCellWidth]）：图标落在格子正中，名字长短不会把
  *   别的按钮推走；加第四个功能就接着往后放，前三个的位置一个像素都不动
  *   （早先按 `weight(1f)` 等分整行，三格被摊到屏幕两端）。入口由 [TodayShortcut] 驱动，
  *   顺序就是列表顺序。
  *
- * 今天没课时不画空进度条，改成「下一节课在哪天几点」——空页面最该回答的就是「下次什么时候来」。
+ * 「还剩几节 / 下一节课何时」不放在这里——那是课程区的概要，由调用方画在页头下方、
+ * 焦点卡上方，跟页头只隔一档距离。原来塞在页头里当第三行，配一条 2dp 进度条，
+ * 和焦点卡那条进行中进度撞成两条，反而把这一页最主要的「现在这节」压小了。
+ *
  * 还没有课表时不摆入口，只留日期：没有课表，考试 / 成绩 / 空教室点进去都没内容。
  */
 @Composable
@@ -306,9 +330,7 @@ private fun TodayHeaderModule(
     semester: Semester?,
     week: Int?,
     courseCount: Int,
-    doneCount: Int,
     examCount: Int,
-    nextCourse: NextCourse?,
     onOpenEmptyRooms: () -> Unit,
     onOpenExams: () -> Unit,
     onOpenGrades: () -> Unit,
@@ -319,15 +341,14 @@ private fun TodayHeaderModule(
         TodayShortcut(AppIcons.ClipboardCheck, "考试", onOpenExams),
         TodayShortcut(AppIcons.ChartColumn, "成绩", onOpenGrades),
     )
-    val remainingCount = (courseCount - doneCount).coerceAtLeast(0)
     // 第二行：星期 + 今天的考试场次 + 学期进度。日期本身在第一行已经写过了，这里不重复。
     val subtitle = buildString {
         append(WeekdayLabels[today.dayOfWeek.value - 1])
         if (examCount > 0) {
             append("  ·  今天 $examCount 场考试")
         }
-        if (week != null && semester != null) {
-            append("  ·  第 $week 周 / 共 ${semester.totalWeeks} 周")
+        if (week != null) {
+            append("  ·  第 $week 周")
         }
         if (semester != null && courseCount == 0) {
             append("  ·  今天没课")
@@ -360,55 +381,6 @@ private fun TodayHeaderModule(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (semester != null && courseCount > 0) {
-            Spacer(Modifier.height(AppSpacing.Sm))
-            // 已上 / 还剩夹着一条进度：数字管「还有几节」，形状管「过到哪了」。
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "已上 $doneCount 节",
-                    fontSize = AppType.Footnote,
-                    fontWeight = FontWeight.Medium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Spacer(Modifier.width(AppSpacing.Sm))
-                ThinProgress(
-                    progress = doneCount.toFloat() / courseCount.toFloat(),
-                    track = InteractionFill,
-                    fill = TextPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(AppSpacing.Sm))
-                Text(
-                    text = "还剩 $remainingCount 节",
-                    fontSize = AppType.Footnote,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        } else if (semester != null && nextCourse != null) {
-            // 今天没课：把「下一节课」写出来，比一行「今天没课」有用得多。
-            Spacer(Modifier.height(AppSpacing.Sm))
-            Text(
-                text = buildString {
-                    append(nextCourse.dayLabel)
-                    append("第一节")
-                    if (nextCourse.time != null) {
-                        append(" ${nextCourse.time}")
-                    }
-                    append("  ·  ${nextCourse.name}")
-                },
-                fontSize = AppType.Footnote,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
         if (semester != null) {
             Spacer(Modifier.height(AppSpacing.Sm))
             // 入口从左往右一件件排，**不等分整行**（见上面的说明）。
@@ -572,11 +544,13 @@ private fun TodaySlot.progressAt(now: LocalDateTime): Float? {
 }
 
 /**
- * 2dp 圆头进度条。两处共用：焦点大卡（课程色：轨道 `header`、已过 `ink`）和
- * 页头数据头（中性色：轨道 `InteractionFill`、已过 `TextPrimary`）。
+ * 2dp 圆头进度条，只用在焦点大卡：正在上的那节课走到哪了（轨道 `header`、已过 `ink`）。
+ *
+ * 原来页头数据头也有一条（「已上 / 还剩」夹着），和这里这条进行中进度同屏出现、
+ * 一屏两条，把「现在这节」压小了；页头那条已删，此组件只此一处。
  *
  * 不用 LinearProgressIndicator：Material 那条自带 4dp 高、圆角和高亮过渡，
- * 在这两处都太"重"，而且它的颜色参数走 M3 主题，和课程色对不上。
+ * 在这里太"重"，而且它的颜色参数走 M3 主题，和课程色对不上。
  */
 @Composable
 private fun ThinProgress(
@@ -694,13 +668,20 @@ private fun examTodayMeta(exam: Exam): String {
 }
 
 /**
- * 其余课：一张紧凑清单，一行一节——行首一个课程色点 + 课名/节次地点 + 右侧时间。
+ * 其余课：一张紧凑清单，一行一节——行首一条课程短色条 + 时间列 + 课名/节次地点。
  *
- * 色点只给「还没上 / 已上完」的课：这一列是「后面还有什么」，点是最轻的识别标记，
- * 一列色带反而抢戏（色带留给当前那节课的大卡）。清单是只读的——点一行不展开详情卡，
- * 今日页只回答「今天要上什么」，要改课去本周页或课程管理。
+ * **一行的主角只有课名**。原来开始时间也是 `RowTitle` + `Medium` + 主色，和课名同级，
+ * 一行里两个「重的东西」并排，视线没有落点，去掉色点后整行更是散成一片（用户反馈）。
+ * 现在时间统一退成次级色、小一号：开始时间 13sp Medium、结束时间 12sp Regular，
+ * 时间只负责「定位」，不再和课名抢。全行唯一的主色重字就是课名。
  *
- * 已结束的压成次级色，和焦点大卡形成「主一次多」的层级。
+ * 行首用**短竖色条**（[RowBarWidth] × [RowBarHeight]）而不是圆点：点是「一个标记」，
+ * 竖条是「一条边」，它给每一行立一个左锚点、又按课程分色，扫读时先认色再认字；
+ * 比色点更有形，比整条色带轻（只有 34dp 高，不贯穿行高），不会和焦点大卡那条 4dp 抢。
+ * 颜色取 `tone.ink`（深）而不是 `header`（浅）——3dp 的浅色在白卡上等于没画。
+ *
+ * 不画时间线：竖线 + 圆点连成一串是比色带还重的骨架，会把这张只读清单变成第二张时刻表。
+ * 清单只读：点一行不展开详情卡，今日页只回答「今天要上什么」，改课去本周页或课程管理。
  */
 @Composable
 private fun TodayList(
@@ -708,7 +689,6 @@ private fun TodayList(
     toneMap: Map<String, CourseTone>,
     fallbackTone: CourseTone,
 ) {
-    val dimmedTone = DimmedCourseTone
     Surface(
         shape = RoundedCornerShape(AppRadius.Card),
         color = AppSurface,
@@ -722,14 +702,14 @@ private fun TodayList(
                     TodayListRow(
                         slot = slot,
                         tone = toneMap[slot.course.name] ?: fallbackTone,
-                        dimmedTone = dimmedTone,
                     )
                 }
                 if (index < slots.lastIndex) {
-                    // 缩进按清单自己的行文来：起点落在课名起点（Lg 内边距 + 色点 + Sm），
-                    // 不用 SettingsStyle 那套「图标槽」的 43dp——这里行首不是图标。
+                    // 缩进落在课名起点：Lg 内边距 + 色条 + 两道 Sm + 定宽时间列，
+                    // 不用设置页那套 43dp 图标槽——这里行首不是图标。
                     SettingsDivider(
-                        start = AppSpacing.Lg + ListDotSize + AppSpacing.Sm,
+                        start = AppSpacing.Lg + RowBarWidth + AppSpacing.Sm +
+                            TodayTimeWidth + AppSpacing.Sm,
                         end = AppSpacing.Lg,
                     )
                 }
@@ -739,35 +719,59 @@ private fun TodayList(
 }
 
 @Composable
-private fun TodayListRow(
-    slot: TodaySlot,
-    tone: CourseTone,
-    dimmedTone: CourseTone,
-) {
-    val isPast = slot.state == SlotState.PAST
+private fun TodayListRow(slot: TodaySlot, tone: CourseTone) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // 行高定死 56dp：有没有结束时间、课名长短，行都不跟着变——列表最怕一高一矮。
+            // 行高定死 58dp：有没有结束时间、课名长短，行都不跟着变——列表最怕一高一矮。
             .height(TodayRowHeight)
             .padding(horizontal = AppSpacing.Lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 行首色点：一列「后面还有什么」，点是最轻的标记；色带只留给当前那节大卡。
-        // 颜色和大卡色带同一条规则：小尺寸识别标记用 `ink`（深），已结束退成灰调里的
-        // `ink`——原来用 `dimmedTone.header`（#D8DBE0）在白卡上几乎看不见，等于没有。
+        // 行首短色条：给每行立一个左锚点，顺带把「这门课是哪个颜色」带出来。
         Box(
             Modifier
-                .size(ListDotSize)
-                .background(if (isPast) dimmedTone.ink else tone.ink, CircleShape),
+                .width(RowBarWidth)
+                .height(RowBarHeight)
+                .background(tone.ink, RoundedCornerShape(RowBarRadius)),
         )
+        Spacer(Modifier.width(AppSpacing.Sm))
+        // 时间列定宽、**左对齐**：HH:mm 位数固定，左边缘对齐本身就是一列；
+        // 右对齐会让「列宽 - 文字宽」的余量全压在左边，色条到时间空一大截、
+        // 时间到课名几乎贴住，整行看着往一边歪（真机截图才发现）。
+        // 都是次级色，靠字号和字重分层（开始 13 Medium / 结束 12 Regular），
+        // 不用主色——时间不是这一行要读的内容，是它的索引。
+        Column(
+            modifier = Modifier.width(TodayTimeWidth),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            if (slot.start != null) {
+                Text(
+                    text = slot.start.format(TimeLabel),
+                    fontSize = AppType.BodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (slot.end != null) {
+                Text(
+                    text = slot.end.format(TimeLabel),
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
         Spacer(Modifier.width(AppSpacing.Sm))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = slot.course.name,
                 fontSize = AppType.RowTitle,
-                fontWeight = if (isPast) FontWeight.Normal else FontWeight.Medium,
-                color = if (isPast) TextSecondary else TextPrimary,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -786,28 +790,6 @@ private fun TodayListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        Spacer(Modifier.width(AppSpacing.Sm))
-        Column(horizontalAlignment = Alignment.End) {
-            if (slot.start != null) {
-                Text(
-                    text = slot.start.format(TimeLabel),
-                    fontSize = AppType.RowTitle,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isPast) TextSecondary else TextPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-            if (slot.end != null && !isPast) {
-                Text(
-                    text = slot.end.format(TimeLabel),
-                    fontSize = AppType.Footnote,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
         }
     }
 }
@@ -841,8 +823,8 @@ private class TodaySlot(
 }
 
 /**
- * 今天该放大看哪一门：正在上 > 即将开始的第一节 > 今天最后一节。
- * 全上完时仍留一张大卡（标「已结束」），让人一眼知道今天上了什么，而不是只剩一串灰字。
+ * 今天该放大看哪一门：正在上 > 即将开始的第一节。
+ * 传进来的已经是没上完的课，不存在「已结束」的大卡——全上完走的是收尾卡那条分支。
  */
 private fun focusSlotIndex(slots: List<TodaySlot>): Int =
     slots.indexOfFirst { it.state == SlotState.NOW }
@@ -984,9 +966,16 @@ private val ProgressHeight = 2.dp
 /** 大卡里教室那枚图标的尺寸：14dp，和课程详情卡同一档。 */
 private val FocusIconSize = 14.dp
 
-/** 清单行的课程色点与行高：点 8dp，行高定死 56dp。 */
-private val ListDotSize = 8.dp
-private val TodayRowHeight = 56.dp
+/** 清单行高：定死 58dp，有没有结束时间、课名长短，行都不跟着变。 */
+private val TodayRowHeight = 58.dp
+
+/** 清单行首那条课程短色条：3dp 宽、34dp 高、2dp 圆角，不贯穿行高。 */
+private val RowBarWidth = 3.dp
+private val RowBarHeight = 34.dp
+private val RowBarRadius = 2.dp
+
+/** 清单行首时间列的宽度：13sp 的 HH:mm 实宽约 33dp，留 3dp 余量；定宽才让每行课名起点对齐。 */
+private val TodayTimeWidth = 36.dp
 
 /**
  * 没课时那张空态卡的最小高度：320dp 让卡片在常见高屏上占住页头与 dock 之间的大半。
