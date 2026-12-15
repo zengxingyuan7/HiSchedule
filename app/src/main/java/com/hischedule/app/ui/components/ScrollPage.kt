@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -154,11 +155,19 @@ fun ScrollPage(
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
+        // 顶栏 / 底栏里的玻璃按钮真采样「滚动区」这一层：它们在录制层外面（是兄弟节点），
+        // 采自己不会形成自引用。只在这一层真的录着的时候下发——没滚起来时它是空的，
+        // 采了也画不出东西，不如退回空采样（那种情况下顶栏背后本来也只有页面底色）。
+        val glassSource = if (blurAttached) topBlurBackdrop else null
         if (topBar != null) {
-            Box(modifier = Modifier.align(Alignment.TopCenter)) { topBar() }
+            CompositionLocalProvider(LocalGlassSamplingBackdrop provides glassSource) {
+                Box(modifier = Modifier.align(Alignment.TopCenter)) { topBar() }
+            }
         }
         if (bottomBar != null) {
-            Box(modifier = Modifier.align(Alignment.BottomCenter)) { bottomBar() }
+            CompositionLocalProvider(LocalGlassSamplingBackdrop provides glassSource) {
+                Box(modifier = Modifier.align(Alignment.BottomCenter)) { bottomBar() }
+            }
         }
     }
 }

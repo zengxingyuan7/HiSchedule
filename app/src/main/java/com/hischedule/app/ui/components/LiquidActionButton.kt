@@ -24,8 +24,10 @@ import com.hischedule.app.ui.theme.GlassButtonFill
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.shadow.InnerShadow
 
 /**
  * 顶栏动作胶囊：「保存 / 管理 / 完成」用的液态玻璃按钮。
@@ -42,7 +44,7 @@ import com.kyant.backdrop.effects.vibrancy
  * 顶栏动作和课表右下角那颗「回到本周」悬浮胶囊都用它 —— 两者都是功能层控件，
  * 内容层按钮（对话框 / 面板里的操作）按 HIG 保持纯文字，不铺玻璃。
  *
- * @param surfaceColor 胶囊表面底色，默认 [GlassButtonFill]——与底部贴底胶囊、
+ * @param surfaceColor 胶囊表面底色，默认走 [glassButtonFill]（有采样薄白 / 无采样厚白）——与底部贴底胶囊、
  *        顶栏圆钮同一层白玻璃，同屏时不会一颗白一颗透明。传 `null` 得到「只靠背景」
  *        的纯折射玻璃（目前没有调用点这么做）；主操作要黑块压场时传 [InteractionInk]。
  * @param contentAlignment 文字在胶囊里的位置。顶栏默认居中；贴屏幕边缘、右半截
@@ -63,20 +65,31 @@ fun LiquidActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    surfaceColor: Color? = GlassButtonFill,
+    surfaceColor: Color? = Color.Unspecified,
     contentColor: Color = InteractionInk,
     contentAlignment: Alignment = Alignment.Center,
     textStyle: TextStyle = MaterialTheme.typography.labelLarge,
     textPadding: PaddingValues = PaddingValues(horizontal = PillStyle.PaddingH),
     content: (@Composable (Color) -> Unit)? = null,
 ) {
-    // 空采样源：理由见 RoundIconButton 的注释（自引用会 native 崩溃）。
-    val backdrop = com.kyant.backdrop.backdrops.emptyBackdrop()
+    // 真采样：上层（ScrollPage / WeekScreen）把滚动区那层 LayerBackdrop 下发时就采它，
+    // 顶栏胶囊是那层的兄弟节点，不会自引用；没下发时空采样（= 改动前的行为）。
+    val emptyBackdrop = remember { com.kyant.backdrop.backdrops.emptyBackdrop() }
+    val samplingBackdrop = LocalGlassSamplingBackdrop.current
+    val backdrop = if (GlassSampling.ButtonsSampleBackdrop && samplingBackdrop != null) {
+        samplingBackdrop
+    } else {
+        emptyBackdrop
+    }
+    val samplingReal = backdrop !== emptyBackdrop
     val animationScope = rememberCoroutineScope()
     val interactiveHighlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
     }
-    val fill = surfaceColor
+    val fill = when (surfaceColor) {
+        Color.Unspecified -> glassButtonFill(samplingReal)
+        else -> surfaceColor
+    }
     // 填充色同样要在绘制期读（理由见 GlassDock）：绘制节点不会因为重组而失效，
     // 闭包里捕获常量的话，切深色后这颗胶囊会停在旧色（顶栏「管理」这类主操作是
     // InteractionInk 填充，黑白正好对调，停在旧色会直接看不清字）。
@@ -88,9 +101,33 @@ fun LiquidActionButton(
                 backdrop = backdrop,
                 shape = { RoundedCornerShape(percent = 50) },
                 effects = {
-                    vibrancy()
-                    blur(2f.dp.toPx())
-                    lens(12f.dp.toPx(), 24f.dp.toPx())
+                    // 官方 demo 配方：vibrancy + blur(8dp) + lens(24dp, 24dp)。
+                    // 空采样时这些效果没有内容可作用，只留库高光/阴影，所以那一支保持原样。
+                    if (samplingReal) {
+                        colorControls(
+                            brightness = GlassSampling.SampleBrightness,
+                            saturation = GlassSampling.SampleSaturation,
+                        )
+                    } else {
+                        vibrancy()
+                    }
+                    blur(if (samplingReal) GlassSampling.SampleBlurDp.dp.toPx() else 2f.dp.toPx())
+                    // 折射随按压加深：静止留一点（玻璃本身有厚度），按下去才明显；
+                    // 色散（chromaticAberration）只在按下去时开，静止一点色边都不露。
+                    val press = interactiveHighlight.pressProgress
+                    val lensDp = (if (samplingReal) GlassSampling.SampleLensDp else 12f) *
+                        (0.35f + 0.65f * press)
+                    lens(
+                        lensDp.dp.toPx(),
+                        24f.dp.toPx(),
+                        chromaticAberration = press > 0.02f,
+                    )
+                },
+                // 内缘阴影：静止给一圈极淡的，按压加深。
+                // 官方的水滴是纯按压驱动的（静止一点内缘都没有），但那是给「选中的那一格」用的；
+                // 我们的按钮静止完全没有内缘时，边缘会「贴」在背景上，看着不像一块有厚度的玻璃。
+                innerShadow = {
+                    InnerShadow(radius = 6.dp, alpha = 0.08f + 0.42f * interactiveHighlight.pressProgress)
                 },
                 layerBlock = {
                     // 与圆钮同一套反馈：按压缩放 + 跟手位移 + 按拖动方向拉伸。

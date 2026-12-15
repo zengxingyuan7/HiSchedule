@@ -92,6 +92,29 @@ object AppIcons {
         strokeIcon("chevron-up", "M6 15l6 -6l6 6", strokeWidth = ChevronStroke)
     }
 
+    // 标题行里的折角：几何和上面四个完全一样，只把线宽提到主图标那档 2dp。
+    // 为什么需要这一档：1.5 线是配 13~14sp 正文 + 浅灰行的；摆进顶栏和 24sp Bold 的
+    // 「第 X 周」、两颗 2dp 圆钮并排时，渲染出来只有 1.25dp，像一根发丝，
+    // 同一行里出现两种粗细（用户反馈「周次旁边的折角粗细不统一」）。
+    // 别拿它替换行尾折角——行尾还是用细的那档，粗细跟着它身边的字走。
+    private const val TitleChevronStroke = 2f
+
+    val ChevronLeftTitle: ImageVector by lazy {
+        strokeIcon("chevron-left-title", "M15 6l-6 6l6 6", strokeWidth = TitleChevronStroke)
+    }
+
+    val ChevronRightTitle: ImageVector by lazy {
+        strokeIcon("chevron-right-title", "M9 6l6 6l-6 6", strokeWidth = TitleChevronStroke)
+    }
+
+    val ChevronDownTitle: ImageVector by lazy {
+        strokeIcon("chevron-down-title", "M6 9l6 6l6 -6", strokeWidth = TitleChevronStroke)
+    }
+
+    val ChevronUpTitle: ImageVector by lazy {
+        strokeIcon("chevron-up-title", "M6 15l6 -6l6 6", strokeWidth = TitleChevronStroke)
+    }
+
     val Trash: ImageVector by lazy {
         strokeIcon(
             "trash",

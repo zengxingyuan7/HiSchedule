@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.GlassButtonFill
 import com.hischedule.app.ui.theme.TextPrimary
 
 /**
@@ -188,8 +187,9 @@ fun PageTopBar(
                 LiquidActionButton(
                     text = "",
                     enabled = actionEnabled,
-                    // 与左上返回圆钮、底部贴底胶囊同一层表面（[GlassButtonFill]）。
-                    surfaceColor = GlassButtonFill,
+                    // 表面色**不传**：交给 LiquidActionButton 的默认（glassButtonFill），
+                    // 它会按「有没有真采样」在薄白 0.4 / 厚白 0.72 之间自动选。
+                    // 这里再钉一个 GlassButtonFill 会让它永远停在 0.72，采样那档就失效了。
                     contentColor = InteractionInk,
                     onClick = onAction,
                     modifier = Modifier

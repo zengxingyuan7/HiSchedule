@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -44,6 +45,7 @@ import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.runtimeShaderEffect
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
@@ -58,6 +60,52 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
+
+// ── 渐进模糊（本地改动，上游没有）──────────────────────────────────────────
+//
+// 上游的材质是「均匀糊」：`blur(8dp)` 对整块 56dp 的胶囊一个半径，13sp 的课表文字
+// 在 3.5x 屏上会被 28px 的模糊半径彻底抹平 —— 观感就是毛玻璃（看不清字，只剩颜色）。
+//
+// 官方 demo 的 `ProgressiveBlurContent` 用的是另一套：先 `blur` 出一份副本，
+// 再用一个 AGSL shader 按位置把**副本的 alpha** 淡掉。因为 backdrop 只是背景的一份拷贝、
+// 原件仍在下面正常绘制，副本透明的地方露出来的就是**锐利的原文** —— 这才是「液态」的层次。
+// 注意它不是「变半径模糊」：库里的 `BlurEffect` 只能整块一个半径，做不到按位置变。
+//
+// 我们照同一路子，但蒙版改成「按到边缘的距离」而不是官方的竖直渐变（那是给顶部工具栏用的）：
+// 边缘保持全糊（有厚度），中心只留 35% 模糊（能看出有字，但读不清）。
+// 表面色也得跟着「中间淡、边缘浓」，否则中心的锐利原文会被 0.4 白再洗一层，白忙。
+//
+// 回退：把 [DockProgressiveBlur] 改 false，回到上游那套均匀糊。
+private const val DockProgressiveBlur = true
+
+/** 模糊半径。比上游的 8dp 小：中心还要靠蒙版擦回来，边缘那圈太糊反而会露出橡胶感。 */
+private const val DockBlurDp = 5f
+
+/** 边缘带宽度：离边这么近的地方保持全糊，往中心逐渐让位给锐利原文。 */
+private const val DockMaskBandDp = 16f
+
+/** 中心残留的模糊量。0 = 中心完全锐利，1 = 和边缘一样糊。 */
+private const val DockMaskCenterAlpha = 0.65f
+
+/** 表面色在中心的 alpha（边缘仍用 containerColor 本身的 0.4）。 */
+private const val DockSurfaceCenterAlpha = 0.18f
+
+/** AGSL：按「到最近边的距离」给出 alpha，边缘 1、中心 centerAlpha。 */
+private const val DockProgressiveShader = """
+uniform shader content;
+uniform float2 size;
+uniform float2 offset;
+uniform float band;
+uniform float centerAlpha;
+
+half4 main(float2 coord) {
+    float2 p = coord + offset;
+    float2 edgeDist = min(p, size - p);
+    float edge = 1.0 - smoothstep(0.0, band, min(edgeDist.x, edgeDist.y));
+    float alpha = mix(centerAlpha, 1.0, edge);
+    return content.eval(coord) * alpha;
+}
+"""
 
 @Composable
 fun LiquidBottomTabs(
@@ -171,8 +219,26 @@ fun LiquidBottomTabs(
                     shape = { Capsule() },
                     effects = {
                         vibrancy()
-                        blur(8f.dp.toPx())
-                        lens(24f.dp.toPx(), 24f.dp.toPx())
+                        if (DockProgressiveBlur) {
+                            // 先糊一份副本，再用 shader 把副本中心的 alpha 压低 —— 露出下面锐利的原文。
+                            blur(DockBlurDp.dp.toPx())
+                            lens(24f.dp.toPx(), 24f.dp.toPx())
+                            val bandPx = DockMaskBandDp.dp.toPx()
+                            runtimeShaderEffect(
+                                key = "DockProgressiveMask",
+                                shaderString = DockProgressiveShader,
+                                uniformShaderName = "content",
+                            ) {
+                                setFloatUniform("size", size.width, size.height)
+                                // 与 lens 同一套坐标约定：shader 的 coord 带上了 padding 偏移。
+                                setFloatUniform("offset", -padding, -padding)
+                                setFloatUniform("band", bandPx)
+                                setFloatUniform("centerAlpha", DockMaskCenterAlpha)
+                            }
+                        } else {
+                            blur(8f.dp.toPx())
+                            lens(24f.dp.toPx(), 24f.dp.toPx())
+                        }
                     },
                     layerBlock = {
                         val progress = dampedDragAnimation.pressProgress
@@ -180,7 +246,21 @@ fun LiquidBottomTabs(
                         scaleX = scale
                         scaleY = scale
                     },
-                    onDrawSurface = { drawRect(containerColor) }
+                    onDrawSurface = {
+                        if (DockProgressiveBlur) {
+                            // 中心淡、边缘浓：中间那圈要能让锐利原文透出来。
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    0f to containerColor.copy(alpha = DockSurfaceCenterAlpha),
+                                    1f to containerColor,
+                                    center = Offset(size.width / 2f, size.height / 2f),
+                                    radius = size.maxDimension * 0.62f,
+                                )
+                            )
+                        } else {
+                            drawRect(containerColor)
+                        }
+                    }
                 )
                 .then(interactiveHighlight.modifier)
                 // 高度改读 DOCK_HEIGHT，不再写死 64dp：课表页要靠这个常量把内容

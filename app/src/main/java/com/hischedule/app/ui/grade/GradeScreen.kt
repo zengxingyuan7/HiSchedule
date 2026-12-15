@@ -8,7 +8,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.hischedule.app.domain.Grade
 import com.hischedule.app.domain.summarizeGrades
@@ -17,6 +16,8 @@ import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.TermPickerRow
+import com.hischedule.app.ui.components.settings.HeroMetric
+import com.hischedule.app.ui.components.settings.HeroMetricCard
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
@@ -86,26 +87,29 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 }
             }
         } else {
-            // 汇总卡同样没有图标行，分隔线与下面的课程卡一样从文字左缘起笔；
-            // 用默认值会让它多缩进 27dp，两张卡的分隔线起笔位置对不上。
-            SettingsCard(title = "汇总", dividerStart = SettingsStyle.DividerStartNoIcon) {
-                SummaryRow("加权绩点", gpaText(summary.weightedGpa))
-                SettingsDivider()
-                SummaryRow("加权平均分", scoreText(summary.weightedAvgScore))
-                SettingsDivider()
-                // 没挂过科时「已获」和「尝试」本来就是同一个数，只写一个更省一眼；
-                // 挂过科才写成「已获 / 尝试」，两个数字的差就是被重复算进去的重修学分。
-                SummaryRow(
-                    "已获学分",
-                    creditValue(summary.totalCreditsEarned, summary.totalCreditsAttempted),
-                )
-                SettingsDivider()
-                SummaryRow(
-                    "挂科",
-                    "${summary.failedCourses} 门",
-                    valueColor = if (summary.failedCourses > 0) DangerInk else null,
-                )
-            }
+            // 汇总卡：**一个主数字 + 三枚指标**，不是四行等高。
+            // 原来「加权绩点 / 加权平均分 / 已获学分 / 挂科」四行字号、颜色、字重完全一样，
+            // 这页最该被看见的那个数（加权绩点）被自己的一堆注脚埋掉了。
+            // 现在绩点用 AppType.Hero 单独立住，其余三个退到下面一行并排。
+            // 卡内没有图标行，所以版式与下面那张课程卡同源（HeroMetricCard 内部就是 SettingsCard）。
+            HeroMetricCard(
+                title = "汇总",
+                heroLabel = "加权绩点",
+                heroValue = gpaText(summary.weightedGpa),
+                // 注脚给「这个绩点是几门课算出来的」：一个 3.10 单独摆着，读者没法判断分量。
+                heroCaption = "共 ${summary.totalCourses} 门",
+                metrics = listOf(
+                    HeroMetric("加权平均分", scoreText(summary.weightedAvgScore)),
+                    // 没挂过科时「已获」和「尝试」本来就是同一个数，只写一个更省一眼；
+                    // 挂过科才写成「已获 / 尝试」，两个数字的差就是被重复算进去的重修学分。
+                    HeroMetric("已获学分", creditValue(summary.totalCreditsEarned, summary.totalCreditsAttempted)),
+                    HeroMetric(
+                        "挂科",
+                        "${summary.failedCourses} 门",
+                        valueColor = if (summary.failedCourses > 0) DangerInk else null,
+                    ),
+                ),
+            )
             // 只组合当前选中的学期（默认最新），不是把全部学期一次性塞进 Column。
             // 这一页卡在主帧测排所有课程行：65 门 × 所有学期同时进树，首帧就几十上百行。
             // 切学期只换这一行的数据，组合量恒定在一个学期。
@@ -154,22 +158,6 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             }
         }
     }
-}
-
-/**
- * 汇总卡里的一行：左边名字、右边数字，不可点、不带箭头。
- *
- * 数字统一走主色（不是默认那次级灰）：这张卡整页最上面，要能一眼扫完；
- * 只有「挂科」在大于 0 时换成危险色。
- */
-@Composable
-private fun SummaryRow(title: String, value: String, valueColor: Color? = null) {
-    SettingsRow(
-        title = title,
-        value = value,
-        valueColor = valueColor ?: TextPrimary,
-        showChevron = false,
-    )
 }
 
 /** 已获学分：一般只有一个数字，挂过科才显示「已获 / 尝试」。 */

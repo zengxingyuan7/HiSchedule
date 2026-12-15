@@ -105,12 +105,23 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     }
 }
 
-/** 一组考试：一行一场，副标题两行写时间与考场 / 座位，行尾是倒计时。 */
+/**
+ * 一组考试：一行一场。**日期做行首前缀**、时段与考场在第二行，行尾是倒计时。
+ *
+ * 日期为什么放在标题行而不是单独一列、也不是副标题：一列窄栏要塞「日期 + 起止时段」两行
+ * 小字，字更小、还挤；塞进副标题又只是灰字里的第二层。放在标题前面当**同字号次级色前缀**，
+ * 读起来是「什么时候 → 考什么」，而且 `MM-dd` 长度固定，一列下来天然对齐，不需要定宽。
+ */
 @Composable
 private fun ExamGroup(title: String, exams: List<Exam>, now: LocalDateTime) {
     // 这一组的行首没有图标，分割线要从标题文字左缘起笔；
     // 用默认值会按「让开图标」缩进 43dp，看起来就是前面少了一截。
     SettingsCard(title = title, dividerStart = SettingsStyle.DividerStartNoIcon) {
+        // 组内类型全都一样时**不标**：一学期常见「整组都是闭卷」，五行五个一样的标签
+        // 既是纯噪音，又把课名挤窄。只有真的混着闭卷 / 开卷 / 补考，标签才有信息量。
+        val mixedTypes = remember(exams) {
+            exams.map { shortExamType(it.examType) }.distinct().size > 1
+        }
         exams.forEachIndexed { index, exam ->
             if (index > 0) SettingsDivider()
             val countdown = exam.countdown(now)
@@ -120,44 +131,46 @@ private fun ExamGroup(title: String, exams: List<Exam>, now: LocalDateTime) {
                 countdown.phase == ExamPhase.TODAY
             SettingsRow(
                 title = exam.courseName,
-                subtitle = examDetail(exam),
+                // 日期解析失败（只有教务原始串）时不往前缀里塞：原串长度不定，
+                // 塞进这一格会把课名挤没，交给副标题独占一行更安全。
+                titlePrefix = exam.date?.format(MONTH_DAY_FORMAT),
+                subtitle = examTimeLine(exam),
                 value = countdown.label.takeIf { showCountdown },
                 valueColor = TextPrimary,
-                // 考试类型（期末 / 补考 / 重修）跟在课名后面当一个浅灰小标签，
-                // 不用再占一行——考期里最容易搞混的就是「这场是不是补考」。
-                // 这里再压一次：库里可能还留着改版前抓到的长串，直接显示仍会挤掉课名。
-                tags = listOf(shortExamType(exam.examType)),
+                tags = if (mixedTypes) listOf(shortExamType(exam.examType)) else emptyList(),
                 showChevron = false,
             )
         }
     }
 }
 
-/** 考试日期的定宽写法：`2026-12-20`。补零后每行等宽，扫一列考期不会左右跳。 */
-private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+/** 日期前缀的写法：`12-10`。月日等宽，一列下来不会左右跳。 */
+private val MONTH_DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
 
 /**
- * 副标题两行：第一行「年-月-日（时段）」，第二行考场 + 座位。
+ * 副标题一行：`10:10-12:10 · 钟海楼03028(多) · 座位 12`。
  *
- * 拆成两行而不是用「·」串一行：一行串起来超过 20 个字就会被省略号切掉，
- * 而末尾的座位号恰恰是进场前最需要看的那一项。
+ * 起止时段**必须两个都写**：只留开场时间等于把「考多久」删了（这个坑踩过一次）。
+ * 教务只给了开场、或只给了结束，就照实写一个，不补破折号假装齐整。
  *
- * 日期用补零的 `2026-12-20` 而不是「12月20日」：考期表按年看的时候，
- * 带年才不会跨学期混淆；定宽数字也和后面的「09:00-11:00」一路对齐。
- * 不再带星期——考试是按日期排的，星期那两个字纯占宽度，
- * 而且和行尾倒计时（还有 7 天）说的是同一件事。
+ * 时间与地点串成一行而不是分两行：日期已经上了标题行，这一行再拆两行，
+ * 整条就是三行文字、卡白白高一截；一行串起来的长度（约 24 字）在 12sp 下放得下。
  */
-private fun examDetail(exam: Exam): String {
-    val date = exam.date
-    val time = if (date != null) {
-        val day = date.format(DATE_FORMAT)
-        if (exam.start != null && exam.end != null) "$day（${exam.start}-${exam.end}）" else day
-    } else {
+private fun examTimeLine(exam: Exam): String {
+    val whenText = if (exam.date == null) {
+        // 日期解析失败：教务原串（「2026-06-18(09:00-11:00)」这种）照原样铺在这一行。
         exam.rawTime
+    } else when {
+        exam.start != null && exam.end != null -> "${exam.start}-${exam.end}"
+        exam.start != null -> "${exam.start}"
+        exam.end != null -> "${exam.end}"
+        else -> ""
     }
     val place = listOfNotNull(
         exam.location.ifBlank { null },
         exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" },
     ).joinToString(" · ")
-    return if (place.isBlank()) time else "$time\n$place"
+    return listOf(whenText, place)
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
 }

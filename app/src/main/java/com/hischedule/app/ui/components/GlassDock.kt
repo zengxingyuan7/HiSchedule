@@ -42,8 +42,10 @@ import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.shadow.InnerShadow
 
 /**
  * 底部浮层的液态玻璃按钮：一颗胶囊，图标在上、文字在下（参考「全部删除」样式）。
@@ -81,7 +83,15 @@ fun GlassDock(
     val tint = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)
     // 空采样源：底栏与滚动内容同处一屏，采「自己所在的这一层」有自引用风险
     // （见 RoundIconButton 的注释），与顶栏胶囊同一个取舍。
-    val backdrop = remember { emptyBackdrop() }
+    // 真采样：所在页面通过 [LocalGlassSamplingBackdrop] 下发了「不含这颗胶囊」的录制层时才采
+    // （[ScrollPage] 把 bottomBar 包在滚动区那层外面，胶囊是它的兄弟节点）。没下发时空采样。
+    val samplingBackdrop = LocalGlassSamplingBackdrop.current
+    val backdrop = if (GlassSampling.ButtonsSampleBackdrop && samplingBackdrop != null) {
+        samplingBackdrop
+    } else {
+        remember { emptyBackdrop() }
+    }
+    val samplingReal = GlassSampling.ButtonsSampleBackdrop && samplingBackdrop != null
     // 表面底色要自己给：采样源是空的，只靠库自带那圈白光高光的话，
     // 落在白卡上会与底色合而为一，整颗胶囊只剩一团看不见的轮廓。
     //
@@ -90,7 +100,7 @@ fun GlassDock(
     // 不要退回 surfaceContainer：那个 token 的色相是偏蓝的冷灰，压 0.72 之后整颗胶囊发蓝，
     // 和顶栏那颗并排放着是两块颜色（用户明确指出过）。
     // 2026-12-10：顶栏玻璃按钮也补上了同一层（[GlassButtonFill]），三处只剩一个出处。
-    val surface = GlassButtonFill
+    val surface = glassButtonFill(samplingReal)
     // 表面色必须在**绘制阶段**读，不能直接闭包捕获这个常量。
     //
     // `drawBackdrop` 的 onDrawSurface 只在重绘时被调用，而重组本身不会让绘制节点失效
@@ -112,9 +122,30 @@ fun GlassDock(
                 backdrop = backdrop,
                 shape = { RoundedCornerShape(percent = 50) },
                 effects = {
-                    vibrancy()
-                    blur(2.dp.toPx())
-                    lens(12.dp.toPx(), 24.dp.toPx())
+                    // 官方 demo 配方：vibrancy + blur(8dp) + lens(24dp, 24dp)。
+                    // 空采样时这些效果没有内容可作用（只留库高光/阴影），那一支保持原样。
+                    if (samplingReal) {
+                        colorControls(
+                            brightness = GlassSampling.SampleBrightness,
+                            saturation = GlassSampling.SampleSaturation,
+                        )
+                    } else {
+                        vibrancy()
+                    }
+                    blur(if (samplingReal) GlassSampling.SampleBlurDp.dp.toPx() else 2.dp.toPx())
+                    // 折射随按压加深，色散只在按下去时开（与顶栏圆钮同一套手感）。
+                    val press = highlight.pressProgress
+                    val lensDp = (if (samplingReal) GlassSampling.SampleLensDp else 12f) *
+                        (0.35f + 0.65f * press)
+                    lens(
+                        lensDp.dp.toPx(),
+                        24.dp.toPx(),
+                        chromaticAberration = press > 0.02f,
+                    )
+                },
+                // 内缘阴影：静止一圈极淡的，按压加深（理由见 RoundIconButton）。
+                innerShadow = {
+                    InnerShadow(radius = 6.dp, alpha = 0.08f + 0.42f * highlight.pressProgress)
                 },
                 layerBlock = {
                     applyLiquidPress(

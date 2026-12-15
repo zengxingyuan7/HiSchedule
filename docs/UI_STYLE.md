@@ -127,9 +127,10 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 |---|---|---|
 | `SettingsCard` | `components/settings/SettingsCard.kt` | 唯一的分组卡片（白底 20dp 圆角 + 可选组标题）。标题要能切本组取值时传 `titleAction`（标题整行可点 + 右侧双尖角）与 `titlePopup`（菜单锚在标题行）；不传则标题仍是静态灰字 |
 | `SettingsStyle` | 同上 | 卡片 / 行 / 图标的全部尺寸常量 |
-| `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头） |
+| `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头）。`titlePrefix` 是标题前同字号次级色的一段（考试页的 `12-10` 日期），**长度必须固定**才排得成一列，别拿它当第二段标题 |
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
 | `SettingsDivider` | 同上 | 组内发丝线，缩进由卡片下发 |
+| `HeroMetricCard` | `components/settings/HeroMetricCard.kt` | **一个主数字 + 最多三枚并排指标**的汇总卡（成绩页加权绩点）。只在「好几个数字里只有一个是要先看到的那个」时用；数字没有主次就用 `SettingsCard` + `SettingsRow` 一行一个，只有一个数字也别套 |
 | `FormRow` | `components/FormRow.kt` | 表单里的「标签 + 输入 / 选择」行 |
 | `courseBarBand` | `components/CourseBar.kt` | 白卡左缘的课程色带：中间贴边笔直、两端按比卡片圆角更平缓的弧被裁细到消失（今日页焦点卡、课程详情卡共用）。**调用方必须已按同一圆角裁切卡片**，否则弯尾会探出卡外；课表格子里的横色带不用它 |
 | `AppSwitch` | `components/AppSwitch.kt` | 唯一的开关 |
@@ -267,6 +268,7 @@ Main 通道是子先父后，第一段位移会白丢一帧。
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
 | `SuppressGlassRecording` | `components/GlassRecording.kt` | 含 WebView 的页面**必须**调用，否则采样撕裂闪屏 |
+| `LocalGlassSamplingBackdrop` / `GlassSampling` | `components/GlassSampling.kt` | 玻璃**按钮**（圆钮 / 顶栏胶囊 / 贴底胶囊）的真采样开关与采样源。**只由「录制层与该按钮互为兄弟」的地方下发**（`ScrollPage` 的顶栏/底栏、`WeekScreen` 的顶栏）；下发错了就是自引用 native 崩溃。不传 = 空采样（改动前的行为）。总开关 `GlassSampling.ButtonsSampleBackdrop` 一行回退 |
 | `GlassDock` | `components/GlassDock.kt` | 贴底玻璃胶囊（新建 / 删除 / 添加时段 / 获取课表），**图标 + 文字两行** |
 | `DOCK_PILL_ICON_SIZE` / `DOCK_PILL_LABEL_SIZE` / `DOCK_PILL_GAP` | `ui/DockMetrics.kt` | 贴底胶囊两行内容的尺码（24dp / 10sp / 2dp）。**dock tab 不读它** |
 

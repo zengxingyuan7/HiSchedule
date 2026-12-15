@@ -270,9 +270,11 @@ val GlassDockFill: Color
  * 与 [GlassSheetFadeFill] 同理，这个 token 存在的意义就是「只有一处定义 alpha」。
  */
 val GlassButtonFill: Color
-    // 2026-12-11 对照实验：撤掉玻璃按钮的白底，看纯玻璃（只剩 vibrancy/blur/lens +
-    // 库高光阴影）压在页面底色上的效果。回退＝把下一行换回 glassDock.copy(alpha = 0.72f)。
-    @Composable get() = Color.Transparent
+    // 2026-12-15：还原成 0.72 白。12-11 那次「撤掉白底看纯玻璃」的对照实验一直没有收回，
+    // 结果按钮只靠库自带高光撑着，背景一有颜色就直接染上来（用户反馈「透过背景色发灰」）。
+    // 现在配合真采样（见 GlassSampling）：背景先被糊开、去色提亮，白 0.72 压上去是干净的
+    // 半透明白，而不是一块被背景染色的灰片。
+    @Composable get() = GlassDockFill.copy(alpha = 0.72f)
 val SurfaceHigh: Color
     @Composable get() = LocalAppColors.current.surfaceHigh
 val SurfaceHighest: Color

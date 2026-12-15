@@ -42,6 +42,10 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 行与行之间的线由调用方插 [SettingsDivider]（卡片知道该缩进多少）。
  *
  * @param icon 传 null 表示这一组没有图标（关于页那种纯文字列表）。
+ * @param titlePrefix 标题前的一段**次级色同字号**文字（考试页的日期 `12-10`）。
+ *   它和标题同一行、同一字号，只有深浅不同，读起来是「什么时候 → 是什么」；
+ *   因为前缀长度固定（MM-dd 都是 5 个字符），一列下来天然对齐，不需要定宽列。
+ *   别拿它当第二段标题（要分两行就用 [subtitle]），也别传长度会变的前缀——那样就对不齐了。
  * @param subtitle 第二行灰色说明，有它就自动变成两行高度。
  * @param badge 标题后的「测试功能」小胶囊。
  * @param tags 标题后的一组小灰标签（如「本科生」「校园网」），排在 badge 之后。
@@ -53,6 +57,7 @@ fun SettingsRow(
     title: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    titlePrefix: String? = null,
     subtitle: String? = null,
     value: String? = null,
     valueColor: Color? = null,
@@ -111,6 +116,17 @@ fun SettingsRow(
         // 徽章要贴着标题，所以标题自己按文字宽收着，[title] + 徽章一起占满剩余空间。
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (titlePrefix != null) {
+                    // 前缀不参与弹性分配、也不省略：它是一列索引，被压缩就等于这行没了日期。
+                    Text(
+                        text = titlePrefix,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
