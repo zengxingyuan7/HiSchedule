@@ -2,6 +2,7 @@ package com.hischedule.app.ui.grade
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,7 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,15 +25,21 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.Grade
+import com.hischedule.app.domain.GradeSummary
 import com.hischedule.app.domain.ScoreDistribution
 import com.hischedule.app.domain.scoreDistribution
 import com.hischedule.app.domain.summarizeGrades
@@ -39,8 +51,9 @@ import com.hischedule.app.ui.components.ScoreDistributionBar
 import com.hischedule.app.ui.components.ScoreDistributionSegment
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.TermRailPicker
+import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.settings.HeroMetric
-import com.hischedule.app.ui.components.settings.HeroMetricCard
+import com.hischedule.app.ui.components.settings.HeroMetricContent
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
@@ -59,9 +72,11 @@ import com.hischedule.app.ui.theme.ScoreExcellent
 import com.hischedule.app.ui.theme.ScoreFail
 import com.hischedule.app.ui.theme.ScoreGood
 import com.hischedule.app.ui.theme.ScorePass
+import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * 成绩页：教务「学生成绩」的一份本地缓存 + 按学期分组的学分加权汇总。
@@ -122,35 +137,9 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 }
             }
         } else {
-            // 汇总卡：**一个主数字 + 三枚指标**，不是四行等高。
-            // 原来「加权绩点 / 加权平均分 / 已获学分 / 挂科」四行字号、颜色、字重完全一样，
-            // 这页最该被看见的那个数（加权绩点）被自己的一堆注脚埋掉了。
-            // 现在绩点用 AppType.Hero 单独立住，其余三个退到下面一行并排。
-            // 卡内没有图标行，所以版式与下面那张课程卡同源（HeroMetricCard 内部就是 SettingsCard）。
-            HeroMetricCard(
-                title = "汇总",
-                heroLabel = "加权绩点",
-                heroValue = gpaText(summary.weightedGpa),
-                // 注脚给「这个绩点是几门课算出来的」：一个 3.10 单独摆着，读者没法判断分量。
-                heroCaption = "共 ${summary.totalCourses} 门",
-                metrics = listOf(
-                    HeroMetric("加权平均分", scoreText(summary.weightedAvgScore)),
-                    // 没挂过科时「已获」和「尝试」本来就是同一个数，只写一个更省一眼；
-                    // 挂过科才写成「已获 / 尝试」，两个数字的差就是被重复算进去的重修学分。
-                    HeroMetric("已获学分", creditValue(summary.totalCreditsEarned, summary.totalCreditsAttempted)),
-                    HeroMetric(
-                        "挂科",
-                        "${summary.failedCourses} 门",
-                        valueColor = if (summary.failedCourses > 0) DangerInk else null,
-                    ),
-                ),
-            )
-            if (distribution.scoredCourses > 0) {
-                GradeDistributionCard(
-                    totalCourses = summary.totalCourses,
-                    distribution = distribution,
-                )
-            }
+            // 顶部只留一张卡：「汇总」和「成绩分布」同卡左右滑（也可以点卡上方的文字标签切），
+            // 原来两张独立的卡占掉两条卡片间距+两条组标题，把课程列表挤到了屏幕外。
+            GradeSummaryCard(summary = summary, distribution = distribution)
             // 只组合当前选中的学期（默认最新），不是把全部学期一次性塞进 Column。
             // 这一页卡在主帧测排所有课程行：65 门 × 所有学期同时进树，首帧就几十上百行。
             // 切学期只换这一行的数据，组合量恒定在一个学期。
@@ -261,14 +250,137 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
 }
 
 /**
- * 累计成绩分布卡：标题在外，卡内先写统计范围，再放分段条和逐档数量。
+ * 顶部汇总卡：一张 [SettingsCard] 里放「汇总」和「成绩分布」两页，左右滑切换，
+ * 卡上方两个文字标签双向同步（点标签滚到那一页，滑到那一页标签跟着变）。
  *
- * 这张卡只读 [ScoreDistribution]（累计、有效成绩口径），不跟下面的学期切换联动；
+ * 为什么合卡：两页是同一份成绩的两个切面（一个看水平、一个看结构），
+ * 分成两张卡时每条卡片间距 + 组标题固定吃掉约 50dp，首屏能看见的课程就少一两门。
+ * 合成一张后只保留一组卡上留白，滑走的那一页不占纵向空间。
+ *
+ * 为什么没有小圆点 / 下划线指示器：页数只有两页且标签本身就在卡上方，
+ * 选中标签用字重和主色区分已经够读；再加指示器只是多一行噪音。
+ * 没有可计入分布的数值分（全是等级制 / 还没出分）时只留「汇总」一页，
+ * 标签还原成静态的组标题（不装作可点）。
+ */
+@Composable
+private fun GradeSummaryCard(
+    summary: GradeSummary,
+    distribution: ScoreDistribution,
+) {
+    val hasDistribution = distribution.scoredCourses > 0
+    val pageCount = if (hasDistribution) 2 else 1
+    val pagerState = rememberPagerState(pageCount = { pageCount })
+    val scope = rememberCoroutineScope()
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 标签行占的就是 SettingsCard 普通组标题那一格（同左缩进、同下间距），
+        // 这样这页卡片的纵向节奏和其他页的「组标题 + 卡」完全一致。
+        Row(
+            modifier = Modifier.padding(
+                start = SettingsStyle.ScreenPadding + 4.dp,
+                bottom = 8.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SummaryTab(
+                label = "汇总",
+                selected = pagerState.currentPage == 0,
+                clickable = hasDistribution,
+                onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+            )
+            if (hasDistribution) {
+                Spacer(Modifier.width(AppSpacing.Lg))
+                SummaryTab(
+                    label = "成绩分布",
+                    selected = pagerState.currentPage == 1,
+                    clickable = true,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                )
+            }
+        }
+        SettingsCard {
+            if (hasDistribution) {
+                // 两页等高：滑动时卡片高度不动，下面的学期轨道和课程卡不会跟着抖。
+                EqualHeightPager(
+                    pagerState = pagerState,
+                    pageCount = pageCount,
+                ) { page ->
+                    when (page) {
+                        0 -> SummaryPage(summary)
+                        else -> DistributionPage(summary.totalCourses, distribution)
+                    }
+                }
+            } else {
+                SummaryPage(summary)
+            }
+        }
+    }
+}
+
+/** 卡上方的文字标签：选中用主色 + 半粗，未选中退成组标题的灰。 */
+@Composable
+private fun SummaryTab(
+    label: String,
+    selected: Boolean,
+    clickable: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (selected) TextPrimary else TextSecondary,
+        maxLines = 1,
+        modifier = if (clickable) {
+            Modifier.clickable(
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                role = Role.Tab,
+                onClick = onClick,
+            )
+        } else {
+            Modifier
+        },
+    )
+}
+
+/**
+ * 汇总页：**一个主数字 + 三枚指标**，不是四行等高。
+ *
+ * 原来「加权绩点 / 加权平均分 / 已获学分 / 挂科」四行字号、颜色、字重完全一样，
+ * 这页最该被看见的那个数（加权绩点）被自己的一堆注脚埋掉了。
+ * 现在绩点用 AppType.Display 单独立住，其余三个退到下面一行并排。
+ */
+@Composable
+private fun SummaryPage(summary: GradeSummary) {
+    HeroMetricContent(
+        heroLabel = "加权绩点",
+        heroValue = gpaText(summary.weightedGpa),
+        // 注脚给「这个绩点是几门课算出来的」：一个 3.10 单独摆着，读者没法判断分量。
+        heroCaption = "共 ${summary.totalCourses} 门",
+        metrics = listOf(
+            HeroMetric("加权平均分", scoreText(summary.weightedAvgScore)),
+            // 没挂过科时「已获」和「尝试」本来就是同一个数，只写一个更省一眼；
+            // 挂过科才写成「已获 / 尝试」，两个数字的差就是被重复算进去的重修学分。
+            HeroMetric("已获学分", creditValue(summary.totalCreditsEarned, summary.totalCreditsAttempted)),
+            HeroMetric(
+                "挂科",
+                "${summary.failedCourses} 门",
+                valueColor = if (summary.failedCourses > 0) DangerInk else null,
+            ),
+        ),
+    )
+}
+
+/**
+ * 分布页：先写统计范围，再放分段条和逐档数量。
+ *
+ * 这张页只读 [ScoreDistribution]（累计、有效成绩口径），不跟下面的学期切换联动；
  * 课程列表仍只显示当前学期。两个范围在文案上写清楚，避免把「累计 65 门」
  * 误读成当前学期。
  */
 @Composable
-private fun GradeDistributionCard(
+private fun DistributionPage(
     totalCourses: Int,
     distribution: ScoreDistribution,
 ) {
@@ -280,74 +392,94 @@ private fun GradeDistributionCard(
     val highest = distribution.highestScore?.let(::shortScoreText) ?: "—"
     val lowest = distribution.lowestScore?.let(::shortScoreText) ?: "—"
 
-    SettingsCard(title = "成绩分布") {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AppSpacing.Lg)
-                .padding(top = AppSpacing.Md, bottom = AppSpacing.Lg),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppSpacing.Lg)
+            .padding(top = AppSpacing.Md, bottom = AppSpacing.Lg),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = caption,
-                    fontSize = AppType.BodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "最高 $highest · 最低 $lowest",
-                    fontSize = AppType.Footnote,
-                    color = TextSecondary,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.height(AppSpacing.Md))
-            ScoreDistributionBar(
-                segments = listOf(
-                    ScoreDistributionSegment(
-                        "90–100",
-                        distribution.excellent,
-                        ScoreExcellent,
-                        valueColor = ScoreExcellent,
-                    ),
-                    ScoreDistributionSegment(
-                        "80–89",
-                        distribution.good,
-                        ScoreGood,
-                        valueColor = ScoreGood,
-                    ),
-                    ScoreDistributionSegment(
-                        "70–79",
-                        distribution.medium,
-                        ScoreAverage,
-                        valueColor = ScoreAverage,
-                    ),
-                    ScoreDistributionSegment(
-                        "60–69",
-                        distribution.pass,
-                        ScorePass,
-                        valueColor = ScorePass,
-                    ),
-                    ScoreDistributionSegment(
-                        "<60",
-                        distribution.fail,
-                        ScoreFail,
-                        valueColor = ScoreFail,
-                    ),
-                ),
+            Text(
+                text = caption,
+                fontSize = AppType.BodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
             )
-            if (distribution.scoredCourses < totalCourses) {
-                Spacer(Modifier.height(AppSpacing.Sm))
-                Text(
-                    text = "等级制成绩没有数值分，未计入分布",
-                    fontSize = AppType.Footnote,
-                    color = TextSecondary,
-                )
-            }
+            Text(
+                text = "最高 $highest · 最低 $lowest",
+                fontSize = AppType.Footnote,
+                color = TextSecondary,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(AppSpacing.Md))
+        ScoreDistributionBar(
+            segments = listOf(
+                // 只有色条带语义色；下方数量一律走默认的主文字色（黑色），
+                // 只有不及格那一档的数量用危险红标住——一眼能扫到的只有「挂了多少门」。
+                ScoreDistributionSegment("90–100", distribution.excellent, ScoreExcellent),
+                ScoreDistributionSegment("80–89", distribution.good, ScoreGood),
+                ScoreDistributionSegment("70–79", distribution.medium, ScoreAverage),
+                ScoreDistributionSegment("60–69", distribution.pass, ScorePass),
+                ScoreDistributionSegment(
+                    "<60",
+                    distribution.fail,
+                    ScoreFail,
+                    valueColor = DangerInk,
+                ),
+            ),
+        )
+        if (distribution.scoredCourses < totalCourses) {
+            Spacer(Modifier.height(AppSpacing.Sm))
+            Text(
+                text = "等级制成绩没有数值分，未计入分布",
+                fontSize = AppType.Footnote,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+/**
+ * 高度取所有页里最高的那一页、滑起来卡片高度不跳的 [HorizontalPager]。
+ *
+ * [HorizontalPager] 自己的高度只跟已经量的页走：两页内容一高一矮，
+ * 滑到矮的那页时卡片会瞬间变矮、下面的内容整个往上弹。所以先用
+ * [SubcomposeLayout] 把每页内容以「不限高」量一遍取最大高度，再用这个固定高度
+ * 把真正的 Pager 放进去。量高那几份只量不摆、不画出来；页内容都是静态文字与条，
+ * 多组合一次没有副作用。
+ */
+@Composable
+private fun EqualHeightPager(
+    pagerState: PagerState,
+    pageCount: Int,
+    modifier: Modifier = Modifier,
+    pageContent: @Composable (Int) -> Unit,
+) {
+    val density = LocalDensity.current
+    SubcomposeLayout(modifier = modifier.fillMaxWidth()) { constraints ->
+        val width = constraints.maxWidth
+        val measureConstraints = Constraints(maxWidth = width)
+        val height = (0 until pageCount).maxOfOrNull { page ->
+            subcompose("measure-$page") { pageContent(page) }
+                .maxOfOrNull { it.measure(measureConstraints).height } ?: 0
+        } ?: 0
+        val heightDp = with(density) { height.toDp() }
+        val pagerPlaceables = subcompose("pager") {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heightDp),
+                beyondViewportPageCount = pageCount - 1,
+            ) { page -> pageContent(page) }
+        }.map { it.measure(Constraints.fixed(width, height)) }
+        layout(width, height) {
+            pagerPlaceables.forEach { it.place(0, 0) }
         }
     }
 }

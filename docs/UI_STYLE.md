@@ -132,11 +132,11 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头）。`titlePrefix` 是标题前同字号次级色的一段（考试页的 `12-10` 日期），**长度必须固定**才排得成一列，别拿它当第二段标题 |
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
 | `SettingsDivider` | 同上 | 组内发丝线，缩进由卡片下发 |
-| `HeroMetricCard` | `components/settings/HeroMetricCard.kt` | **一个主数字 + 最多三枚并排指标**的汇总卡（成绩页加权绩点）。标题交给 `SettingsCard` 放在卡片外，避免撑高卡片；主数字和指标行之间只用留白分组；只在「好几个数字里只有一个是要先看到的那个」时用；数字没有主次就用 `SettingsCard` + `SettingsRow` 一行一个，只有一个数字也别套 |
+| `HeroMetricCard` | `components/settings/HeroMetricCard.kt` | **一个主数字 + 最多三枚并排指标**的汇总卡（成绩页加权绩点）。标题交给 `SettingsCard` 放在卡片外，避免撑高卡片；主数字和指标行之间只用留白分组；只在「好几个数字里只有一个是要先看到的那个」时用；数字没有主次就用 `SettingsCard` + `SettingsRow` 一行一个，只有一个数字也别套。内容也单独导出为 `HeroMetricContent`（不带卡片外壳），给已经把内容放进自己卡片的调用方（成绩页「汇总 / 成绩分布」同卡左右滑） |
 | `ScoreDistributionBar` | `components/ScoreDistributionBar.kt` | **一组有序区间 + 每段一个计数**的分布条（成绩页分数段）。段颜色由调用方传入，成绩页按 `ScoreExcellent → ScoreFail` 使用五档语义色；只用于结构分布，不用于时间趋势或多系列对比 |
-| `TermRailPicker` | `components/TermRailPicker.kt` | **学年轨道 + 当前学年的学期并排**的二级选择器（成绩页 / 考试页）。学年点击落到该学年最新学期，学期点击精确切换；两级各共用一条 2dp 短线，切换时滑到新选中项；右侧可带一个结论数字（绩点 / 场次）。学期不是层级选择时不要用 |
-| `EmptyRoomFilterBar` | `components/EmptyRoomFilters.kt` | 空教室查询页的四行条件栏：① 周次行左右等宽对称（`‹ 第 N 周 ›`，无日期区间小字、无「今天」按钮）；② 星期条（7 列 + 滑动下划线）；③ 节次行（`节次` 标签 + 独立文字胶囊，未选无底色、选中 `InteractionInk` 实心反色，无整条灰轨道、无红字警告）；④ 地点行（`地点` 标签 + `校区 · 楼栋` Body/Medium + Selector 尖角，无灰底无建筑图标）。前两行间距 6dp，后组 8dp，组间 12dp，卡片内边距 16/12，不用分隔线 |
-| `EmptyRoomLocationSheet` | `components/EmptyRoomFilters.kt` | 空教室的校区 + 楼栋选择：一张 `GlassSheet` 上半 `CampusRail` 选校区、下半 `BuildingList` 单选楼栋。换校区不关面板，楼栋换成新校区那份（`/cdjy/cdjyMobile_cxXqlhList.html`）；选中楼栋才关闭并开始查询。楼栋是查询条件（`lh`），没有「全部楼栋」 |
+| `TermRailPicker` | `components/TermRailPicker.kt` | **学年轨道 + 当前学年的学期并排**的二级选择器（成绩页 / 考试页）。学年点击落到该学年最新学期，学期点击精确切换；两级各共用一条 2dp 短线，宽度取选中文字实测宽度但封顶 18dp（居中短划，不通栏）、贴着文字下沿留 3dp，切换时滑动并同步变宽变窄；右侧可带一个结论数字（绩点 / 场次）；结论标签默认灰色小字，传 `trailingLabelEmphasized` 时与数字同色同字重（考试页「共 5 场」连成一句）。学期不是层级选择时不要用 |
+| `EmptyRoomFilterBar` | `components/EmptyRoomFilters.kt` | 空教室查询页的四行条件栏：① 周次行左右等宽对称（`‹ 第 N 周 ›`，无日期区间小字、无「今天」按钮）；② 星期条（7 列 + 滑动下划线，高 48dp、底部留 4dp 让日期不贴着线）；③ 节次行（`节次` 标签 + 独立文字胶囊，未选无底色、选中 `InteractionInk` 实心反色，无整条灰轨道、无红字警告）；④ 地点行（`地点` 标签 + `校区 · 楼栋` Body/Medium + Selector 尖角，无灰底无建筑图标）。前两行间距 6dp，后组 8dp，组间 12dp，卡片内边距 16/12，不用分隔线 |
+| `EmptyRoomLocationSheet` | `components/EmptyRoomFilters.kt` | 空教室的校区 + 楼栋选择：一张 `GlassSheet` 上半 `CampusRail` 选校区、下半 `BuildingList` 单选楼栋（两段之间只用留白分隔，无分割线）；内容区固定高度 `LocationSheetBodyHeight`（校区轨 + 楼栋列表上限），切校区或加载中提示时面板不忽高忽低。换校区不关面板，楼栋换成新校区那份（`/cdjy/cdjyMobile_cxXqlhList.html`）；选中楼栋才关闭并开始查询。楼栋是查询条件（`lh`），没有「全部楼栋」 |
 | `FormRow` | `components/FormRow.kt` | 表单里的「标签 + 输入 / 选择」行 |
 | `courseBarBand` | `components/CourseBar.kt` | 白卡左缘的课程色带：中间贴边笔直、两端按比卡片圆角更平缓的弧被裁细到消失（今日页焦点卡、课程详情卡共用）。**调用方必须已按同一圆角裁切卡片**，否则弯尾会探出卡外；课表格子里的横色带不用它 |
 | `AppSwitch` | `components/AppSwitch.kt` | 唯一的开关 |

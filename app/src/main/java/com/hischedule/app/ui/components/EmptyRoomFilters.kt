@@ -150,13 +150,13 @@ private fun BuildingList(
     buildings: List<EmptyRoomOption>,
     selectedBuildingId: String?,
     onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scrollState = rememberScrollState()
     LaunchedEffect(buildings) { scrollState.scrollTo(0) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = BuildingListMaxHeight)
             .verticalScroll(scrollState),
     ) {
         buildings.forEach { building ->
@@ -221,13 +221,20 @@ fun EmptyRoomLocationSheet(
         confirmText = null,
         cancelText = "取消",
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        // 整块内容固定高度：校区之间楼栋数差很多（湖光 32 栋 / 霞山 5 栋），
+        // 高度跟着内容走会让面板每次切校区、每次读到新列表都变高变矮，底下按钮跟着跳。
+        // 固定成「校区轨 + 间距 + 楼栋列表上限」，空闲区域居中放提示。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(LocationSheetBodyHeight),
+        ) {
             when {
                 campuses.isEmpty() && optionsLoading ->
-                    LocationHint("正在读取校区…")
+                    LocationHint(text = "正在读取校区…", modifier = Modifier.weight(1f))
 
                 campuses.isEmpty() ->
-                    LocationHint("没读到校区，取消后点右上角刷新重试")
+                    LocationHint(text = "没读到校区，取消后点右上角刷新重试", modifier = Modifier.weight(1f))
 
                 else -> {
                     CampusRail(
@@ -235,24 +242,23 @@ fun EmptyRoomLocationSheet(
                         selectedCampusId = selectedCampusId,
                         onPick = onCampusPick,
                     )
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppSpacing.Xs)
-                            .height(0.5.dp)
-                            .background(Outline.copy(alpha = 0.35f)),
-                    )
+                    // 校区与楼栋之间不画分割线：两段靠留白分开，不额外加一条横线。
+                    Spacer(Modifier.height(AppSpacing.Xs))
                     when {
                         buildingsLoading || selectedCampusId == null ->
-                            LocationHint("正在读取楼栋…")
+                            LocationHint(text = "正在读取楼栋…", modifier = Modifier.weight(1f))
 
                         buildings.isEmpty() ->
-                            LocationHint("没读到这个校区的楼栋，取消后点右上角刷新重试")
+                            LocationHint(
+                                text = "没读到这个校区的楼栋，取消后点右上角刷新重试",
+                                modifier = Modifier.weight(1f),
+                            )
 
                         else -> BuildingList(
                             buildings = buildings,
                             selectedBuildingId = selectedBuildingId,
                             onPick = onBuildingPick,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -394,7 +400,12 @@ private fun WeekDayRail(
             }
         }
 
-        Row(modifier = Modifier.fillMaxSize()) {
+        // 底部留出下划线那一格再居中，字的底边和下划线之间才有呼吸；否则字贴着线。
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = DayUnderlineGap),
+        ) {
             repeat(DaysPerWeek) { index ->
                 val date = weekDates.getOrNull(index)
                 val selected = index == activeIndex
@@ -633,11 +644,9 @@ private fun FilterLabel(text: String) {
 }
 
 @Composable
-private fun LocationHint(text: String) {
+private fun LocationHint(text: String, modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(LocationHintHeight),
+        modifier = modifier.fillMaxWidth(),
     ) {
         CenteredHint(text)
     }
@@ -662,9 +671,12 @@ private val WeekStepButtonSize = 32.dp
 private val WeekStepIconSize = 17.dp
 private val SelectorIconSize = 13.dp
 
-private val WeekDayRailHeight = 44.dp
+private val WeekDayRailHeight = 48.dp
 private val DayUnderlineWidth = 18.dp
 private val DayUnderlineHeight = 2.dp
+
+/** 星期条底部为下划线让出的高度：字不与线相贴。 */
+private val DayUnderlineGap = 4.dp
 
 private val FilterLabelWidth = 28.dp
 private val SectionRailHeight = 36.dp
@@ -679,4 +691,6 @@ private val CampusUnderlineHeight = 2.dp
 private val BuildingListMaxHeight = 320.dp
 private val BuildingRowHeight = 44.dp
 private val CheckIconSize = 16.dp
-private val LocationHintHeight = 72.dp
+
+/** 地点面板内容区的固定高度：校区轨 + 间距 + 楼栋列表上限，切换校区时面板不忽高忽低。 */
+private val LocationSheetBodyHeight = CampusRailHeight + AppSpacing.Xs + BuildingListMaxHeight
