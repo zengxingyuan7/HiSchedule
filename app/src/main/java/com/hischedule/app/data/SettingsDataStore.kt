@@ -15,10 +15,8 @@ import com.hischedule.app.domain.UserSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
-private val TIME_KEY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 class SettingsDataStore(private val context: Context) {
     private object Keys {
@@ -26,10 +24,6 @@ class SettingsDataStore(private val context: Context) {
         val SEMESTER = stringPreferencesKey("current_semester_id")
         /** 旧版「正在看」的课表：只用于迁移，迁完即删。 */
         val LEGACY_BROWSING = stringPreferencesKey("browsing_semester_id")
-        val NOTIFY = booleanPreferencesKey("notifications_enabled")
-        val CLASS_REMINDER_MINUTES = intPreferencesKey("class_reminder_minutes")
-        val DAILY_REMINDER = booleanPreferencesKey("daily_reminder_enabled")
-        val DAILY_TIME = stringPreferencesKey("daily_reminder_time")
         val ACTIVE_TEMPLATE = stringPreferencesKey("active_template_id")
         val PERIODS = stringPreferencesKey("period_times")
         val LAST_WEEK = intPreferencesKey("last_viewed_week")
@@ -44,11 +38,6 @@ class SettingsDataStore(private val context: Context) {
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         UserSettings(
             selectedSemesterId = prefs[Keys.SEMESTER],
-            // 没写过这个 key 时是「关闭」：提醒默认不开，用户自己打开后才会申请通知权限。
-            notificationsEnabled = prefs[Keys.NOTIFY] == true,
-            classReminderMinutes = prefs[Keys.CLASS_REMINDER_MINUTES]?.takeIf { it in 1..60 } ?: 10,
-            dailyReminderEnabled = prefs[Keys.DAILY_REMINDER] == true,
-            dailyReminderTime = prefs[Keys.DAILY_TIME]?.let(::parseTime) ?: LocalTime.of(20, 30),
             activeTemplateId = prefs[Keys.ACTIVE_TEMPLATE],
             periodTimes = prefs[Keys.PERIODS]?.let(::decodePeriods) ?: DEFAULT_PERIOD_TIMES,
             lastViewedWeek = prefs[Keys.LAST_WEEK] ?: 1,
@@ -89,23 +78,6 @@ class SettingsDataStore(private val context: Context) {
         }
         return if (migrated) chosen else null
     }
-
-    suspend fun setNotifications(enabled: Boolean) = context.dataStore.edit { it[Keys.NOTIFY] = enabled }
-
-    suspend fun setClassReminderMinutes(minutes: Int) = context.dataStore.edit {
-        it[Keys.CLASS_REMINDER_MINUTES] = minutes.coerceIn(1, 60)
-    }
-
-    suspend fun setDailyReminder(enabled: Boolean) = context.dataStore.edit {
-        it[Keys.DAILY_REMINDER] = enabled
-    }
-
-    suspend fun setDailyReminderTime(time: LocalTime) = context.dataStore.edit {
-        it[Keys.DAILY_TIME] = time.format(TIME_KEY_FORMAT)
-    }
-
-    private fun parseTime(raw: String): LocalTime =
-        runCatching { LocalTime.parse(raw, TIME_KEY_FORMAT) }.getOrDefault(LocalTime.of(20, 30))
 
     suspend fun setLastViewedWeek(week: Int) = context.dataStore.edit { it[Keys.LAST_WEEK] = week }
 
@@ -151,7 +123,7 @@ class SettingsDataStore(private val context: Context) {
      * 恢复备份里的设置：**一次 `edit {}` 写全**。
      *
      * 不能沿用上面那十来个 setter 逐个调：每个 setter 都是一次独立事务，中途失败或
-     * 被进程杀掉会留下「提醒开关是新值、作息还是旧值」的混合状态，而用户看到的是
+     * 被进程杀掉会留下「当前课表是新值、作息还是旧值」的混合状态，而用户看到的是
      * 「恢复完了，但东西不对」。一次写完要么全生效要么全不生效。
      *
      * [UserSettings.defaultSemesterCreated] 会在 [restore] 里被强制写 true：
@@ -163,10 +135,6 @@ class SettingsDataStore(private val context: Context) {
         val template = settings.activeTemplateId
         if (template == null) prefs.remove(Keys.ACTIVE_TEMPLATE) else prefs[Keys.ACTIVE_TEMPLATE] = template
 
-        prefs[Keys.NOTIFY] = settings.notificationsEnabled
-        prefs[Keys.CLASS_REMINDER_MINUTES] = settings.classReminderMinutes.coerceIn(1, 60)
-        prefs[Keys.DAILY_REMINDER] = settings.dailyReminderEnabled
-        prefs[Keys.DAILY_TIME] = settings.dailyReminderTime.format(TIME_KEY_FORMAT)
         prefs[Keys.PERIODS] = encodePeriods(settings.periodTimes)
         prefs[Keys.LAST_WEEK] = settings.lastViewedWeek.coerceAtLeast(1)
         prefs[Keys.SHOW_OTHER_WEEK_COURSES] = settings.showOtherWeekCourses

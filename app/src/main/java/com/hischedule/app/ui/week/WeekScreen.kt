@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -136,11 +137,10 @@ import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.shortLocation
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
-import com.hischedule.app.ui.components.Chevron
-import com.hischedule.app.ui.components.ChevronDirection
-import com.hischedule.app.ui.components.ChevronWeight
 import com.hischedule.app.ui.components.CourseDetailSheet
 import com.hischedule.app.ui.components.EmptyScheduleHint
 import com.hischedule.app.ui.components.GlassSheet
@@ -152,7 +152,7 @@ import com.hischedule.app.ui.components.RoundButtonIconSize
 import com.hischedule.app.ui.components.RoundIconButton
 import com.hischedule.app.ui.components.RubberBandPagerBox
 import com.hischedule.app.ui.components.RubberBandScrollBox
-import com.hischedule.app.ui.components.WeekPickerGrid
+import com.hischedule.app.ui.components.WeekRibbonPicker
 import com.hischedule.app.ui.components.sortCoursesForDetail
 import com.hischedule.app.ui.DOCK_BOTTOM_MARGIN
 import com.hischedule.app.ui.DOCK_HEIGHT
@@ -493,13 +493,22 @@ fun WeekScreen(
         menuExpanded = false
         importMenuExpanded = false
     }
-    // 周次面板由 AppRoot 的玻璃宿主来画（必须落在页面录制层外面，见 GlassSheet.kt）。
+    // 「保存为图片」预览仍走 AppRoot 的玻璃宿主（必须落在页面录制层外面，见 GlassSheet.kt）。
     val glassSheet = LocalGlassSheetHost.current
 
-    // 周次面板是否开着：标题右侧那颗折角据此翻上去。
-    // 面板画在 AppRoot 的宿主里，本页读不到它的开关状态，只能以「面板内容在不在组合里」
-    // 为准——取消、点遮罩、返回键、选中某周都走同一条关闭路径，内容一离开组合就翻回来。
+    // 周次面板是否展开（浮卡就画在本页顶层，不再经过玻璃宿主）。
+    // 标题右侧那颗倒三角据此翻上去；点卡片外、再点标题、返回键、选中某周都走同一条关闭路径。
     var weekPickerVisible by remember { mutableStateOf(false) }
+    // 离开课表 tab / 换一张课表时收起：面板不是独立窗口，不主动关会留在后台页面上。
+    LaunchedEffect(tabVisible) {
+        if (!tabVisible) weekPickerVisible = false
+    }
+    LaunchedEffect(semester?.id) {
+        weekPickerVisible = false
+    }
+    BackHandler(enabled = weekPickerVisible) {
+        weekPickerVisible = false
+    }
 
     // 从下拉/浮标跳周统一走这里。跨多周时不把中间每一周都快速刷一遍：
     // 先把 pager 瞬间落到目标的相邻页，再滑最后一页——翻页动画保留，
@@ -517,36 +526,10 @@ fun WeekScreen(
         }
     }
 
-    // 左上角「第 X 周 ▾」点开周次面板：面板由 AppRoot 的玻璃宿主画在录制层外面，
-    // 开关状态仍留在本页，不把 AppRoot 整个函数体牵进来重组。
-    // 面板读的是「打开那一刻」的当前页：滚动停下才可能变，不会读到抖动的中间值。
+    // 左上角「第 X 周 ▾」开关顶栏下方的周次时间轴浮卡。
+    // 选中周在浮卡内部读取（见 WeekRibbonPicker 的 selectedWeek 参数），
+    // 这里不读 selectedWeekState，翻周时整页不会跟着重组。
     // 原「长按回本周」的入口已随 dock 左端按钮一起删除。
-    val openWeekPicker: () -> Unit = {
-        glassSheet?.show { close ->
-            // 面板内容进入组合 = 已打开，离开组合 = 已关闭（退场动画播完才丢）。
-            // 在这里写状态而不是在 openWeekPicker 里写：遮罩、返回键也都得算「关掉」。
-            DisposableEffect(Unit) {
-                weekPickerVisible = true
-                onDispose { weekPickerVisible = false }
-            }
-            WeekPickerSheet(
-                totalWeeks = totalWeeks,
-                // 打开那一刻的当前周：derivedStateOf 不会因为滚动中间值反复触发。
-                selectedWeek = selectedWeekState.value,
-                currentWeek = todayWeek,
-                onPick = { week ->
-                    // 先关面板、等它滑下去再换周：退场还没走完就切，背景会先跳一下，
-                    // 看起来像面板「闪没了」；等 200ms 让退场动画完整播完。
-                    close()
-                    scope.launch {
-                        delay(200)
-                        goToWeek(week)
-                    }
-                },
-                onDismiss = close,
-            )
-        }
-    }
 
     // ── 课表 JSON 导出 / 导入 ──────────────────────────────────────────────
     // 导出走系统「另存为」面板（CreateDocument），用户自己挑存到哪——
@@ -780,6 +763,21 @@ fun WeekScreen(
             }
     }
 
+    // 周次浮卡是液态玻璃，靠上面这层课表录制层当采样源：浮卡展开期间必须把录制层挂着，
+    // 否则玻璃只有半透明白、透不出背后的课表。收起动画播完（浮卡卸载）再摘，
+    // 避免收起半途采样源突然消失、材质跳一下。
+    var ribbonBackdropAttached by remember { mutableStateOf(false) }
+    LaunchedEffect(weekPickerVisible) {
+        if (weekPickerVisible) {
+            ribbonBackdropAttached = true
+        } else {
+            delay(AppMotion.SheetOut + 40L)
+            ribbonBackdropAttached = false
+        }
+    }
+    // 顶部模糊带 / 顶栏玻璃圆钮 / 周次玻璃浮卡共用这一层录制。
+    val glassBackdropAttached = topBlurAttached || ribbonBackdropAttached
+
     Scaffold(
         // 课表页整页用 surface：和课程块、浮层同一档，整页是一张「纸」。
         // 浅色是纯白、深色是近黑，不跟随其他页面的 AppBackground——信息密度高，
@@ -789,10 +787,10 @@ fun WeekScreen(
         topBar = {
             // 顶栏里的玻璃圆钮**真采样**下面那层课表：它们不在 topBlurBackdrop 的录制范围里
             // （那层只录 weight(1f) 的课表视口），所以采自己不会形成自引用 ——
-            // 顶部模糊带一直是这么采的。没滚起来时那层是空的，退回空采样
-            // （那种情况下顶栏背后也只有页面底色，看不出差别）。
+            // 顶部模糊带、周次玻璃浮卡一直是这么采的。没滚起来、浮卡也没开时那层是空的，
+            // 退回空采样（那种情况下顶栏背后也只有页面底色，看不出差别）。
             CompositionLocalProvider(
-                LocalGlassSamplingBackdrop provides if (topBlurAttached) topBlurBackdrop else null,
+                LocalGlassSamplingBackdrop provides if (glassBackdropAttached) topBlurBackdrop else null,
             ) {
             // app 自绘顶栏：左上角「第 X 周 ▾」切周，右侧两颗圆钮 ——
             // 「更多」在左、「+」导入在右。透明底，不再用 Material TopAppBar。
@@ -821,7 +819,11 @@ fun WeekScreen(
                         // 一张课表都没有时左上角也要有字，否则整页像没加载完。
                         showNoSemester = semester == null,
                         // 只要建了学期、且知道开学日就有周次可切（空课表也是整学期的空表）。
-                        onClick = if (semester != null && hasStartDate) openWeekPicker else null,
+                        onClick = if (semester != null && hasStartDate) {
+                            { weekPickerVisible = !weekPickerVisible }
+                        } else {
+                            null
+                        },
                         // 传 lambda 而不是布尔值：折角翻转只让标题自己重组。
                         pickerOpen = { weekPickerVisible },
                     )
@@ -834,7 +836,10 @@ fun WeekScreen(
                     Box {
                         // 更多操作按钮：与导入、返回同一套液态玻璃圆钮。
                         RoundIconButton(
-                            onClick = { menuExpanded = true },
+                            onClick = {
+                                weekPickerVisible = false
+                                menuExpanded = true
+                            },
                             highlight = moreHighlight,
                         ) {
                             Icon(
@@ -870,7 +875,10 @@ fun WeekScreen(
                 Box {
                     // 导入入口：原来挂在 dock 右侧，按新布局规则移到「更多」右边。
                     RoundIconButton(
-                        onClick = { importMenuExpanded = true },
+                        onClick = {
+                            weekPickerVisible = false
+                            importMenuExpanded = true
+                        },
                         highlight = importHighlight,
                     ) {
                         Icon(
@@ -922,7 +930,7 @@ fun WeekScreen(
                     // 顶部模糊条的采样层。挂在课表视口这一层，录到的就是屏幕上看得到的
                     // 那块内容；模糊条是它的兄弟节点，不在录制范围内。
                     .then(
-                        if (topBlurAttached) Modifier.layerBackdrop(topBlurBackdrop)
+                        if (glassBackdropAttached) Modifier.layerBackdrop(topBlurBackdrop)
                         else Modifier,
                     ),
             ) {
@@ -1105,6 +1113,26 @@ fun WeekScreen(
             onClick = { if (todayWeek != null) goToWeek(todayWeek) },
             modifier = Modifier.align(Alignment.BottomEnd),
         )
+        // 周次时间轴浮卡：贴在顶栏下方、不遮整屏；选中周以 lambda 传入，只重绘本卡。
+        WeekRibbonPicker(
+            visible = weekPickerVisible,
+            totalWeeks = totalWeeks,
+            selectedWeek = { selectedWeekState.value },
+            currentWeek = todayWeek,
+            weekOneMonday = weekOneMonday,
+            onPick = { week ->
+                // 立即收起并翻周：不再等 200ms 退场，浮卡收起与 Pager 位移同时进行。
+                weekPickerVisible = false
+                goToWeek(week)
+            },
+            onDismiss = { weekPickerVisible = false },
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = topBarRowHeight + AppSpacing.Xs),
+            // 玻璃采样源：课表录制层（浮卡不在录制子树里，不会自引用）。
+            backdrop = if (glassBackdropAttached) topBlurBackdrop else null,
+        )
         }
     }
 
@@ -1210,7 +1238,7 @@ private fun BackToWeekPill(
 }
 
 /**
- * 顶栏标题：粗体的「第 X 周」+ 右侧细折角，点整块就开周次面板（面板开着时折角翻上去）；
+ * 顶栏标题：粗体的「第 X 周」+ 右侧实心倒三角，点整块开关周次时间轴（展开时倒三角翻上去）；
  * 下面跟一行灰色小字写当前这张课表的名字（学年 + 第几学期）。
  *
  * 单独成组件是为了把「当前周次」这个状态读取关在标题里 —— 读在 WeekScreen 顶层的话，
@@ -1305,14 +1333,9 @@ private fun WeekTitle(
                     color = titleColor,
                 )
                 if (onClick != null) {
-                    // 折角是「这里能选周次」的标记，几何直接走全 App 唯一的 [Chevron]
-                    // （20dp / 1.5dp 线）：以前这里是 20dp 的实心倒三角，色块面积比字还重。
-                    // 跟文字同色，滚进课表反白时一起变白；面板开着时翻上去 180°，
-                    // 和添加课程页那些「展开/收起」的折角是同一个动作。
-                    //
-                    // 这一处用**粗一档**（[ChevronWeight.Title]，2dp 线）：它和 24sp Bold 的
-                    // 周数、右边两颗 2dp 圆钮排在同一行，1.5 线渲染出来只有 1.25dp，
-                    // 一行里两三种粗细并存，细的那根像掉队的发丝（用户反馈「粗细不统一」）。
+                    // 倒三角是「这里能选周次」的标记：用户要求用图标库的实心倒三角
+                    // （[AppIcons.CaretDownFilled]，Tabler caret-down 填充版），不再用描边折角。
+                    // 跟文字同色，滚进课表反白时一起变白；面板开着时翻上去 180°。
                     val turned by animateFloatAsState(
                         targetValue = if (pickerOpen()) 180f else 0f,
                         animationSpec = tween(
@@ -1321,17 +1344,14 @@ private fun WeekTitle(
                         ),
                         label = "weekPickerCaret",
                     )
-                    Chevron(
-                        direction = ChevronDirection.Down,
-                        tint = titleColor,
-                        weight = ChevronWeight.Title,
+                    Icon(
+                        imageVector = AppIcons.CaretDownFilled,
                         contentDescription = "选择周次",
+                        tint = titleColor,
                         modifier = Modifier
                             .padding(start = 2.dp)
+                            .size(20.dp)
                             .rotate(turned),
-                        // 折角本身只有 20dp，槽位收到同一尺寸：
-                        // 默认 30dp 槽在这里会多出一截空白，把「第 X 周」和折角推远。
-                        size = 20.dp,
                     )
                 }
             }
@@ -1571,37 +1591,6 @@ private fun Context.findActivity(): Activity? {
         context = context.baseContext
     }
     return null
-}
-
-/** 周次选择：底部玻璃面板，按 6 列网格排周次，点一下直接跳过去。 */
-@Composable
-private fun WeekPickerSheet(
-    totalWeeks: Int,
-    selectedWeek: Int,
-    currentWeek: Int?,
-    onPick: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    GlassSheet(
-        title = "选择周次",
-        onDismiss = onDismiss,
-        // 点某一周就跳过去，没有第二步：只留下面的「取消」作为显式出口，
-        // 不画一个没有语义的「确定」（见 GlassSheet 的 confirmText / cancelText）。
-        // 关掉也可以靠点遮罩、手势返回或选中某一周。
-        confirmText = null,
-        cancelText = "取消",
-    ) {
-        // 和添加课程页共用同一套周次网格，但两种面板的选中态画法不同：
-        // 这里是单选，只有一颗落点，用蓝色实心圆（默认 Solid）——「我在看第几周」要一眼看到；
-        // 添课的「课程周期」是多选，那边画空心环，免得连选十几周积成一堵色块。
-        // 当前周本来就占着一个位置，所以传 currentWeek 让那一圈蓝描边出来。
-        WeekPickerGrid(
-            totalWeeks = totalWeeks,
-            isSelected = { it == selectedWeek },
-            onPick = onPick,
-            currentWeek = currentWeek,
-        )
-    }
 }
 
 /**

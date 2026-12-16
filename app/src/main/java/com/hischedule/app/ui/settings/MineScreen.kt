@@ -1,14 +1,8 @@
 package com.hischedule.app.ui.settings
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -20,15 +14,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.components.PageTopScrim
-import com.hischedule.app.ui.components.ScrimTail
+import com.hischedule.app.ui.components.FadeAwayTitle
 import com.hischedule.app.ui.components.ScrollPage
-import com.hischedule.app.ui.components.rememberTopBarInk
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.components.settings.SettingsCard
@@ -36,6 +27,7 @@ import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsNavRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.settings.SettingsSwitchRow
+import com.hischedule.app.ui.theme.InteractionInk
 
 /**
  * 「我的」页：一个大标题 + 圆角卡片分组。
@@ -54,7 +46,6 @@ fun MineScreen(
     onOpenSemester: () -> Unit = {},
     onOpenStartDate: () -> Unit = {},
     onOpenWeeks: () -> Unit = {},
-    onOpenNotifications: () -> Unit = {},
     onOpenTimetable: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     onExportBackup: () -> Unit = {},
@@ -65,13 +56,6 @@ fun MineScreen(
     // 显示的就是用户选中的那张，改也改在那张上。
     val semester = vm.selectedSemester.collectAsState().value
     val lastBackupAt = vm.lastBackupAt.collectAsState().value
-
-    // 通知入口右侧摘要：哪些提醒开着就显示哪几项；全关时右侧留空——
-    // 原来写一句灰字「已关闭」，看着像又一条状态，其实是把「没有」也摆出来。
-    val notificationSummary = buildList {
-        if (settings.dailyReminderEnabled) add("每日")
-        if (settings.notificationsEnabled) add("课前")
-    }.joinToString(" · ").ifEmpty { null }
 
     // 开关用乐观更新：先本地翻转、写盘在后台追上。
     // 原来 checked 直接绑 settings，要等 DataStore 写完回流几十毫秒开关才动，
@@ -86,45 +70,27 @@ fun MineScreen(
         Unit
     }
 
-    // 「我的」标题固定在顶栏，和课表页「第 X 周」同一套行为：内容往上滑到自己下面时
-    // 顶上压一层灰幕、字反白，滑回去再退掉。这一页卡片是白的，白色标题压在白卡上
-    // 等于消失，所以反白必须连着灰幕一起出现（只反白不加灰是上一轮的错法）。
-    //
-    // 滚动状态要从外面建：顶栏读它才能知道「内容有没有滑到字底下」（见 PageTopScrim）。
+    // 「我的」大标题跟着内容一起滚，不钉在顶栏、不压灰幕也不反白（用户指定）。
+    // 上划时标题慢慢变小、变淡、往左上角偏移，最后消失（见 [FadeAwayTitle]）。
     val scrollState = rememberScrollState()
-    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // 灰幕高度 = 状态栏 + 标题行 + 渐隐段：少了渐隐段，下沿会露出一条硬边。
-    val scrimHeight = statusBarHeight + MineTitleHeight + ScrimTail
-
     ScrollPage(
+        // 只要自然上翻，不要顶部模糊（用户指定）。
+        topBlur = false,
         scrollState = scrollState,
-        topBarHeight = MineTitleHeight,
-        contentPadding = PaddingValues(top = AppSpacing.Sm, bottom = 112.dp),
+        contentPadding = PaddingValues(top = AppSpacing.Lg, bottom = 112.dp),
         spacing = SettingsStyle.CardGap,
-        topBar = {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                // 灰幕自己就是这条顶栏的一部分：它比标题行高（多出的那段盖住内容），
-                // 但 ScrollPage 只按 topBarHeight 把内容推开，所以灰幕正好压在首卡上沿。
-                PageTopScrim(scrollState = scrollState, height = scrimHeight)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(MineTitleHeight),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Text(
-                        text = "我的",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        // 没滚时是正常墨色，滑进内容后翻白（深色页不翻，见 rememberTopBarInk）。
-                        color = rememberTopBarInk(scrollState),
-                        modifier = Modifier.padding(start = AppSpacing.Xl),
-                    )
-                }
-            }
-        },
     ) {
+        FadeAwayTitle(scrollState = scrollState) {
+            Text(
+                text = "我的",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = InteractionInk,
+                modifier = Modifier
+                    .padding(start = AppSpacing.Xl)
+                    .fillMaxWidth(),
+            )
+        }
 
         // 课表与它的几个参数：决定「今天第几周、上哪些课」的一组，放在第一块。
         SettingsCard {
@@ -184,20 +150,7 @@ fun MineScreen(
             )
         }
 
-        SettingsCard {
-            SettingsNavRow(
-                // 两种提醒都关时右侧摘要为空，图标也跟着换成静音铃——两边读成同一件事：
-                // 摘要列出「每日 / 课前」= 响铃铃铛，摘要为空 = 划掉的铃铛。
-                icon = if (notificationSummary == null) AppIcons.BellOff else AppIcons.BellRinging,
-                title = "课程提醒",
-                badge = "测试功能",
-                value = notificationSummary,
-                onClick = { onOpenNotifications() },
-            )
-        }
-
-        // 数据：整库搬家用。放在「课程提醒」与「关于」之间——它比设置项重，
-        // 但又不属于「关于这个 App」的自我描述。
+        // 数据：整库搬家用。它比设置项重，但又不属于「关于这个 App」的自我描述。
         SettingsCard {
             SettingsNavRow(
                 // 箭头朝上 = 把数据交出去；与下面「收回来」的循环箭头成对。
@@ -222,15 +175,9 @@ fun MineScreen(
                 onClick = { onOpenAbout() },
             )
         }
+
     }
 }
-
-/**
- * 标题行高度（不含状态栏）：22sp 大标题 + 上下各一点余量。
- *
- * 和课表页顶栏的 64dp 不是一个数——那边标题下面还有一行学期名，这里是单行标题。
- */
-private val MineTitleHeight = 52.dp
 
 /** `2026-12-14` → `2026年12月14日`：右侧灰字不暴露 ISO 的横杠写法。 */
 private fun formatBackupDate(raw: String): String? {

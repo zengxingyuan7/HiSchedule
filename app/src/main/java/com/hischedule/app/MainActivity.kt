@@ -1,5 +1,7 @@
 package com.hischedule.app
 
+import android.app.NotificationManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,7 +18,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hischedule.app.data.NavStateStore
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.UserSettings
-import com.hischedule.app.notification.CourseReminder
 import com.hischedule.app.update.UpdateAvailableDialog
 import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.Updater
@@ -80,7 +81,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        CourseReminder.createChannel(this)
+        // 课程提醒功能已整体删除：清掉旧版本建过的通知渠道，
+        // 否则系统通知设置里还会留着一个点进去是空的「课程提醒」入口。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
+            listOf("course_reminder", "course_reminder_v2", "course_reminder_v3", "course_reminder_v4")
+                .forEach { nm.deleteNotificationChannel(it) }
+        }
         // 上次下好的更新包要接回来：下载状态是进程级内存状态，划掉 App 就忘了，
         // 缓存里的 APK 会变成孤儿文件、下次还得重下（见 UpdateDownloadManager.restore）。
         // 放在 setContent 之前：关于页一进来读到的就是恢复后的状态。
@@ -95,15 +102,12 @@ class MainActivity : ComponentActivity() {
                     ScheduleViewModel(ScheduleRepository.get(context.applicationContext))
                 }
 
-                // 通知权限不再开机就申请：默认关闭课前提醒，等用户在「课程提醒」里
-                // 手动打开开关时再申请，没权限就不排闹钟（见 CourseReminder.schedule）。
-
                 AppRoot(vm, coldStart = savedInstanceState == null)
-                // 重排闹钟的订阅必须隔离在这个小 composable 里：
+                // 挂件刷新的订阅必须隔离在这个小 composable 里：
                 // 周课表每翻一周都会写「上次浏览的周次」，settings 会跟着重新发射；
                 // 如果在顶层读 settings，AppRoot(vm) 因为 vm 非 stable 无法跳过，
                 // 每次翻周都会把整棵 UI 树重录一遍（真机实测单帧 50–80ms 的尖峰）。
-                ReminderRescheduleEffect(context.applicationContext, vm)
+                WidgetRefreshEffect(context.applicationContext, vm)
                 // 自动检测更新（开启应用时检查一次）：只在「有新版本」时弹卡片，
                 // 已最新 / 网络失败都保持安静——启动时不该被无意义的打扰。
                 AutoUpdateCheckEffect(context.applicationContext)
@@ -148,35 +152,30 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
     }
 }
 
-/** settings / 课程 / 学期任一变化后重排课前闹钟。只重组自己，不波及 AppRoot。 */
+/**
+ * settings（作息）/ 课程 / 课表任一变化后重画桌面挂件并重排边界闹钟。
+ * 只重组自己，不波及 AppRoot。
+ */
 @Composable
-private fun ReminderRescheduleEffect(appContext: android.content.Context, vm: ScheduleViewModel) {
-    // 跟「提醒该跟着的那张课表」：选中的那张今天还在学期范围内就用它，否则用今天
-    // 正在上的那张（见 ScheduleViewModel.reminderSemester）。所以换一张旧课表时
-    // 这里算出来的还是同一张、同一批课，闹钟不会被清掉再排一遍。
-    val courses by vm.reminderCourses.collectAsState()
-    val semester by vm.reminderSemester.collectAsState()
+private fun WidgetRefreshEffect(appContext: android.content.Context, vm: ScheduleViewModel) {
+    // 跟今日页同一口径：选中的那张今天还在学期范围内就用它，否则用今天正在上的那张
+    // （见 ScheduleViewModel.activeSemester）。换一张旧课表时算出来的还是同一张、同一批课。
+    val courses by vm.activeCourses.collectAsState()
+    val semester by vm.activeSemester.collectAsState()
     LaunchedEffect(vm, courses, semester) {
         var last: UserSettings? = null
         vm.settings.collect { settings ->
-            // 只有影响闹钟的字段变了才重排：周课表每翻一周都会写「上次浏览的周次」，
-            // 不挡的话每次翻周都会取消并重排几十个闹钟（主线程几十 ms 的尖峰）。
+            // 只有影响挂件的字段变了才刷新：周课表每翻一周都会写「上次浏览的周次」，
+            // 不挡的话每次翻周都会重排一批闹钟（主线程几十 ms 的尖峰）。
             val prev = last
-            if (prev != null &&
-                prev.notificationsEnabled == settings.notificationsEnabled &&
-                prev.classReminderMinutes == settings.classReminderMinutes &&
-                prev.dailyReminderEnabled == settings.dailyReminderEnabled &&
-                prev.dailyReminderTime == settings.dailyReminderTime &&
-                prev.periodTimes == settings.periodTimes
-            ) {
+            if (prev != null && prev.periodTimes == settings.periodTimes) {
                 return@collect
             }
             last = settings
-            // 取消/重排是几十次 binder 往返 + 逐课解析周次表达式，别占主线程。
+            // 读库 + 几十次 binder 往返，别占主线程。
             withContext(Dispatchers.Default) {
-                CourseReminder.schedule(appContext, semester, settings, courses)
-                // 同一批数据变更也要重画挂件：改课表/导课/改作息后回到桌面，
-                // 不该还看到上一版内容。挂件自己读库算边界，不依赖这里算出的 semester。
+                // 改课表/导课/改作息后回到桌面，不该还看到上一版内容。
+                // 挂件自己读库算边界，不依赖这里算出的 semester。
                 WidgetRefresh.refresh(appContext)
             }
         }

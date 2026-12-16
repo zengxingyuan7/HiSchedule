@@ -11,7 +11,7 @@ import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.currentTeachingWeek
-import com.hischedule.app.domain.reminderSemesterFor
+import com.hischedule.app.domain.activeSemesterFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,7 +40,6 @@ object WidgetRefresh {
     /** 自定义刷新动作；系统时间/时区变化也走同一个接收器。 */
     const val ACTION_REFRESH = "com.hischedule.app.WIDGET_REFRESH"
 
-    // requestCode 段与 CourseReminder（1000-1400 / 3000-3060 / 9000 / 9100）错开。
     private const val CODE_FIRST = 9200
     private const val CODE_LAST = 9250
 
@@ -62,7 +61,7 @@ object WidgetRefresh {
         val settings = repo.userSettings.first()
         val semesters = repo.semesters.first()
         // 和挂件内容同一口径：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
-        val semester = semesters.reminderSemesterFor(settings.selectedSemesterId)
+        val semester = semesters.activeSemesterFor(settings.selectedSemesterId)
         val courses = semester?.let { repo.courses(it.id).first() }.orEmpty()
 
         val now = LocalDateTime.now()
@@ -128,7 +127,7 @@ object WidgetRefresh {
 
 /**
  * 刷新闹钟的接收器：也接系统时间/时区变化（用户手动改时间后，旧的边界全失效）。
- * 开机由 [com.hischedule.app.notification.BootReceiver] 一并调 [WidgetRefresh.refresh]。
+ * 开机由 [WidgetBootReceiver] 一并调 [WidgetRefresh.refresh]。
  */
 class WidgetRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

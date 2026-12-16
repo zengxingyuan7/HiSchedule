@@ -52,10 +52,6 @@ class BackupJsonException(message: String) : IllegalArgumentException(message)
  */
 data class BackupSettings(
     val selectedSemesterId: String? = null,
-    val notificationsEnabled: Boolean = false,
-    val classReminderMinutes: Int = 10,
-    val dailyReminderEnabled: Boolean = false,
-    val dailyReminderTime: LocalTime = LocalTime.of(20, 30),
     val lastViewedWeek: Int = 1,
     val showOtherWeekCourses: Boolean = false,
     val autoCheckUpdate: Boolean = true,
@@ -95,8 +91,6 @@ data class BackupData(
 
 /** 备份里的时间统一用这个格式，可读、可手改、跨平台都能解析。 */
 private val BACKUP_EXPORTED_AT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
-
-private val BACKUP_SETTINGS_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /** 把一份备份序列化成带缩进的 JSON 文本。 */
 fun backupToJson(data: BackupData): String {
@@ -223,10 +217,6 @@ fun backupToJson(data: BackupData): String {
 
 private fun settingsToJson(s: BackupSettings): JSONObject {
     val o = JSONObject()
-        .put("notificationsEnabled", s.notificationsEnabled)
-        .put("classReminderMinutes", s.classReminderMinutes)
-        .put("dailyReminderEnabled", s.dailyReminderEnabled)
-        .put("dailyReminderTime", s.dailyReminderTime.format(BACKUP_SETTINGS_TIME))
         .put("lastViewedWeek", s.lastViewedWeek)
         .put("showOtherWeekCourses", s.showOtherWeekCourses)
         .put("autoCheckUpdate", s.autoCheckUpdate)
@@ -454,8 +444,6 @@ private fun parseTemplate(o: JSONObject): ScheduleTemplate {
 private fun parseSettings(o: JSONObject?): BackupSettings {
     val defaults = BackupSettings()
     if (o == null) return defaults
-    val time = runCatching { LocalTime.parse(o.optString("dailyReminderTime"), BACKUP_SETTINGS_TIME) }
-        .getOrNull()
     val periods = o.optString("periods").split(";").mapNotNull { part ->
         val p = part.split("|")
         if (p.size == 3) {
@@ -465,11 +453,6 @@ private fun parseSettings(o: JSONObject?): BackupSettings {
     }
     return BackupSettings(
         selectedSemesterId = o.optString("selectedSemesterId").trim().ifBlank { null },
-        notificationsEnabled = o.optBoolean("notificationsEnabled", defaults.notificationsEnabled),
-        classReminderMinutes = o.optInt("classReminderMinutes", defaults.classReminderMinutes)
-            .coerceIn(1, 60),
-        dailyReminderEnabled = o.optBoolean("dailyReminderEnabled", defaults.dailyReminderEnabled),
-        dailyReminderTime = time ?: defaults.dailyReminderTime,
         lastViewedWeek = o.optInt("lastViewedWeek", defaults.lastViewedWeek).coerceAtLeast(1),
         showOtherWeekCourses = o.optBoolean("showOtherWeekCourses", defaults.showOtherWeekCourses),
         autoCheckUpdate = o.optBoolean("autoCheckUpdate", defaults.autoCheckUpdate),
@@ -482,10 +465,6 @@ private fun parseSettings(o: JSONObject?): BackupSettings {
 /** 导出时从当前设置里挑出该带走的那几项。 */
 fun UserSettings.toBackupSettings(): BackupSettings = BackupSettings(
     selectedSemesterId = selectedSemesterId,
-    notificationsEnabled = notificationsEnabled,
-    classReminderMinutes = classReminderMinutes,
-    dailyReminderEnabled = dailyReminderEnabled,
-    dailyReminderTime = dailyReminderTime,
     lastViewedWeek = lastViewedWeek,
     showOtherWeekCourses = showOtherWeekCourses,
     autoCheckUpdate = autoCheckUpdate,
@@ -504,10 +483,6 @@ fun UserSettings.toBackupSettings(): BackupSettings = BackupSettings(
 fun BackupSettings.toUserSettings(): UserSettings = UserSettings(
     selectedSemesterId = selectedSemesterId,
     defaultSemesterCreated = true,
-    notificationsEnabled = notificationsEnabled,
-    classReminderMinutes = classReminderMinutes,
-    dailyReminderEnabled = dailyReminderEnabled,
-    dailyReminderTime = dailyReminderTime,
     activeTemplateId = activeTemplateId,
     periodTimes = periodTimes,
     lastViewedWeek = lastViewedWeek,
