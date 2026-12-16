@@ -20,6 +20,10 @@ import androidx.compose.ui.Modifier
  *
  * 参数用「220ms 展开 / 180ms 收起」：展开比收起略慢，收起快一点才跟手。
  * 淡入淡出比高度动画短，避免边缘出现半透明的拉伸残影。
+ *
+ * **调用方注意**：这里用的 `AnimatedVisibility` 是顶层重载（不是 `ColumnScope` 那个），
+ * `content` 里放多个同级 children 会全部叠在 (0,0) 而不是竖排。要显示多行内容时，
+ * 调用方自己包一层 `Column`（成绩页分项、空教室筛选都是这么做的）；只放单个根节点则无需。
  */
 @Composable
 fun ExpandReveal(

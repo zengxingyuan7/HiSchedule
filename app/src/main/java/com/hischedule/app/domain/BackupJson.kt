@@ -169,8 +169,23 @@ fun backupToJson(data: BackupData): String {
             .put("passed", g.passed)
             .put("gpaEstimated", g.gpaEstimated)
             .put("scoreEstimated", g.scoreEstimated)
+            .put("jxbId", g.jxbId)
+            .put("rawXnm", g.rawXnm)
+            .put("rawXqm", g.rawXqm)
         // 等级制（优秀 / 及格）没有数值分：不写这个键，恢复出来仍是 null。
         g.score?.let { o.put("score", it) }
+        if (g.subScores.isNotEmpty()) {
+            val subArray = JSONArray()
+            g.subScores.forEach { s ->
+                subArray.put(
+                    JSONObject()
+                        .put("itemName", s.itemName)
+                        .put("weightText", s.weightText)
+                        .put("scoreText", s.scoreText),
+                )
+            }
+            o.put("subScores", subArray)
+        }
         gradeArray.put(o)
     }
 
@@ -384,6 +399,10 @@ fun parseBackup(text: String): BackupData {
                 passed = o.optBoolean("passed", false),
                 gpaEstimated = o.optBoolean("gpaEstimated", false),
                 scoreEstimated = o.optBoolean("scoreEstimated", false),
+                jxbId = o.optString("jxbId"),
+                rawXnm = o.optString("rawXnm"),
+                rawXqm = o.optString("rawXqm"),
+                subScores = parseSubScores(o.optJSONArray("subScores")),
             )
         }
     }
@@ -496,3 +515,18 @@ fun BackupSettings.toUserSettings(): UserSettings = UserSettings(
     autoCheckUpdate = autoCheckUpdate,
     releaseChannel = releaseChannel,
 )
+
+/** 备份里的分项明细：老备份没有这个键，读到 null 就当没有缓存，点开课程行时会重新抓。 */
+private fun parseSubScores(array: JSONArray?): List<GradeSubScore> {
+    if (array == null) return emptyList()
+    return (0 until array.length()).mapNotNull { i ->
+        val o = array.optJSONObject(i) ?: return@mapNotNull null
+        val name = o.optString("itemName").trim()
+        if (name.isEmpty()) return@mapNotNull null
+        GradeSubScore(
+            itemName = name,
+            weightText = o.optString("weightText").ifBlank { "-" },
+            scoreText = o.optString("scoreText").ifBlank { "-" },
+        )
+    }
+}

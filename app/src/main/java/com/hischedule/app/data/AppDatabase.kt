@@ -120,6 +120,12 @@ data class GradeEntity(
     val gpaEstimated: Boolean = false,
     /** 数值分是本机按等级制对照表补的（教务没给 `bfzcj`）。 */
     val scoreEstimated: Boolean = false,
+    /** 教学班 id、教务原始学年 / 学期码：查分项明细时原样回传，展示用不到。 */
+    val jxbId: String = "",
+    val rawXnm: String = "",
+    val rawXqm: String = "",
+    /** 分项明细缓存，`GradeSubScore` 列表的 JSON 文本；空串表示还没抓过。 */
+    val subScores: String = "",
 )
 
 /** 一套作息时间表：节次序列化为 "节号|开始|结束;..."。 */
@@ -195,6 +201,10 @@ interface ScheduleDao {
         clearGrades()
         upsertGrades(grades)
     }
+
+    /** 只回写一行的分项明细缓存：点开课程行抓到后写回，不动成绩本身和汇总。 */
+    @Query("UPDATE grades SET subScores = :subScores WHERE id = :id")
+    suspend fun updateGradeSubScores(id: String, subScores: String)
 
     @Upsert
     suspend fun upsertTemplate(template: ScheduleTemplateEntity)
@@ -394,7 +404,7 @@ interface ScheduleDao {
         ExamEntity::class,
         GradeEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -609,6 +619,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v14 → v15：成绩表加分项明细相关四列。
+         *
+         * 只加列、不搬数据：明细是点开课程行才抓的派生缓存，老成绩没有就是没有，
+         * 用户点开时现抓即可；教学班 id / 原始学期码同理，下次刷新成绩会重新解析写入。
+         * 四列都给非空空串默认值，老行读出来就是「未缓存」。
+         */
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE grades ADD COLUMN jxbId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE grades ADD COLUMN rawXnm TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE grades ADD COLUMN rawXqm TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE grades ADD COLUMN subScores TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "hischedule.db")
                 .addMigrations(
@@ -625,6 +651,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
+                    MIGRATION_14_15,
                 )
                 .build()
                 .also { instance = it }

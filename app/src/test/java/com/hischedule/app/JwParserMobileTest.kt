@@ -136,6 +136,22 @@ class JwParserMobileTest {
         assertTrue(JwParser.parseMobileKbList("""{"kbList":[]}""", term).isEmpty())
     }
 
+    /** 周次无法解析时跳过并给警告，不再把它当成「全周都有课」。 */
+    @Test
+    fun malformedWeeksAreSkippedWithWarning() {
+        val body = mobileBody(
+            """"kcmc":"坏周次","xqj":"5","jc":"1-2","zcd":"周次待定","xm":"张三","cdmc":"教室"""",
+        )
+        val term = JwParser.mobileSemester("2026", "3")!!
+        val warnings = mutableListOf<String>()
+
+        val courses = JwParser.parseMobileKbList(body, term, warnings)
+
+        assertTrue(courses.isEmpty())
+        assertEquals(1, warnings.size)
+        assertTrue(warnings[0].contains("周次无法解析"))
+    }
+
     /** cxXsKb 学期课表接口的真实格式：jc 带「节」后缀、单周课 zcd 写「第N周」。 */
     @Test
     fun parsesCxXsKbRealFormats() {

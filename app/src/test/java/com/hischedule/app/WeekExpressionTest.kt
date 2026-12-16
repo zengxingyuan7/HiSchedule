@@ -2,6 +2,7 @@ package com.hischedule.app
 
 import com.hischedule.app.domain.WeekExpression
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WeekExpressionTest {
@@ -26,6 +27,14 @@ class WeekExpressionTest {
         // 双周以前被解析成「全部周次」（parity 记成 2，和 周次%2 永远对不上），这里钉住。
         assertEquals(setOf(2, 4, 6, 8), WeekExpression.parse("2-8周(双)", 20))
         assertEquals(setOf(2, 4, 6, 8), WeekExpression.parse("2-8周双", 20))
+    }
+
+    @Test
+    fun `parseExplicit rejects malformed expressions without changing parse fallback`() {
+        assertNull(WeekExpression.parseExplicit("周次待定", 20))
+        assertNull(WeekExpression.parseExplicit("", 20))
+        assertEquals((1..20).toSet(), WeekExpression.parse("周次待定", 20))
+        assertEquals(setOf(1, 3), WeekExpression.parseExplicit("1-3周(单)", 20))
     }
 
     /** 周次面板写回的是 format 的产物，再 parse/display 一遍必须回到同一个集合。 */

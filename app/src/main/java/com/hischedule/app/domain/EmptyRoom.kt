@@ -15,6 +15,13 @@ data class EmptyRoom(
     val campus: String,
     /** 所属教学楼（`jxlmc`，缺省时退回 `lh` 或从教室名里截）。 */
     val building: String,
+    /**
+     * 楼栋的查询主键（优先 `lh`，缺失时退回 `jxlmc` / 楼栋显示名）。
+     *
+     * 不显示；显示名始终看 [building]。现在楼栋只在结果区本地筛选，按显示名分组，
+     * 这个键仅作归组 / 测试用。
+     */
+    val buildingKey: String = building,
     /** 楼层（`lch`），教务有时给「3」、有时给「3楼」，统一在 [floorText] 里收口。 */
     val floor: String,
     /** 教室类别（`cdlbmc`）：多媒体教室 / 机房 / 普通教室…… */
@@ -61,3 +68,38 @@ data class EmptyRoom(
  * [id] 为 null 表示「全部」——接口对空串就是全查。
  */
 data class EmptyRoomOption(val id: String, val name: String)
+
+/**
+ * 只保留当前校区的教室。
+ *
+ * 查询已经带 `xqh_id`，这里再兜一层，防止接口偶发混入别的校区。整批都没有
+ * `xqmc` 时放行：那是老接口口径，严格筛会把教室全筛没。
+ */
+fun filterEmptyRoomsByCampus(rooms: List<EmptyRoom>, campusName: String): List<EmptyRoom> {
+    val target = campusName.trim()
+    if (target.isEmpty()) return rooms
+    return if (rooms.any { it.campus.isNotBlank() }) {
+        rooms.filter { it.campus.trim() == target }
+    } else {
+        rooms
+    }
+}
+
+/**
+ * 从一次查询结果里的教室推导楼栋选项，按 [EmptyRoom.buildingKey] 去重、按显示名排序。
+ *
+ * 空教室页的楼栋筛选条（`EmptyRoomBuildingRail`）按 [EmptyRoom.building] 显示名分组、
+ * 并带上每栋的间数，不做服务端楼栋过滤，也不用这个函数。这里保留为归组工具与单测用。
+ */
+fun emptyRoomBuildingOptions(rooms: List<EmptyRoom>): List<EmptyRoomOption> {
+    val namesByKey = LinkedHashMap<String, String>()
+    rooms.forEach { room ->
+        val key = room.buildingKey.trim().ifEmpty { room.building.trim() }
+        val name = room.building.trim().ifEmpty { key }
+        if (key.isEmpty() || name.isEmpty()) return@forEach
+        val previous = namesByKey[key]
+        if (previous == null || name.length < previous.length) namesByKey[key] = name
+    }
+    return namesByKey.map { (id, name) -> EmptyRoomOption(id = id, name = name) }
+        .sortedWith(compareBy<EmptyRoomOption> { it.name }.thenBy { it.id })
+}

@@ -13,8 +13,17 @@ object WeekExpression {
     private val SEGMENT_SEPARATOR = Regex("[，,、;；\\s]+")
     private val RANGE_SEPARATOR = Regex("[-~—]")
 
-    fun parse(expr: String?, totalWeeks: Int): Set<Int> {
-        if (expr.isNullOrBlank() || totalWeeks <= 0) return (1..totalWeeks.coerceAtLeast(0)).toSet()
+    fun parse(expr: String?, totalWeeks: Int): Set<Int> =
+        parseExplicit(expr, totalWeeks) ?: (1..totalWeeks.coerceAtLeast(0)).toSet()
+
+    /**
+     * 严格版：只有真的解析出至少一周才返回集合。
+     *
+     * 空表达式、乱码、只有「周次待定」这类说明文字都返回 null，调用方可以据此
+     * 在导课时给用户一条警告并跳过，而不是悄悄当成「全周都有课」。
+     */
+    fun parseExplicit(expr: String?, totalWeeks: Int): Set<Int>? {
+        if (expr.isNullOrBlank() || totalWeeks <= 0) return null
 
         val cleaned = expr
             .replace("第", "")
@@ -54,7 +63,7 @@ object WeekExpression {
                 (from..to).filter { parity == null || it % 2 == parity }.forEach(result::add)
             }
         }
-        return result.ifEmpty { (1..totalWeeks).toSet() }
+        return if (result.isEmpty()) null else result
     }
 
     /**

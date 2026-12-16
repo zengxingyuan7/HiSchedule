@@ -51,10 +51,10 @@
 
 ### 字号 `AppType`
 
-`Hero` 22sp · `Title` 17sp · `RowTitle` 15sp · `Body` 14sp · `BodySmall` 13sp ·
+`Display` 36sp · `Hero` 22sp · `Title` 17sp · `RowTitle` 15sp · `Body` 14sp · `BodySmall` 13sp ·
 `Footnote` 12sp · `Micro` 10sp
 
-**只有这七档。** 需要「差半号」的字号时，不要新开一档，改看是不是该用相邻那一档。
+**只有这八档。** 需要「差半号」的字号时，不要新开一档，改看是不是该用相邻那一档。
 
 ### 动效 `AppMotion`
 
@@ -71,7 +71,9 @@
 `InteractionInk` / `OnInteractionInk` / `InteractionPale` / `InteractionFill` / `InteractionMuted` ·
 `MenuOverlayFill` · `NavigationOverlayFill` / `NavigationOverlayStroke` ·
 `TextPrimary` / `TextSecondary` / `Divider` / `Outline` / `RowPressed` ·
-`IdleCell` · `WarningBg` / `WarningInk` · `DangerInk` · `TopScrim` · `CourseTones` / `DimmedCourseTone`
+`IdleCell` · `WarningBg` / `WarningInk` · `DangerInk` ·
+`ScoreExcellent` / `ScoreGood` / `ScoreAverage` / `ScorePass` / `ScoreFail` ·
+`TopScrim` · `CourseTones` / `DimmedCourseTone`
 
 `Accent`（浅 `#4A7CF0` / 深 `#8FB2FF`）**只有一个用途**：课表里「选中的周次」。
 
@@ -130,7 +132,11 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头）。`titlePrefix` 是标题前同字号次级色的一段（考试页的 `12-10` 日期），**长度必须固定**才排得成一列，别拿它当第二段标题 |
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
 | `SettingsDivider` | 同上 | 组内发丝线，缩进由卡片下发 |
-| `HeroMetricCard` | `components/settings/HeroMetricCard.kt` | **一个主数字 + 最多三枚并排指标**的汇总卡（成绩页加权绩点）。只在「好几个数字里只有一个是要先看到的那个」时用；数字没有主次就用 `SettingsCard` + `SettingsRow` 一行一个，只有一个数字也别套 |
+| `HeroMetricCard` | `components/settings/HeroMetricCard.kt` | **一个主数字 + 最多三枚并排指标**的汇总卡（成绩页加权绩点）。标题交给 `SettingsCard` 放在卡片外，避免撑高卡片；主数字和指标行之间只用留白分组；只在「好几个数字里只有一个是要先看到的那个」时用；数字没有主次就用 `SettingsCard` + `SettingsRow` 一行一个，只有一个数字也别套 |
+| `ScoreDistributionBar` | `components/ScoreDistributionBar.kt` | **一组有序区间 + 每段一个计数**的分布条（成绩页分数段）。段颜色由调用方传入，成绩页按 `ScoreExcellent → ScoreFail` 使用五档语义色；只用于结构分布，不用于时间趋势或多系列对比 |
+| `TermRailPicker` | `components/TermRailPicker.kt` | **学年轨道 + 当前学年的学期并排**的二级选择器（成绩页 / 考试页）。学年点击落到该学年最新学期，学期点击精确切换；两级各共用一条 2dp 短线，切换时滑到新选中项；右侧可带一个结论数字（绩点 / 场次）。学期不是层级选择时不要用 |
+| `EmptyRoomFilterBar` | `components/EmptyRoomFilters.kt` | 空教室查询页的四行条件栏：① 周次行左右等宽对称（`‹ 第 N 周 ›`，无日期区间小字、无「今天」按钮）；② 星期条（7 列 + 滑动下划线）；③ 节次行（`节次` 标签 + 独立文字胶囊，未选无底色、选中 `InteractionInk` 实心反色，无整条灰轨道、无红字警告）；④ 地点行（`地点` 标签 + `校区 · 楼栋` Body/Medium + Selector 尖角，无灰底无建筑图标）。前两行间距 6dp，后组 8dp，组间 12dp，卡片内边距 16/12，不用分隔线 |
+| `EmptyRoomLocationSheet` | `components/EmptyRoomFilters.kt` | 空教室的校区 + 楼栋选择：一张 `GlassSheet` 上半 `CampusRail` 选校区、下半 `BuildingList` 单选楼栋。换校区不关面板，楼栋换成新校区那份（`/cdjy/cdjyMobile_cxXqlhList.html`）；选中楼栋才关闭并开始查询。楼栋是查询条件（`lh`），没有「全部楼栋」 |
 | `FormRow` | `components/FormRow.kt` | 表单里的「标签 + 输入 / 选择」行 |
 | `courseBarBand` | `components/CourseBar.kt` | 白卡左缘的课程色带：中间贴边笔直、两端按比卡片圆角更平缓的弧被裁细到消失（今日页焦点卡、课程详情卡共用）。**调用方必须已按同一圆角裁切卡片**，否则弯尾会探出卡外；课表格子里的横色带不用它 |
 | `AppSwitch` | `components/AppSwitch.kt` | 唯一的开关 |
@@ -338,8 +344,9 @@ Main 通道是子先父后，第一段位移会白丢一帧。
   - 松手不是归零，而是**淡出 120ms**（`PRESS_FADE_MS`）：一次轻点只有 60~90ms，
     归零等于没反馈。这正是「通道有灰色反馈、更新渠道没有」的原因 ——
     前者当初还留着 Material 涟漪，涟漪在松手后继续扩散一段；后者用色块，一闪就没。
-  - `RowPressed` 是按压色的唯一出处（浅 `#E8EAEE` / 深 `#2B3038`），
-    强度对齐涟漪在浅色下的观感（≈10% 黑）。别再调回 `#EFF0F2`（白卡上只差 5%，看不见）。
+  - `RowPressed` 是按压色的唯一出处（浅 `#EAEAEA` / 深 `#2E2E2E`），
+    强度对齐涟漪在浅色下的观感（≈8~10% 黑）。别再调回 `#EFF0F2`（白卡上只差 5%，看不见），
+    也别再用带色相的灰（`#E8EAEE` 蓝通道高 6，整行铺在白卡上会被读成淡蓝）。
   - 表单行（`FormRow`）、学期行、时刻表的「标题 + 值」行、节数加减圆钮、
     课程时段里的「删除」胶囊，全部走同一套；**新写可点行时先看这里，别用默认 `clickable()`**。
 - 弹窗/面板关闭要有退场动画（`Animatable`，入 160 / 退 150）。

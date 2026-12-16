@@ -32,7 +32,7 @@ data class HeroMetric(
  * 「一个主数字 + 几枚并排指标」的汇总卡。
  *
  * 什么时候用：一张卡里同时有好几个数字、但其中**只有一个**是用户进页面要看的那个
- * （成绩页的加权绩点）。主数字用 `AppType.Hero` 单独立住，其余退成一行并排的小指标。
+ * （成绩页的加权绩点）。主数字用 `AppType.Display` 单独立住，其余退成一行并排的小指标。
  * 什么时候别用：数字之间没有主次（那就 [SettingsCard] + 若干 [SettingsRow] 一行一个），
  * 或者只有一个数字（一行 [SettingsRow] 就够，套这张卡是空的）。
  *
@@ -40,8 +40,8 @@ data class HeroMetric(
  * 成绩页原来「加权绩点 3.10」和「挂科 0 门」字号、颜色、字重完全一样，
  * 最重要的那个数被自己的一堆注脚埋掉了（用户反馈「没有层次」）。
  *
- * 版式与 [SettingsCard] 共用同一套：同一个圆角、同一侧留白、同一条发丝分隔线，
- * 所以它和上下相邻的设置卡摆在一起是同一套东西，不是另一种卡。
+ * 版式与 [SettingsCard] 共用同一套：同一个圆角、同一侧留白。
+ * 主数字和指标行之间不再画分隔线：两段内容靠留白分组，卡片里少一条线更安静。
  *
  * @param heroLabel 主数字上面那行小字（「加权绩点」）。
  * @param heroValue 主数字本身，传格式化好的字符串。
@@ -64,7 +64,7 @@ fun HeroMetricCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = AppSpacing.Lg)
-                .padding(top = AppSpacing.Lg, bottom = AppSpacing.Md),
+                .padding(top = AppSpacing.Lg, bottom = AppSpacing.Lg),
         ) {
             Text(
                 text = heroLabel,
@@ -78,8 +78,8 @@ fun HeroMetricCard(
             Row {
                 Text(
                     text = heroValue,
-                    fontSize = AppType.Hero,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = AppType.Display,
+                    fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                     maxLines = 1,
                     softWrap = false,
@@ -97,11 +97,7 @@ fun HeroMetricCard(
                 }
             }
             if (metrics.isNotEmpty()) {
-                Spacer(Modifier.height(AppSpacing.Md))
-                // 卡内分隔线铺满内容宽（两端都不缩进）：它分的是「主数字」和「指标行」
-                // 两个区块，不是两行列表项，缩进反而会让它看起来像某一行的一部分。
-                SettingsDivider(start = 0.dp, end = 0.dp)
-                Spacer(Modifier.height(AppSpacing.Md))
+                Spacer(Modifier.height(AppSpacing.Lg))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
@@ -132,7 +128,7 @@ private fun RowScope.HeroMetricCell(metric: HeroMetric) {
         Text(
             text = metric.value,
             fontSize = AppType.RowTitle,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = metric.valueColor ?: TextPrimary,
             maxLines = 1,
             softWrap = false,

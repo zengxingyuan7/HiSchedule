@@ -3,32 +3,51 @@ package com.hischedule.app.ui.exam
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.ExamPhase
 import com.hischedule.app.domain.countdown
 import com.hischedule.app.domain.shortExamType
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyHint
+import com.hischedule.app.ui.components.FeatureBadge
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
-import com.hischedule.app.ui.components.TermPickerRow
+import com.hischedule.app.ui.components.TermRailPicker
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
-import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.splitTermKey
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.theme.WarningInk
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -63,7 +82,7 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     ScrollPage(
         topBar = {
             PageTopBar(
-                title = "考试查询",
+                title = "考试安排",
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "刷新考试安排",
@@ -92,10 +111,11 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             val past = termExams.filter { it.countdown(now).phase == ExamPhase.PAST }.asReversed()
             Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
                 // 这一行只属于这页：成绩页是「绩点」，考试页是「几场」。
-                TermPickerRow(
+                TermRailPicker(
                     currentKey = currentTermKey.orEmpty(),
                     terms = terms,
                     onPick = { selectedTermKey = it.termKey },
+                    trailingLabel = "共",
                     trailingValue = if (termExams.isEmpty()) null else "${termExams.size} 场",
                 )
                 if (upcoming.isNotEmpty()) ExamGroup(title = "即将进行", exams = upcoming, now = now)
@@ -106,71 +126,204 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
 }
 
 /**
- * 一组考试：一行一场。**日期做行首前缀**、时段与考场在第二行，行尾是倒计时。
+ * 一组考试：一行一场，日期单独占左列。
  *
- * 日期为什么放在标题行而不是单独一列、也不是副标题：一列窄栏要塞「日期 + 起止时段」两行
- * 小字，字更小、还挤；塞进副标题又只是灰字里的第二层。放在标题前面当**同字号次级色前缀**，
- * 读起来是「什么时候 → 考什么」，而且 `MM-dd` 长度固定，一列下来天然对齐，不需要定宽。
+ * 课名是这一行唯一的主色重字；时段、考场、座位都退到 13sp 次级色，
+ * 并且**时段和考场各占一行**——原来三样挤在一条副标题里，长考场名会整段被省略。
+ * 行高固定 [ExamRowMinHeight]，有没有座位、课名长短都不让列表跳动。
  */
 @Composable
 private fun ExamGroup(title: String, exams: List<Exam>, now: LocalDateTime) {
-    // 这一组的行首没有图标，分割线要从标题文字左缘起笔；
-    // 用默认值会按「让开图标」缩进 43dp，看起来就是前面少了一截。
-    SettingsCard(title = title, dividerStart = SettingsStyle.DividerStartNoIcon) {
+    SettingsCard(title = "$title · ${exams.size} 场") {
         // 组内类型全都一样时**不标**：一学期常见「整组都是闭卷」，五行五个一样的标签
         // 既是纯噪音，又把课名挤窄。只有真的混着闭卷 / 开卷 / 补考，标签才有信息量。
         val mixedTypes = remember(exams) {
             exams.map { shortExamType(it.examType) }.distinct().size > 1
         }
         exams.forEachIndexed { index, exam ->
-            if (index > 0) SettingsDivider()
-            val countdown = exam.countdown(now)
-            // 已结束 / 时间待定不再补一句：分组标题和副标题已经说过，
-            // 每一行都顶一个「已结束」，整张卡就变成一列一样的字。
-            val showCountdown = countdown.phase == ExamPhase.UPCOMING ||
-                countdown.phase == ExamPhase.TODAY
-            SettingsRow(
-                title = exam.courseName,
-                // 日期解析失败（只有教务原始串）时不往前缀里塞：原串长度不定，
-                // 塞进这一格会把课名挤没，交给副标题独占一行更安全。
-                titlePrefix = exam.date?.format(MONTH_DAY_FORMAT),
-                subtitle = examTimeLine(exam),
-                value = countdown.label.takeIf { showCountdown },
-                valueColor = TextPrimary,
-                tags = if (mixedTypes) listOf(shortExamType(exam.examType)) else emptyList(),
-                showChevron = false,
+            if (index > 0) {
+                // 分割线落在课名左缘：日期列 + 两道间距，和今日页清单同一种缩进。
+                SettingsDivider(
+                    start = AppSpacing.Lg + ExamDateWidth + AppSpacing.Md,
+                    end = AppSpacing.Lg,
+                )
+            }
+            ExamListRow(exam = exam, now = now, showType = mixedTypes)
+        }
+    }
+}
+
+@Composable
+private fun ExamListRow(exam: Exam, now: LocalDateTime, showType: Boolean) {
+    val countdown = exam.countdown(now)
+    val showCountdown = countdown.phase == ExamPhase.UPCOMING ||
+        countdown.phase == ExamPhase.TODAY
+    val past = countdown.phase == ExamPhase.PAST
+    val date = exam.date
+    val isToday = date == now.toLocalDate()
+    val weekday = date?.let { WEEKDAY_LABELS.getOrNull(it.dayOfWeek.value - 1) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = ExamRowMinHeight)
+            .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(ExamDateWidth)
+                .padding(top = AppSpacing.Xs),
+        ) {
+            if (date != null) {
+                Text(
+                    text = date.format(MONTH_DAY_FORMAT),
+                    fontSize = AppType.BodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = if (isToday) "今天" else weekday.orEmpty(),
+                    fontSize = AppType.Footnote,
+                    color = if (isToday) WarningInk else TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else {
+                // 日期解析失败时不再把教务原串塞进 44dp：原串长度不定，
+                // 交给下面“时段”那一行照原样铺开。
+                Text(
+                    text = "待定",
+                    fontSize = AppType.BodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.width(AppSpacing.Md))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = exam.courseName,
+                    fontSize = AppType.Title,
+                    fontWeight = FontWeight.Medium,
+                    color = if (past) TextSecondary else TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (showType) {
+                    Spacer(Modifier.width(AppSpacing.Xs))
+                    FeatureBadge(
+                        text = shortExamType(exam.examType),
+                        modifier = Modifier.widthIn(max = SettingsStyle.TagMaxWidth),
+                    )
+                }
+            }
+            val time = examTimeText(exam)
+            if (time.isNotBlank()) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Text(
+                    text = time,
+                    fontSize = AppType.BodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val location = exam.location.trim()
+            val seat = exam.seat.trim()
+            if (location.isNotBlank() || seat.isNotBlank()) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = AppIcons.MapPin,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(ExamMetaIconSize),
+                    )
+                    Spacer(Modifier.width(AppSpacing.Xs))
+                    if (location.isNotBlank()) {
+                        Text(
+                            text = location,
+                            fontSize = AppType.BodySmall,
+                            color = if (past) TextSecondary else TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    if (seat.isNotBlank()) {
+                        if (location.isNotBlank()) {
+                            Spacer(Modifier.width(AppSpacing.Xs))
+                            Text(
+                                text = "·",
+                                fontSize = AppType.BodySmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.width(AppSpacing.Xs))
+                        }
+                        Text(
+                            text = "座位 $seat",
+                            fontSize = AppType.BodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+        if (showCountdown) {
+            Spacer(Modifier.width(AppSpacing.Md))
+            Text(
+                text = countdown.label,
+                fontSize = AppType.BodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(top = AppSpacing.Xs),
             )
         }
     }
 }
 
-/** 日期前缀的写法：`12-10`。月日等宽，一列下来不会左右跳。 */
+/** 日期列的写法：`12-10`。月日等宽，一列下来不会左右跳。 */
 private val MONTH_DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
 
+/** 时段只画到分钟：`09:00`，不把 LocalTime 的秒带出来。 */
+private val EXAM_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+private val WEEKDAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+/** 一行一场的行高下限；三行内容 + 上下留白，考试再多也不会忽高忽低。 */
+private val ExamRowMinHeight = 92.dp
+
+/** 日期列定宽：`MM-dd` 等宽，周几和日期都从这里起笔。 */
+private val ExamDateWidth = 44.dp
+
+private val ExamMetaIconSize = 14.dp
+
 /**
- * 副标题一行：`10:10-12:10 · 钟海楼03028(多) · 座位 12`。
+ * 考试时段：`09:00–11:00`。
  *
  * 起止时段**必须两个都写**：只留开场时间等于把「考多久」删了（这个坑踩过一次）。
  * 教务只给了开场、或只给了结束，就照实写一个，不补破折号假装齐整。
- *
- * 时间与地点串成一行而不是分两行：日期已经上了标题行，这一行再拆两行，
- * 整条就是三行文字、卡白白高一截；一行串起来的长度（约 24 字）在 12sp 下放得下。
+ * 日期解析失败时退回教务原串，不把原串硬塞进日期列。
  */
-private fun examTimeLine(exam: Exam): String {
-    val whenText = if (exam.date == null) {
-        // 日期解析失败：教务原串（「2026-06-18(09:00-11:00)」这种）照原样铺在这一行。
-        exam.rawTime
-    } else when {
-        exam.start != null && exam.end != null -> "${exam.start}-${exam.end}"
-        exam.start != null -> "${exam.start}"
-        exam.end != null -> "${exam.end}"
+private fun examTimeText(exam: Exam): String {
+    if (exam.date == null) return exam.rawTime.trim()
+    val start = exam.start
+    val end = exam.end
+    return when {
+        start != null && end != null ->
+            "${start.format(EXAM_TIME_FORMAT)} – ${end.format(EXAM_TIME_FORMAT)}"
+        start != null -> start.format(EXAM_TIME_FORMAT)
+        end != null -> end.format(EXAM_TIME_FORMAT)
         else -> ""
     }
-    val place = listOfNotNull(
-        exam.location.ifBlank { null },
-        exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" },
-    ).joinToString(" · ")
-    return listOf(whenText, place)
-        .filter { it.isNotBlank() }
-        .joinToString(" · ")
 }

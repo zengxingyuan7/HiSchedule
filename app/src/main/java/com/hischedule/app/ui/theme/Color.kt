@@ -68,6 +68,11 @@ data class AppColors(
     val warningBg: Color,
     val warningInk: Color,
     val dangerInk: Color,
+    val scoreExcellent: Color,
+    val scoreGood: Color,
+    val scoreAverage: Color,
+    val scorePass: Color,
+    val scoreFail: Color,
     val scrim: Color,
     val topScrim: Color,
 
@@ -174,15 +179,23 @@ val LightAppColors = AppColors(
     // 在白卡上看着发灰）。纯白 + 0.72 透明度，落在页面灰底上仍是白，落在白卡上靠
     // 自绘阴影和那圈高光分边界。
     glassDock = Color.White,
-    // 按压色：整行铺的一块浅灰。原来的 #EFF0F2 压在白卡上只差 5% 亮度，
-    // 和 Material 涟漪（10% 黑 ≈ #E6E6E6）放在一起看就是「一边有一点、一边没有」。
-    // 收到 #E8EAEE（≈8%）——白卡上看得见，又没重到像选中态。
-    rowPressed = Color(0xFFE8EAEE),
+    // 按压色：整行铺的一块浅灰。深度取 ≈8%（原 #EFF0F2 在白卡上只差 5% 亮度，
+    // 和 Material 涟漪 10% 放一起是「一边有一点、一边没有」）。
+    //
+    // **必须是纯中性灰（R=G=B）**：上一版是 #E8EAEE，蓝通道比红高 6、色相 217°，
+    // 单看只差一点点，但整行 58dp 铺开、又落在纯白卡上，白底把这点偏色放大成「淡蓝」，
+    // 用户 2026-12-15 直接问「怎么像蓝色，以前是灰色」。灰就写灰，别借色相。
+    rowPressed = Color(0xFFEAEAEA),
     idleCell = Color(0xFFF3F4F6),
 
     warningBg = Color(0xFFFDF4E3),
     warningInk = Color(0xFF8A5B12),
     dangerInk = Color(0xFFB3402F),
+    scoreExcellent = Color(0xFF337E5E),
+    scoreGood = Color(0xFF367985),
+    scoreAverage = Color(0xFF5A69AC),
+    scorePass = Color(0xFF956A1B),
+    scoreFail = Color(0xFFAF4B3F),
     scrim = Color.Black,
     topScrim = Color(0xFF2E2E33),
 
@@ -223,12 +236,18 @@ val DarkAppColors = AppColors(
     glassContainer = Color(0xFF121212).copy(alpha = 0.4f),
     glassSheet = Color(0xFF121212).copy(alpha = 0.72f),
     glassDock = Color(0xFF2A2A2D),
-    rowPressed = Color(0xFF2B3038),
+    // 按压色同浅色档：纯中性灰，不带蓝（#2B3038 在深色卡上也是「一按发蓝」）。
+    rowPressed = Color(0xFF2E2E2E),
     idleCell = Color(0xFF272C34),
 
     warningBg = Color(0xFF332A18),
     warningInk = Color(0xFFE6BD72),
     dangerInk = Color(0xFFF09A8B),
+    scoreExcellent = Color(0xFF78C79C),
+    scoreGood = Color(0xFF82BDCD),
+    scoreAverage = Color(0xFF9EAEE8),
+    scorePass = Color(0xFFE2B96C),
+    scoreFail = Color(0xFFF09A8B),
     scrim = Color.Black,
     topScrim = Color(0xFF000000),
 
@@ -345,6 +364,16 @@ val WarningInk: Color
     @Composable get() = LocalAppColors.current.warningInk
 val DangerInk: Color
     @Composable get() = LocalAppColors.current.dangerInk
+val ScoreExcellent: Color
+    @Composable get() = LocalAppColors.current.scoreExcellent
+val ScoreGood: Color
+    @Composable get() = LocalAppColors.current.scoreGood
+val ScoreAverage: Color
+    @Composable get() = LocalAppColors.current.scoreAverage
+val ScorePass: Color
+    @Composable get() = LocalAppColors.current.scorePass
+val ScoreFail: Color
+    @Composable get() = LocalAppColors.current.scoreFail
 val TopScrim: Color
     @Composable get() = LocalAppColors.current.topScrim
 
