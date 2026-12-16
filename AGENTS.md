@@ -6,7 +6,26 @@ HiSchedule（Hi 课表）：广东海洋大学教务课表 App，**仅 Android �
 ## 动手前必读
 
 1. **`docs/UI_STYLE.md`** —— 设计系统：token、公共组件清单、硬规矩。**改任何界面之前先读**。
-2. `.workbuddy/memory/MEMORY.md` —— 项目长期约定（发版流程、教务导入结论、玻璃踩坑清单）。
+2. `.workbuddy/memory/MEMORY.md` —— 项目长期约定（发版流程、教务导入结论、玻璃踩坑清单），并按需读同目录专题分册。
+
+## 记忆规范（所有 AI 工具统一，必须遵守）
+
+- **唯一入口**：本文件（`AGENTS.md`）是所有 AI 工具的规范入口。根目录的 `CLAUDE.md`、`GEMINI.md`、
+  `.cursor/rules/`、`.github/copilot-instructions.md`、`.windsurfrules` 只是指向这里的薄壳；
+  **不要在任何工具私有文件里另写规则或另存记忆**。
+- **长期记忆只在 `.workbuddy/memory/`**：
+  - `MEMORY.md`：跨领域硬规则 + 分册索引，只写「现在生效」的约定，不写流水账。
+  - 专题分册（`GLASS.md` / `SHEET.md` / `GESTURE.md` / `WIDGET.md` / `IMPORT.md` / `JW_PROTOCOL.md` / `SCREENS.md`）：
+    当前有效结论；动手前读对应分册。
+  - `YYYY-MM-DD.md`：只追加当天工作日志，是历史流水、不是规范；**可能含被推翻的旧结论或已删除的临时文件路径，
+    不得作为现状依据**。现状以代码 + 专题分册 + `MEMORY.md` 为准。
+- **结论被推翻时直接改掉旧结论**：同一主题只保留现行版本，不要让新旧两段并存；日志里记一句「推翻 X 日某条」即可。
+- **不把截图 / 临时产物留进项目或记忆**：验证截图、抓包 HTML、dump、数据库、cookie 一律放系统临时目录，
+  用完即删；记忆里不写截图路径，不引用图片作为必读。`.workbuddy/tmp/` 是可随时清空的暂存区，
+  任务结束就清掉；文档与流程不得依赖其中任何文件。
+- **不落敏感数据**：cookie / 票据 / 账号密码 / 带学号数据库绝不写进项目文件或记忆。
+- **收尾检查**：`git status` 里不应出现 `.tmp*`、`$null`、图片等临时产物；`.workbuddy/tmp/` 已清空；
+  当天日志与相关分册已更新。
 
 ## 命令
 
