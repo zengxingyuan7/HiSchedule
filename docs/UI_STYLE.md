@@ -91,7 +91,7 @@
 
 **周次的选中态分两种画法**（`WeekPickStyle`，别再统一成一种）：
 
-- 单选「选择周次」→ `Solid`：蓝色实心圆 + 反色数字。全场只有一颗，落点最强。
+- 周次网格的单选档（`Solid`）：蓝色实心圆 + 反色数字，全场只有一颗落点；本周页已改用 `WeekRibbonPicker` 时间轴，选中周同样用这一颗 `Accent` 实心圆。
 - 多选「课程周期」→ `Ring`：2dp 空心环 + Accent 加粗数字，不铺色。多选经常一选十几周，
   实心圆排三行就是一堵色块；环只留轮廓，墨水量降下来但仍闭合可辨。
 - `Ring` 下的本周未选用 **1dp** 细环 + Accent 数字，靠线宽和字重与已选分开，**不另借颜色**。
@@ -109,10 +109,11 @@
 
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
-| `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊、系统拉伸过卷、边缘渐隐 |
+| `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊（`topBlur = false` 可关，今日页 / 我的页只要自然上翻）、系统拉伸过卷、边缘渐隐 |
 | `PageTopBar` | `components/PageTopBar.kt` | 二级页顶栏（返回 + 居中标题 + 可选右动作）。换字用 `TopBarContentFade` |
 | `RoundBackButton` | `components/RoundBackButton.kt` | 顶栏左侧圆玻璃返回键（`PageTopBar` 内部已用） |
-| `PageTopScrim` / `rememberTopBarInk` | `components/PageTopScrim.kt` | **固定顶栏 + 标题要反白**的页面（「我的」、周课表）。内容滑到标题下面时压一层灰幕、字翻白；标题不反白的页面别用，多一层灰只会让顶栏发脏 |
+| `FadeAwayTitle` | `components/FadeAwayTitle.kt` | 随滚动淡出的大标题容器（今日页日期、我的页「我的」）：上划时按滚动进度慢慢缩小、变淡、往左上偏移，最后消失；不固定、不改布局，回顶原样回来 |
+| `PageTopScrim` / `rememberTopBarInk` | `components/PageTopScrim.kt` | 固定顶栏 + 标题要反白的页面用（当前无页面使用：「我的」与今日页已改为标题随内容滚、不反白；课表页内联同一套曲线）。标题不反白、不固定的页面别用，多一层灰只会让顶栏发脏 |
 
 顶栏标题要读滚动位置时，从外面把 `scrollState` 传给 `ScrollPage(scrollState = …)`——
 `ScrollPage` 默认自己新建一个，那种页面里的顶栏读不到滚动。
@@ -133,7 +134,8 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
 | `SettingsDivider` | 同上 | 组内发丝线，缩进由卡片下发 |
 | `HeroMetricCard` | `components/settings/HeroMetricCard.kt` | **一个主数字 + 最多三枚并排指标**的汇总卡（成绩页加权绩点）。标题交给 `SettingsCard` 放在卡片外，避免撑高卡片；主数字和指标行之间只用留白分组；只在「好几个数字里只有一个是要先看到的那个」时用；数字没有主次就用 `SettingsCard` + `SettingsRow` 一行一个，只有一个数字也别套。内容也单独导出为 `HeroMetricContent`（不带卡片外壳），给已经把内容放进自己卡片的调用方（成绩页「汇总 / 成绩分布」同卡左右滑） |
-| `ScoreDistributionBar` | `components/ScoreDistributionBar.kt` | **一组有序区间 + 每段一个计数**的分布条（成绩页分数段）。段颜色由调用方传入，成绩页按 `ScoreExcellent → ScoreFail` 使用五档语义色；只用于结构分布，不用于时间趋势或多系列对比 |
+| `ScoreDistributionBar` | `components/ScoreDistributionBar.kt` | **一组有序区间 + 每段一个计数**的竖柱分布图（成绩页分数段）：每列自上而下是「数量 → 竖柱（浅色轨道兜底，柱高按最大档归一）→ 区间名」，三者同列居中；柱颜色由调用方传入，成绩页按 `ScoreExcellent → ScoreFail` 使用五档语义色；`active = true` 时柱子从 0 长到目标高度（360ms + 逐档错峰 28ms），切走再回来重播；只用于结构分布，不用于时间趋势或多系列对比 |
+| `PagerDots` | `components/PagerDots.kt` | **2–5 页的分页导航点**：未选中 6dp 中性灰圆点（`InteractionInk` 22% 透明度，不用偏蓝的 `Outline`），当前页拉成 18dp 胶囊（`InteractionInk`），切换时宽度 180ms 过渡；只是状态指示不做点击（切页入口留给标签或手势），只有一页时不渲染。成绩页「汇总 / 成绩分布」卡下方居中 |
 | `TermRailPicker` | `components/TermRailPicker.kt` | **学年轨道 + 当前学年的学期并排**的二级选择器（成绩页 / 考试页）。学年点击落到该学年最新学期，学期点击精确切换；两级各共用一条 2dp 短线，宽度取选中文字实测宽度但封顶 18dp（居中短划，不通栏）、贴着文字下沿留 3dp，切换时滑动并同步变宽变窄；右侧可带一个结论数字（绩点 / 场次）；结论标签默认灰色小字，传 `trailingLabelEmphasized` 时与数字同色同字重（考试页「共 5 场」连成一句）。学期不是层级选择时不要用 |
 | `EmptyRoomFilterBar` | `components/EmptyRoomFilters.kt` | 空教室查询页的四行条件栏：① 周次行左右等宽对称（`‹ 第 N 周 ›`，无日期区间小字、无「今天」按钮）；② 星期条（7 列 + 滑动下划线，高 48dp、底部留 4dp 让日期不贴着线）；③ 节次行（`节次` 标签 + 独立文字胶囊，未选无底色、选中 `InteractionInk` 实心反色，无整条灰轨道、无红字警告）；④ 地点行（`地点` 标签 + `校区 · 楼栋` Body/Medium + Selector 尖角，无灰底无建筑图标）。前两行间距 6dp，后组 8dp，组间 12dp，卡片内边距 16/12，不用分隔线 |
 | `EmptyRoomLocationSheet` | `components/EmptyRoomFilters.kt` | 空教室的校区 + 楼栋选择：一张 `GlassSheet` 上半 `CampusRail` 选校区、下半 `BuildingList` 单选楼栋（两段之间只用留白分隔，无分割线）；内容区固定高度 `LocationSheetBodyHeight`（校区轨 + 楼栋列表上限），切校区或加载中提示时面板不忽高忽低。换校区不关面板，楼栋换成新校区那份（`/cdjy/cdjyMobile_cxXqlhList.html`）；选中楼栋才关闭并开始查询。楼栋是查询条件（`lh`），没有「全部楼栋」 |
@@ -165,6 +167,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `ConfirmDialog()` | 同上 | 删除确认的**居中**载体（参数与上面一一对应）。触发点在屏幕中部时用它 |
 | `MenuOptionRow` | 同上 | 弹窗里的单选行（通道选择等） |
 | `GlassSheet` / `GlassSheetCard` | `components/GlassSheet.kt` | 底部大面板（真 backdrop + vibrancy + blur 16dp）。标题下的说明传 `note`，不要自己写 `Text` |
+| `WeekRibbonPicker` | `components/WeekRibbonPicker.kt` | 本周页顶栏展开的**液态玻璃周次时间轴浮卡**（`drawBackdrop`：本周页课表录制层真采样 + vibrancy + blur(16dp) + lens(24/48dp) + 库高光/投影，无采样时退化半透明白）：贴标题下方不遮整屏；头行只给选中周日期区间 `M.d – M.d`（正在本周时前缀「本周 ·」，不在本周时右侧给「回到本周」），下面按视口宽度等分一屏 **6 周**，每项只显示周号（**不再逐周标日期**，避免数字堆砌；当前周在周号下方一颗 4dp `Accent` 圆点，被选中时不重复），铺满整卡；首尾周贴视口两端不居中，还有内容的一侧贴边 20dp 渐隐（`animateFloatAsState` 平滑）；选中周 `Accent` 实心圆；进出场同 `AnimatedPopupMenu`：从标题处缩放弹开（X/Y 两条弹簧轻过冲）+ 淡入，收起等缩到 1% 再卸载；点周立即换周并收起，点卡外 / 再点标题 / 返回键收起；选中周以 lambda 传入，只重绘本卡 |
 | `WheelPickerSheet` / `WheelSpec` | `components/WheelSheets.kt` | **滚轮选择面板的唯一入口**：列数 / 列宽 / 行高 / 可见行数都是参数。`DurationSheet` 是它的单列特例 |
 | `rememberWheelRangeState` | `components/WheelRange.kt` | **区间滚轮**（节数、时段起止）的联动状态：两侧各记「用户定下的值」，被顶开只是临时位移，滚回来会自己回原位 |
 | `AnimatedPopupMenu` / `PopupMenuItem` | `components/AnimatedPopupMenu.kt` | 自绘下拉菜单（「更多」菜单）。**直接调用，不要再包一层 `XxxMenuPopup`** |
@@ -188,7 +191,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
   载体不变）。这种别硬做成底部面板——确认键落到屏底，手指反而要多够一次。
 - **提示类 → 居中 `AppConfirmDialog`**：撞课、课表已存在、更新提示、开学日期提醒。这些是
   「读一句话、点知道了」，不需要连着操作。
-- **挑一个值或勾一组 → `GlassSheet` / `WheelPickerSheet`**（周次、周数、开学日期、时长、课程周期）。
+- **挑一个值或勾一组 → `GlassSheet` / `WheelPickerSheet`**（周数、开学日期、时长、课程周期）；本周页的周次切换用顶栏展开的 `WeekRibbonPicker` 时间轴。
 - **就地切一组等价入口 → 顶栏「当前值 + 上下双尖角」+ `AnimatedPopupMenu`**（2026-12-10）：
   手动网页导入页的「校园网 / WEBVPN」。文字写**现在是哪条**，右侧 `Icons.Outlined.UnfoldMore`
   （`<>` 竖起来）只表示「这里还能选」。别做成一颗写着「切换」的按钮——那是把「切换什么、
@@ -219,6 +222,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `pressHighlight(color)` | `components/PressHighlight.kt` | **整行可点**的行：按下铺纯色、松手淡出 120ms、无涟漪 |
 | `noRippleClick` | `components/PressHighlight.kt` | **几个字可点**的文字入口：无任何按下反馈 |
 | `AnimatedListRow` | `components/AnimatedListRow.kt` | 列表行的出现 / 移除动画 |
+| `StateTransition` | `components/StateTransition.kt` | **加载中 / 空 / 失败 / 有内容**之间的状态切换：旧内容 120ms 淡出上移、新内容 180ms 淡入上浮 8dp，高度 220ms 补间且不裁剪；考试页、成绩页、空教室页和成绩分项加载都用它 |
 | `ScrollEdgeFade` | `components/ScrollEdgeFade.kt` | 滚动区上下边缘渐隐 |
 | `animateGlassSize` | `components/GlassSizeAnimation.kt` | 玻璃补间尺寸（**不能**用 `animateContentSize`） |
 | `RubberBandScrollBox` / `RubberBandPagerBox` | `components/` | 回弹（纵向滚动 / 横向翻周），共用 `BandSpring` |
@@ -318,6 +322,13 @@ Main 通道是子先父后，第一段位移会白丢一帧。
 - 不用独立 `Dialog` 窗口；弹窗一律 `AppDialog`。
 - 不新增第二种胶囊、开关、卡片、标签、箭头、图标：图标只从 `AppIcons` 取，
   网格 / 线帽已定死（24 / 圆头），线宽主图标 2dp、行尾折角 1.5dp，不要在调用处改。
+- 带**系统阴影**（`Surface(shadowElevation)` / `shadow()`）的卡片，进出场只用
+  `Modifier.offset` 位移，不包 `expandVertically` / `shrinkVertically` / 淡入 / `scale`：
+  前者自带 `clipToBounds`、后两者建离屏层，会把圆角阴影沿矩形边界裁成方角（卡片圆角、
+  阴影方角的老毛病）。显隐由组件自己管挂载（动画结束后卸载）。
+- 用 `drawBackdrop` **自绘阴影**的玻璃浮层（`AnimatedPopupMenu`、`WeekRibbonPicker`、玻璃面板）
+  不受上一条限制：阴影随图层一起缩放，进出场用 `graphicsLayer` 缩放 + 淡入（从触发点弹开）。
+  别给它们套 `expandVertically`（那是硬裁剪，不是弹开）。
 
 ### 玻璃
 

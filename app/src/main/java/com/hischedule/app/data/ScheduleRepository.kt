@@ -214,7 +214,7 @@ class ScheduleRepository(
     /**
      * 保存那唯一一套作息，并立刻生效。
      *
-     * 节次同时写进 settings：课表、课前提醒、导入解析都读 settings.periodTimes，
+     * 节次同时写进 settings：课表、导入解析都读 settings.periodTimes，
      * 不能只改库里的那一行。
      */
     suspend fun saveTimetable(
@@ -285,7 +285,7 @@ class ScheduleRepository(
             exams = data.exams.map(Exam::toEntity),
             grades = data.grades.map(Grade::toEntity),
         )
-        // 节次时间以库里的作息为准：课表、课前提醒、导入解析读的都是 settings.periodTimes。
+        // 节次时间以库里的作息为准：课表、导入解析读的都是 settings.periodTimes。
         val periods = template?.periodTimes ?: data.settings.periodTimes
         settings.restore(
             data.settings.copy(
@@ -302,12 +302,6 @@ class ScheduleRepository(
     suspend fun markBackupExported(date: LocalDate = LocalDate.now()) =
         settings.setLastBackupAt(date.toString())
 
-    suspend fun setNotifications(enabled: Boolean) = settings.setNotifications(enabled)
-
-    suspend fun setClassReminderMinutes(minutes: Int) = settings.setClassReminderMinutes(minutes)
-    suspend fun setDailyReminder(enabled: Boolean) = settings.setDailyReminder(enabled)
-    suspend fun setDailyReminderTime(time: java.time.LocalTime) =
-        settings.setDailyReminderTime(time)
     suspend fun setStartDate(semesterId: String, date: LocalDate) =
         dao.setSemesterStartDate(semesterId, date.toString())
 

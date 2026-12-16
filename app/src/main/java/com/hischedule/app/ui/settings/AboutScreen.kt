@@ -77,7 +77,7 @@ import com.hischedule.app.ui.MessageCenter
 private val GROUP_GAP = 16.dp
 
 /**
- * 关于页：与「课程提醒」同一套版式——PageTopBar + 圆角卡片分组 + 组内缩进细线。
+ * 关于页：与其它设置类二级页同一套版式——PageTopBar + 圆角卡片分组 + 组内缩进细线。
  *
  * 顶部居中放图标和名字；下面第一张卡是「更新」四行——当前版本（版本号 + 检查更新 +
  * 状态，点整行真实请求 GitHub Releases，有新版弹卡片）、更新日志、自动检测更新、更新渠道。

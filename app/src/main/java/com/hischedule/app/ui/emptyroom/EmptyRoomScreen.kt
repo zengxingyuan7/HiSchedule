@@ -32,6 +32,7 @@ import com.hischedule.app.ui.components.EmptyRoomLocationSheet
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
+import com.hischedule.app.ui.components.StateTransition
 import com.hischedule.app.ui.components.WheelPickerSheet
 import com.hischedule.app.ui.components.WheelSpec
 import com.hischedule.app.ui.components.settings.SettingsCard
@@ -344,96 +345,105 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 PageNote("开学日未设置，周次请手动确认。")
             }
 
-            when {
+            // 这页有六七种提示态（等楼栋、等查询、没读到、没空教室）和结果列表：
+            // 先把当前该显示哪一屏收敛成一个数据，再交给 StateTransition 统一淡入淡出。
+            val pane: EmptyRoomPane = when {
                 state.error != null &&
                     state.resultsCampusId == campusId &&
                     state.resultsBuildingId == buildingId ->
-                    HintSlot { CenteredHint(state.error.orEmpty()) }
+                    EmptyRoomPane.Hint(state.error.orEmpty())
                 // 校区一条都没读回来：以前这里会一直停在「正在准备查询…」——
                 // 那句话是假的，其实什么都没在跑（教务没登录、会话过期、网络不通都会走这里）。
                 // 说清事实并给出下一步，用户才知道是去登录还是点刷新。
                 campusId == null && !state.optionsLoading && state.campuses.isEmpty() ->
-                    HintSlot { CenteredHint("没读到校区，点右上角刷新重试") }
+                    EmptyRoomPane.Hint("没读到校区，点右上角刷新重试")
                 // 节次没选时查询会直接返回，先把这个前提说清楚。
-                sections.isEmpty() -> HintSlot { CenteredHint("先选要用的节次") }
+                sections.isEmpty() -> EmptyRoomPane.Hint("先选要用的节次")
                 // 楼栋读取中的提示只属于「还没生效楼栋」的首次进入：已经查着的当前结果
                 // 不因面板里浏览别的校区而被顶掉。
                 buildingId == null && campusId != null &&
                     (state.buildingsCampusId != campusId || state.buildingsLoading) ->
-                    HintSlot { CenteredHint("正在读取楼栋…") }
+                    EmptyRoomPane.Hint("正在读取楼栋…")
                 buildingId == null && campusId != null &&
                     state.buildingsCampusId == campusId && state.buildings.isEmpty() ->
-                    HintSlot { CenteredHint("没读到这个校区的楼栋，点右上角刷新重试") }
+                    EmptyRoomPane.Hint("没读到这个校区的楼栋，点右上角刷新重试")
                 // 楼栋必选：和网页一样，选好楼栋才发查询。
-                buildingId == null -> HintSlot {
-                    CenteredHint("点上方地点，选好楼栋后开始查询")
-                }
+                buildingId == null -> EmptyRoomPane.Hint("点上方地点，选好楼栋后开始查询")
                 state.resultsCampusId != campusId || state.resultsBuildingId != buildingId ->
-                    HintSlot {
-                        CenteredHint(if (state.loading) "正在查询空教室…" else "正在准备查询…")
-                    }
-                !state.queried || (state.loading && roomsInCampus.isEmpty()) -> HintSlot {
-                    CenteredHint(
+                    EmptyRoomPane.Hint(if (state.loading) "正在查询空教室…" else "正在准备查询…")
+                !state.queried || (state.loading && roomsInCampus.isEmpty()) ->
+                    EmptyRoomPane.Hint(
                         when {
                             state.optionsLoading -> "正在读取校区…"
                             state.loading -> "正在查询空教室…"
                             else -> "正在准备查询…"
                         },
                     )
-                }
-                roomsInCampus.isEmpty() -> HintSlot {
-                    EmptyHint(icon = AppIcons.Building, text = "这节这栋楼没有空教室")
-                }
-                else -> {
-                    // 教务已按楼栋 + 教室号排好，这里只管分组：一组一张卡，标题写明几间。
-                    // 按 `lh` 查回来的都是同一栋，正常只有一组；兜底接口偶尔混入别的楼。
-                    val grouped = remember(roomsInCampus) {
-                        roomsInCampus.groupBy { it.building }
-                            .entries
-                            .sortedByDescending { it.value.size }
+                roomsInCampus.isEmpty() -> EmptyRoomPane.Hint("这节这栋楼没有空教室", asEmpty = true)
+                else -> EmptyRoomPane.Results
+            }
+            StateTransition(state = pane, label = "emptyRoomPane") { currentPane ->
+                when (currentPane) {
+                    is EmptyRoomPane.Hint -> HintSlot {
+                        if (currentPane.asEmpty) {
+                            EmptyHint(icon = AppIcons.Building, text = currentPane.text)
+                        } else {
+                            CenteredHint(currentPane.text)
+                        }
                     }
-                    // 结果头：先回答「有几间、什么时候查的」，再往下读楼栋。
-                    // 改条件时不再整屏清空结果（那会让人以为查询失败），
-                    // 只在右侧把时间换成「查询中…」，新结果回来原地替换。
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SettingsStyle.ScreenPadding),
-                        verticalAlignment = Alignment.CenterVertically,
+                    EmptyRoomPane.Results -> Column(
+                        verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap),
                     ) {
-                        Text(
-                            text = "${roomsInCampus.size} 间空教室",
-                            fontSize = AppType.RowTitle,
-                            fontWeight = FontWeight.Medium,
-                            color = TextPrimary,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        val stamp = when {
-                            state.loading -> "查询中…"
-                            else -> state.queriedAt?.let { "${it.format(TimeFormatter)} 更新" }.orEmpty()
+                        // 教务已按楼栋 + 教室号排好，这里只管分组：一组一张卡，标题写明几间。
+                        // 按 `lh` 查回来的都是同一栋，正常只有一组；兜底接口偶尔混入别的楼。
+                        val grouped = remember(roomsInCampus) {
+                            roomsInCampus.groupBy { it.building }
+                                .entries
+                                .sortedByDescending { it.value.size }
                         }
-                        if (stamp.isNotEmpty()) {
-                            Text(
-                                text = stamp,
-                                fontSize = AppType.BodySmall,
-                                color = TextSecondary,
-                            )
-                        }
-                    }
-                    grouped.forEach { (building, rooms) ->
-                        SettingsCard(
-                            // 只有一栋时标题不写数字：上面那行「41 间空教室」已经报了总数，
-                            // 再写一次「博文楼 · 41 间」是同一个数字说两遍（用户指出的）。
-                            title = if (grouped.size > 1) {
-                                "$building · ${rooms.size} 间"
-                            } else {
-                                building.ifBlank { null }
-                            },
-                            dividerStart = SettingsStyle.DividerStartNoIcon,
+                        // 结果头：先回答「有几间、什么时候查的」，再往下读楼栋。
+                        // 改条件时不再整屏清空结果（那会让人以为查询失败），
+                        // 只在右侧把时间换成「查询中…」，新结果回来原地替换。
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = SettingsStyle.ScreenPadding),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            rooms.forEachIndexed { index, room ->
-                                if (index > 0) SettingsDivider()
-                                EmptyRoomRow(room)
+                            Text(
+                                text = "${roomsInCampus.size} 间空教室",
+                                fontSize = AppType.RowTitle,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            val stamp = when {
+                                state.loading -> "查询中…"
+                                else -> state.queriedAt?.let { "${it.format(TimeFormatter)} 更新" }.orEmpty()
+                            }
+                            if (stamp.isNotEmpty()) {
+                                Text(
+                                    text = stamp,
+                                    fontSize = AppType.BodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        grouped.forEach { (building, rooms) ->
+                            SettingsCard(
+                                // 只有一栋时标题不写数字：上面那行「41 间空教室」已经报了总数，
+                                // 再写一次「博文楼 · 41 间」是同一个数字说两遍（用户指出的）。
+                                title = if (grouped.size > 1) {
+                                    "$building · ${rooms.size} 间"
+                                } else {
+                                    building.ifBlank { null }
+                                },
+                                dividerStart = SettingsStyle.DividerStartNoIcon,
+                            ) {
+                                rooms.forEachIndexed { index, room ->
+                                    if (index > 0) SettingsDivider()
+                                    EmptyRoomRow(room)
+                                }
                             }
                         }
                     }
@@ -519,3 +529,15 @@ private fun defaultTarget(
 
 /** 结果头的「21:47 更新」。 */
 private val TimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+/**
+ * 空教室页当前该显示的那一屏：一种提示（文案不同即不同状态）或结果列表。
+ *
+ * 只用来给 [StateTransition] 当状态键：两个 `Hint` 只有文案完全一样才算同一状态，
+ * 所以「正在读取楼栋…」→「正在查询空教室…」会播一次淡入，而结果刷新期间一直停在
+ * [Results]、不会因为更换条件把已在看的列表整块淡掉。
+ */
+private sealed interface EmptyRoomPane {
+    data class Hint(val text: String, val asEmpty: Boolean = false) : EmptyRoomPane
+    data object Results : EmptyRoomPane
+}

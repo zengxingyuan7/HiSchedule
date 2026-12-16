@@ -7,7 +7,7 @@ import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.currentTeachingWeek
-import com.hischedule.app.domain.reminderSemesterFor
+import com.hischedule.app.domain.activeSemesterFor
 import com.hischedule.app.domain.shortLocation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -84,9 +84,9 @@ internal suspend fun loadWidgetState(
         val repo = ScheduleRepository.get(context)
         val settings = repo.userSettings.first()
         val semesters = repo.semesters.first()
-        // 和课前提醒同一口径：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
+        // 和今日页同一口径：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
         // 挂件不该显示一张早就结束的课表。
-        val semester = semesters.reminderSemesterFor(settings.selectedSemesterId, today)
+        val semester = semesters.activeSemesterFor(settings.selectedSemesterId, today)
             ?: return@runCatching WidgetState(
                 header = dateLabel(today),
                 countLabel = "",

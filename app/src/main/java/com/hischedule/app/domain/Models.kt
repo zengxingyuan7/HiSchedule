@@ -72,7 +72,7 @@ val Semester.academicYearRange: String
  * 开学年份：由「学年 + 第几学期」唯一确定，不给用户选。
  *
  * 国内学年就是 9 月到次年 8 月：第 1 学期（秋季）在前一年 9 月，第 2 学期（春季）在后一年 3 月，
- * 没有第三种可能。留一格年份滚轮只会让人滑出一张不存在的课表（周次、当前课表、提醒全跟着算飞）。
+ * 没有第三种可能。留一格年份滚轮只会让人滑出一张不存在的课表（周次、当前课表全跟着算飞）。
  */
 val Semester.startYear: Int
     get() {
@@ -171,9 +171,8 @@ data class UserSettings(
      * 不再按日期自动推断——用户点哪张就是哪张，退出软件也记住。null 表示还没选
      * （新装、或者把选中的那张删掉了），这时课表页是空态，等用户自己选一张。
      *
-     * 课前提醒不直接跟它走：只有它今天确实在学期范围内才排提醒，否则落回
-     * 「今天正在上的那张」（见 [reminderSemesterFor]），所以换成一张旧课表不会
-     * 把本学期的闹钟清掉。
+     * 今日页与桌面挂件不直接跟它走：只有它今天确实在学期范围内才用它，否则落回
+     * 「今天正在上的那张」（见 [activeSemesterFor]），换成一张旧课表不会影响今天看什么课。
      */
     val selectedSemesterId: String? = null,
     /**
@@ -181,19 +180,6 @@ data class UserSettings(
      * 只用来控制「自动建默认学期」只发生一次：之后用户把学期删光，不再自作主张重建。
      */
     val defaultSemesterCreated: Boolean = false,
-    /** 课前提醒总开关（DataStore 仍用旧 key notifications_enabled，避免迁移）。默认关闭。 */
-    val notificationsEnabled: Boolean = false,
-    /** 课前多少分钟提醒，默认 10 分钟。 */
-    val classReminderMinutes: Int = 10,
-    /** 每日课程汇总提醒开关。 */
-    val dailyReminderEnabled: Boolean = false,
-    /**
-     * 每日提醒的推送时刻，默认 20:30。
-     *
-     * 汇总的永远是「第二天」的课，提前天数不可调：这门课表以周为单位排，
-     * 提前两三天看课最容易和临时调课/请假撞车，只提醒明天最实用。
-     */
-    val dailyReminderTime: LocalTime = LocalTime.of(20, 30),
     /** 正在使用的时间表；为空表示用内置默认作息。 */
     val activeTemplateId: String? = null,
     val periodTimes: List<PeriodTime> = DEFAULT_PERIOD_TIMES,
@@ -296,13 +282,13 @@ fun List<Semester>.semesterCoveringToday(today: LocalDate = LocalDate.now()): Se
     filter { it.covers(today) }.maxByOrNull { it.startDate ?: LocalDate.MIN }
 
 /**
- * 课前提醒该跟着哪张课表：用户选中的那张只要今天还在它的范围内就用它，
- * 否则落到「今天正在上的那张」；都没有就返回 null（不排提醒）。
+ * 今天该按哪张课表看课（今日页、桌面挂件同一口径）：用户选中的那张只要今天还在
+ * 它的范围内就用它，否则落到「今天正在上的那张」；都没有就返回 null（没有今天的课表）。
  *
- * 这样「当前」只剩用户自己点的意思，而换一张旧课表也不会把本学期的闹钟换掉——
- * 旧学期今天早就不在范围内，提醒仍然跟着今天真正在上课的那张。
+ * 这样「当前」只剩用户自己点的意思，而换一张旧课表也不会改变今天看到的内容——
+ * 旧学期今天早就不在范围内，展示仍然跟着今天真正在上课的那张。
  */
-fun List<Semester>.reminderSemesterFor(
+fun List<Semester>.activeSemesterFor(
     selectedId: String?,
     today: LocalDate = LocalDate.now(),
 ): Semester? = firstOrNull { it.id == selectedId && it.covers(today) } ?: semesterCoveringToday(today)

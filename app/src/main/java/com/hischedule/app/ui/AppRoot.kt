@@ -110,7 +110,6 @@ import com.hischedule.app.ui.settings.ChangelogScreen
 import com.hischedule.app.ui.settings.LicenseDoc
 import com.hischedule.app.ui.settings.LicenseScreen
 import com.hischedule.app.ui.settings.LicenseTextScreen
-import com.hischedule.app.ui.settings.NotificationSettingsScreen
 import com.hischedule.app.ui.settings.TimetableSettingsScreen
 import com.hischedule.app.ui.settings.MineScreen
 import com.hischedule.app.ui.settings.SemesterWeeksSheet
@@ -134,7 +133,6 @@ private const val ROUTE_IMPORT = "import"
 /** 旧网页登录页：已适配学校走原生登录，这里只当「协议变天」时的兼容入口。 */
 private const val ROUTE_IMPORT_WEB = "importWeb"
 private const val ROUTE_SEMESTERS = "semesters"
-private const val ROUTE_NOTIFICATIONS = "notifications"
 private const val ROUTE_TIMETABLE = "timetableSettings"
 private const val ROUTE_ADD_COURSE = "addCourse"
 private const val ROUTE_COURSE_MANAGE = "courseManage"
@@ -163,7 +161,6 @@ private val RESTORABLE_ROUTES = setOf(
     ROUTE_ABOUT,
     ROUTE_CHANGELOG,
     ROUTE_LICENSES,
-    ROUTE_NOTIFICATIONS,
     ROUTE_TIMETABLE,
     ROUTE_SEMESTERS,
     ROUTE_COURSE_MANAGE,
@@ -784,7 +781,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
             LocalGlassRecordingSuppressed provides glassRecordingSuppressed,
         ) {
             // 玻璃面板的录制层必须包住「整棵 Scaffold」：选择面板会从二级页（上课时间、
-            // 课程提醒）里打开，玻璃背后要透出的就是那张页面，而不是被 park 掉的 tab 内容。
+            // 课表管理等）里打开，玻璃背后要透出的就是那张页面，而不是被 park 掉的 tab 内容。
             // dock 和面板自己留在这一层外面——它们都要采这份 backdrop，画在层里会采到自己。
             Box(
                 modifier = Modifier
@@ -797,16 +794,17 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                     snackbarHost = {
                         SnackbarHost(
                             hostState = snackbarState,
-                            // Tab 页要躲开底部 dock；二级页要躲开悬浮操作按钮——课表管理页底部
-                            // 是「创建新学期」黑胶囊，删除学期后的「已删除…」提示原来贴着底边，
-                            // 正好把它盖住。二级页用 navigationBarsPadding 对齐按钮的基准线，
-                            // 再留 76dp（按钮高约 50dp + 下边距 14dp）把提示抬到按钮上方。
-                            modifier = Modifier.then(
-                                if (hasSubPage) Modifier
-                                    .navigationBarsPadding()
-                                    .padding(bottom = 76.dp)
-                                else Modifier.padding(bottom = 104.dp),
-                            ),
+                            // Tab 页和二级页的底部位置必须完全一致：提示在子页触发、还没消失时
+                            // 返回主界面，如果两套 padding 数值不同，胶囊会当场跳一下位置
+                            // （原来 Tab 写死 104dp、子页是「导航条 + 76dp」，本机导航条 56px≈21dp，
+                            // 返回时会从 97dp 跳到 104dp，看起来就是突然上升一截）。
+                            //
+                            // 统一按「导航条 + 76dp」：二级页躲开底部悬浮按钮（高约 50dp +
+                            // 下边距 14dp），Tab 页的 dock 上沿在「导航条 + 8dp + 56dp = 导航条
+                            // + 64dp」，同样留出 12dp 空隙；切成手势 / 三键导航时也自动对齐。
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = 76.dp),
                         ) { data ->
                             // 轻提示：底部居中的白色胶囊 + 深色字。
                             // 以前是一行无底灰字，压在白色课表上又轻又飘；胶囊沿用页面卡片
@@ -969,7 +967,6 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                             )
                                         }
                                     },
-                                    onOpenNotifications = { navigateSub(ROUTE_NOTIFICATIONS) },
                                     onOpenTimetable = { navigateSub(ROUTE_TIMETABLE) },
                                     onOpenAbout = { navigateSub(ROUTE_ABOUT) },
                                     // 备份：导出走「另存为」，恢复走系统选文件。
@@ -1098,9 +1095,6 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                         subPage(ROUTE_SEMESTERS) {
                             // 新建课表只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。
                             SemesterScreen(vm = vm, onBack = popBack)
-                        }
-                        subPage(ROUTE_NOTIFICATIONS) {
-                            NotificationSettingsScreen(vm, onBack = popBack)
                         }
                         subPage(ROUTE_TIMETABLE) {
                             // 全 App 只有一套作息，入口直接落在编辑页，没有再套一层列表。

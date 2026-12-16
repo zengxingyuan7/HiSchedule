@@ -6,11 +6,10 @@
     <!-- 应用内下载更新后交给系统安装器：声明后系统才会在安装时引导用户授权
          「允许安装未知应用」（授权结果由用户在系统页里给，不用运行时请求）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 课前/每日提醒必须准点：非精确闹钟会被 OEM（ColorOS 等）对齐到几小时后甚至几天后。
-         USE_EXACT_ALARM 在 13+ 自动授予；12/12L 用 SCHEDULE_EXACT_ALARM（默认授予）。 -->
+    <!-- 挂件边界刷新（上下课时刻）必须准点：非精确闹钟会被 OEM（ColorOS 等）对齐到几小时后，
+         桌面会停在「进行中」标错的旧课表。USE_EXACT_ALARM 在 13+ 自动授予；
+         12/12L 用 SCHEDULE_EXACT_ALARM（默认授予）。 -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
@@ -42,10 +41,6 @@
             </intent-filter>
         </activity>
 
-        <receiver
-            android:name=".notification.ReminderReceiver"
-            android:exported="false" />
-
         <!-- 更新 APK 通过 FileProvider 以 content:// 交给系统安装器，避免 FileUriExposed。 -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -70,8 +65,9 @@
                 android:resource="@xml/widget_today_info" />
         </receiver>
 
+        <!-- 开机后把桌面挂件的边界刷新闹钟排回来（系统开机时会清空现有闹钟）。 -->
         <receiver
-            android:name=".notification.BootReceiver"
+            android:name=".ui.widget.WidgetBootReceiver"
             android:exported="true"
             android:permission="android.permission.RECEIVE_BOOT_COMPLETED">
             <intent-filter>

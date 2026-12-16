@@ -24,10 +24,9 @@ import com.hischedule.app.domain.ScheduleJsonException
 import com.hischedule.app.domain.parseScheduleJson
 import com.hischedule.app.domain.parseBackup
 import com.hischedule.app.domain.planCourseMerge
-import com.hischedule.app.domain.reminderSemesterFor
+import com.hischedule.app.domain.activeSemesterFor
 import com.hischedule.app.domain.scheduleToJson
 import com.hischedule.app.domain.semesterCoveringToday
-import com.hischedule.app.notification.CourseReminder
 import com.hischedule.app.scraper.JwEmptyRoomSync
 import com.hischedule.app.scraper.JwExamGradeSync
 import com.hischedule.app.scraper.JwSessionExpiredException
@@ -130,7 +129,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     )
 
     /**
-     * 「今天」：跨天后提醒要跟着换到下一张正在上的课表、表头的日期与今天高亮也要重算，
+     * 「今天」：跨天后今日页要跟着换到下一张正在上的课表、表头的日期与今天高亮也要重算，
      * 所以日期本身得是个会变的源，而不是某个回调里读一次的 LocalDate.now()。
      *
      * 前台每分钟对一次表，日期没变就不发新值（不会引起任何重组）；
@@ -153,14 +152,14 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /**
-     * 课前提醒跟着哪张课表：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
+     * 今日页与挂件该按哪张课表看课：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
      *
-     * 见 [reminderSemesterFor]。所以「当前」只剩用户自己点的意思，换一张旧课表
-     * 也不会把本学期的闹钟换掉——旧学期今天早就不在范围内。
+     * 见 [activeSemesterFor]。所以「当前」只剩用户自己点的意思，换一张旧课表
+     * 也不会把今天显示的内容换掉——旧学期今天早就不在范围内。
      */
-    val reminderSemester: StateFlow<Semester?> =
+    val activeSemester: StateFlow<Semester?> =
         combine(semesters, today, selectedSemesterId) { list, day, id ->
-            list?.reminderSemesterFor(id, day)
+            list?.activeSemesterFor(id, day)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /** 切换「当前课表」：内存里立刻生效，同时落盘，退出软件也不掉。 */
@@ -180,8 +179,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         if (semester == null) flowOf(emptyList()) else repo.courses(semester.id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 提醒用的课程：和 [reminderSemester] 同一张课表。 */
-    val reminderCourses = reminderSemester.flatMapLatest { semester ->
+    /** 今日页 / 挂件用的课程：和 [activeSemester] 同一张课表。 */
+    val activeCourses = activeSemester.flatMapLatest { semester ->
         if (semester == null) flowOf(emptyList()) else repo.courses(semester.id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -424,8 +423,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 开学日以文件为准（文件里没有就留未知），教学周数取「现有与文件中较大者」，
      * 再按课程排到的最晚周撑开，避免导入漏课。
      *
-     * 导入的这张直接设为当前：用户刚导完，想看的就是它。提醒是否跟着它走另算——
-     * 只有它今天还在学期范围内才排提醒（见 [reminderSemesterFor]）。
+     * 导入的这张直接设为当前：用户刚导完，想看的就是它。今日页是否换过来另算——
+     * 只有它今天还在学期范围内才按它看今天的课（见 [activeSemesterFor]）。
      *
      * 身份判定和教务导入共用 [sameTerm]：教务侧有 `jwTermKey` 时按它认，没有才退回
      * 规范化的学期名。两条导入通路各写一套规则，同一个学期迟早会在库里变成两条。
@@ -529,10 +528,9 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     }
 
     /**
-     * 确认恢复：整库覆盖 + 重排闹钟。
+     * 确认恢复：整库覆盖 + 重排挂件。
      *
-     * 必须重排：闹钟（PendingIntent）挂在旧课程的时段上，课表换了一整套之后不会自己跟着变，
-     * 用户会得到「课表是新的、提醒还是旧的」——而且很难察觉是哪一步错了。
+     * 恢复后挂件要按新库重画并重排边界闹钟，否则桌面还是恢复前那张课表的内容。
      */
     fun confirmRestore(context: Context) {
         val data = _pendingRestore.value ?: return
@@ -547,9 +545,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     val restored = data.settings.selectedSemesterId
                         ?.takeIf { id -> data.semesters.any { it.id == id } }
                     selectedSemesterId.value = restored
-                    // 闹钟按新库重排；失败不影响恢复本身的结果。
-                    runCatching { CourseReminder.rescheduleFromStore(context.applicationContext) }
-                    // 挂件同样要按新库重画+重排边界，否则桌面还是恢复前的课。
+                    // 挂件按新库重画+重排边界，否则桌面还是恢复前的课。
                     runCatching { com.hischedule.app.ui.widget.WidgetRefresh.refresh(context.applicationContext) }
                     MessageCenter.post("已恢复 ${data.semesters.size} 张课表 / ${data.courseCount} 门课")
                 }
@@ -736,22 +732,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             repo.updateCourse(course)
             true
         }
-    }
-
-    fun setNotifications(enabled: Boolean) {
-        viewModelScope.launch { repo.setNotifications(enabled) }
-    }
-
-    fun setClassReminderMinutes(minutes: Int) {
-        viewModelScope.launch { repo.setClassReminderMinutes(minutes) }
-    }
-
-    fun setDailyReminder(enabled: Boolean) {
-        viewModelScope.launch { repo.setDailyReminder(enabled) }
-    }
-
-    fun setDailyReminderTime(time: LocalTime) {
-        viewModelScope.launch { repo.setDailyReminderTime(time) }
     }
 
     fun setLastViewedWeek(week: Int) {
@@ -1018,7 +998,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     }
 
     init {
-        // 跨天时刷新「今天」：提醒要跟着换到下一张正在上的课表，表头的日期、
+        // 跨天时刷新「今天」：今日页要跟着换到下一张正在上的课表，表头的日期、
         // 今天高亮也都按它重算。定时器只做一次日期比较，不触发重组。
         viewModelScope.launch {
             while (true) {

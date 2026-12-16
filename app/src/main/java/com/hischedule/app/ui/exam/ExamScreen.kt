@@ -33,6 +33,7 @@ import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.FeatureBadge
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
+import com.hischedule.app.ui.components.StateTransition
 import com.hischedule.app.ui.components.TermRailPicker
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
@@ -94,32 +95,38 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
         ),
         spacing = SettingsStyle.CardGap,
     ) {
-        if (exams.isEmpty()) {
-            HintSlot {
-                if (syncing) {
-                    CenteredHint("正在获取考试安排…")
-                } else {
+        // 加载中 / 空 / 有内容之间走统一的状态过渡，不再一帧硬切（见 StateTransition）。
+        val examState = when {
+            exams.isNotEmpty() -> "content"
+            syncing -> "loading"
+            else -> "empty"
+        }
+        StateTransition(state = examState, label = "examState") { state ->
+            when (state) {
+                "loading" -> HintSlot { CenteredHint("正在获取考试安排…") }
+                "empty" -> HintSlot {
                     EmptyHint(icon = AppIcons.ClipboardCheck, text = "还没有考试安排")
                 }
-            }
-        } else {
-            // 仓库已按「学期从新到旧、同学期开考时间从早到晚」排好，这里只管分组：
-            // 「即将进行」顺着往下读，「已结束」反过来——最近考完的排最前才有用。
-            val upcoming = termExams.filter { it.countdown(now).phase != ExamPhase.PAST }
-            val past = termExams.filter { it.countdown(now).phase == ExamPhase.PAST }.asReversed()
-            Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
-                // 这一行只属于这页：成绩页是「绩点」，考试页是「几场」。
-                TermRailPicker(
-                    currentKey = currentTermKey.orEmpty(),
-                    terms = terms,
-                    onPick = { selectedTermKey = it.termKey },
-                    trailingLabel = "共",
-                    trailingValue = if (termExams.isEmpty()) null else "${termExams.size} 场",
-                    // 「共」和后面的「5 场」连成一句：同色同字重，不要一个灰小字拖在黑色数字前。
-                    trailingLabelEmphasized = true,
-                )
-                if (upcoming.isNotEmpty()) ExamGroup(title = "即将进行", exams = upcoming, now = now)
-                if (past.isNotEmpty()) ExamGroup(title = "已结束", exams = past, now = now)
+                else -> {
+                    // 仓库已按「学期从新到旧、同学期开考时间从早到晚」排好，这里只管分组：
+                    // 「即将进行」顺着往下读，「已结束」反过来——最近考完的排最前才有用。
+                    val upcoming = termExams.filter { it.countdown(now).phase != ExamPhase.PAST }
+                    val past = termExams.filter { it.countdown(now).phase == ExamPhase.PAST }.asReversed()
+                    Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
+                        // 这一行只属于这页：成绩页是「绩点」，考试页是「几场」。
+                        TermRailPicker(
+                            currentKey = currentTermKey.orEmpty(),
+                            terms = terms,
+                            onPick = { selectedTermKey = it.termKey },
+                            trailingLabel = "共",
+                            trailingValue = if (termExams.isEmpty()) null else "${termExams.size} 场",
+                            // 「共」和后面的「5 场」连成一句：同色同字重，不要一个灰小字拖在黑色数字前。
+                            trailingLabelEmphasized = true,
+                        )
+                        if (upcoming.isNotEmpty()) ExamGroup(title = "即将进行", exams = upcoming, now = now)
+                        if (past.isNotEmpty()) ExamGroup(title = "已结束", exams = past, now = now)
+                    }
+                }
             }
         }
     }
@@ -135,11 +142,6 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
 @Composable
 private fun ExamGroup(title: String, exams: List<Exam>, now: LocalDateTime) {
     SettingsCard(title = "$title · ${exams.size} 场") {
-        // 组内类型全都一样时**不标**：一学期常见「整组都是闭卷」，五行五个一样的标签
-        // 既是纯噪音，又把课名挤窄。只有真的混着闭卷 / 开卷 / 补考，标签才有信息量。
-        val mixedTypes = remember(exams) {
-            exams.map { shortExamType(it.examType) }.distinct().size > 1
-        }
         exams.forEachIndexed { index, exam ->
             if (index > 0) {
                 // 分割线落在课名左缘：日期列 + 两道间距，和今日页清单同一种缩进。
@@ -148,13 +150,17 @@ private fun ExamGroup(title: String, exams: List<Exam>, now: LocalDateTime) {
                     end = AppSpacing.Lg,
                 )
             }
-            ExamListRow(exam = exam, now = now, showType = mixedTypes)
+            ExamListRow(exam = exam, now = now)
         }
     }
 }
 
 @Composable
-private fun ExamListRow(exam: Exam, now: LocalDateTime, showType: Boolean) {
+private fun ExamListRow(exam: Exam, now: LocalDateTime) {
+    val typeLabel = shortExamType(exam.examType)
+    // 闭卷 / 开卷 / 补考这类性质每行都标：整组都是闭卷时也该看见，不能因为「都一样」就藏掉；
+    // 只有教务没给类型（空串，短版兜底成「考试」）时不挂，考试页里写「考试」没有信息量。
+    val showType = exam.examType.isNotBlank()
     val countdown = exam.countdown(now)
     val showCountdown = countdown.phase == ExamPhase.UPCOMING ||
         countdown.phase == ExamPhase.TODAY
@@ -218,7 +224,7 @@ private fun ExamListRow(exam: Exam, now: LocalDateTime, showType: Boolean) {
                 if (showType) {
                     Spacer(Modifier.width(AppSpacing.Xs))
                     FeatureBadge(
-                        text = shortExamType(exam.examType),
+                        text = typeLabel,
                         modifier = Modifier.widthIn(max = SettingsStyle.TagMaxWidth),
                     )
                 }

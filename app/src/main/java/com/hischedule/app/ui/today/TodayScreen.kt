@@ -1,8 +1,8 @@
 package com.hischedule.app.ui.today
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +61,7 @@ import com.hischedule.app.ui.DOCK_HEIGHT
 import com.hischedule.app.ui.LocalTabVisible
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyScheduleHint
+import com.hischedule.app.ui.components.FadeAwayTitle
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.courseBarBand
 import com.hischedule.app.ui.components.pressHighlight
@@ -89,15 +92,15 @@ import java.time.format.DateTimeFormatter
 /**
  * 今日页：只讲今天，一眼看到「现在上到哪」。
  *
- * 页面三层：页头一块（日期 · 周次 · 三个入口）→ 考试区（当天有考试时，焦点考试 + 其余考试）
- * → 课程区（焦点课或紧凑清单）。考试日先回答「几点考、在哪考」，没有考试时课程才占焦点位。
+ * 页面三层：页头（大号粗体日期 + 星期 / 周次 + 三个入口，跟着内容滚）→ 考试区
+ * （当天有考试时，焦点考试 + 其余考试）或课程区（焦点课或紧凑清单）。考试日先回答「几点考、在哪考」，没有考试时课程才占焦点位。
  *
  * 之前的版本把一天所有课压在一条时间轴上，一行里同时塞时间、课名、节次、地点、倒计时，
  * 结果地点被省略号吞掉、信息挤成一小坨。现在把「当前这一节」单独提出来做大卡：
  * 它是今天唯一值得放大读的课，其余课只要能扫到时间地点就够。已上完的课不再画——
  * 全上完时收尾卡一句「今天的课都上完了」就够，清单只列还没上的。
  *
- * 课表口径和课前提醒一致（`reminderSemester`）：选中的那张今天在学期范围内就用它，
+ * 课表口径（`activeSemester`）：选中的那张今天在学期范围内就用它，
  * 否则用今天真正在上的那张；两者都没有才退回用户选中的那张。
  *
  * 时间来源是页面自己的每分钟 tick：既驱动倒计时，也负责跨天后自动换成新的一天。
@@ -110,29 +113,29 @@ fun TodayScreen(
     onOpenGrades: () -> Unit,
     onOpenEmptyRooms: () -> Unit,
 ) {
-    val reminderSemester by vm.reminderSemester.collectAsState()
+    val activeSemester by vm.activeSemester.collectAsState()
     val selectedSemester by vm.selectedSemester.collectAsState()
-    val reminderCourses by vm.reminderCourses.collectAsState()
+    val activeCourses by vm.activeCourses.collectAsState()
     val selectedCourses by vm.selectedCourses.collectAsState()
     val semesters by vm.semesters.collectAsState()
     val settings by vm.settings.collectAsState()
     // 今日页也要读考试：考试那天的第一件事不是「上到哪一节」，是「几点考、在哪考」。
     val exams by vm.exams.collectAsState()
 
-    // 页面要画的那张课表：先按提醒口径取，取不到再退回用户选中的那张。
-    val semester = reminderSemester ?: selectedSemester
+    // 页面要画的那张课表：先按今天口径取，取不到再退回用户选中的那张。
+    val semester = activeSemester ?: selectedSemester
     // 课程数据源必须和 semester 的**来源**一一对应，不能按「两张表是不是同一张」选：
     //
     // 冷启动时 semesters 先到、selectedSemesterId 晚一拍。老写法在 id 到达前走
-    // reminderCourses（读到课 → 页头「还剩 N 节」出现），id 到达后 selectedSemester
+    // activeCourses（读到课 → 页头「还剩 N 节」出现），id 到达后 selectedSemester
     // 变成同一张表、判断翻成 true → 数据源切到 selectedCourses，而它此刻还停在 stateIn
     // 的初值 emptyList() → 节数归零 → 那行消失；等那路读完又出现。用户看到的就是
     // 那行字一会出现一会消失。
     //
-    // 改成直接看 reminderSemester：它非空时 semester 就是它、课程自然取 reminderCourses；
+    // 改成直接看 activeSemester：它非空时 semester 就是它、课程自然取 activeCourses；
     // 它为空时 semester 退到 selectedSemester、课程取 selectedCourses。数据源全程不换，
     // 冷启动只会有一次「空 → 课到齐」，不再来回跳。
-    val courses = if (reminderSemester != null) reminderCourses else selectedCourses
+    val courses = if (activeSemester != null) activeCourses else selectedCourses
 
     val tabVisible = LocalTabVisible.current
     var now by remember { mutableStateOf(LocalDateTime.now()) }
@@ -174,7 +177,11 @@ fun TodayScreen(
         nextCourseAfter(semester, courses, settings.periodTimes, today)
     }
 
+    val scrollState = rememberScrollState()
     ScrollPage(
+        // 只要自然上翻，不要顶部模糊（用户指定）。
+        topBlur = false,
+        scrollState = scrollState,
         contentPadding = PaddingValues(
             // 顶部留白由页头自己带，这里不再重复垫一档。
             top = 0.dp,
@@ -182,10 +189,12 @@ fun TodayScreen(
             bottom = navBar + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + AppSpacing.Xl,
         ),
     ) {
-        // 顶部是这一页的「数据头」：日期 + 周次 + 三个入口。还剩几节挪到页头下方单独一行。
+        // 页头就是滚动内容的第一块：日期抬头 + 三个入口，跟着内容一起滚，
+        // 不钉在顶栏、不压灰幕也不反白（用户指定）；日期两行上划时缩小变淡往左上消失。
         TodayHeaderModule(
             today = today,
             week = semester?.let { currentTeachingWeek(it, today) },
+            scrollState = scrollState,
             onOpenEmptyRooms = onOpenEmptyRooms,
             onOpenExams = onOpenExams,
             onOpenGrades = onOpenGrades,
@@ -316,11 +325,14 @@ fun TodayScreen(
 }
 
 /**
- * 顶部模块：这一页的**数据头**——日期、周次、三个入口，直接落在页面底色上。
+ * 页头：这一页的**数据头**——大号日期抬头 + 星期 / 周次副标题 + 三个入口，直接落在页面底色上。
  *
- * 为什么不是问候语：原来最显眼那行字是「下午好」，信息量约等于零（用户自己知道是下午），
- * 却把真正的数据挤进 12sp 的同一行里，得逐字读完才知道有几个信息。现在那一行的位置
- * 给日期，第二行给周次；考试场次挪到考试区小节，课名仍然是全页唯一的 22sp。
+ * 日期用 `headlineMedium` Bold（和「我的」页大标题同档），下面一行用 `bodySmall`
+ * 写「周三 · 第 14 周」（和课表页的学期名同档），让它像「我的」「第 X 周」一样代表这一页。
+ * 整块跟着内容滚，不钉在顶栏、不压灰幕也不反白（用户指定）。
+ *
+ * 为什么不是问候语：原来最显眼那行字是「下午好」，信息量约等于零；现在那一行给日期，
+ * 第二行给周次。
  *
  * 两条规矩：
  * - **不套白卡**：这页只有焦点大卡和清单两张卡；页头再包一层，三张卡同色同圆角、体量相近，
@@ -331,8 +343,7 @@ fun TodayScreen(
  *   顺序就是列表顺序。
  *
  * 「还剩几节 / 下一节课何时」不放在这里——那是课程区的概要，由调用方画在页头下方、
- * 焦点卡上方，跟页头只隔一档距离。原来塞在页头里当第三行，配一条 2dp 进度条，
- * 和焦点卡那条进行中进度撞成两条，反而把这一页最主要的「现在这节」压小了。
+ * 焦点卡上方，跟页头只隔一档距离。
  *
  * 三个入口常驻，不跟有没有课表挂钩：考试 / 成绩各有自己的缓存与登录抓取，
  * 没课表也能查；空教室点进去会提示先导入课表。入口是全 App 唯一去处，藏起来
@@ -342,6 +353,7 @@ fun TodayScreen(
 private fun TodayHeaderModule(
     today: LocalDate,
     week: Int?,
+    scrollState: ScrollState,
     onOpenEmptyRooms: () -> Unit,
     onOpenExams: () -> Unit,
     onOpenGrades: () -> Unit,
@@ -352,15 +364,14 @@ private fun TodayHeaderModule(
         TodayShortcut(AppIcons.ClipboardCheck, "考试", onOpenExams),
         TodayShortcut(AppIcons.ChartColumn, "成绩", onOpenGrades),
     )
-    // 第二行：星期 + 学期进度。考试场次已经挪到考试卡上方的小节，这里不再重复。
+    // 副标题：星期 + 周次。考试场次已经挪到考试卡上方的小节，这里不再重复。
+    // 「今天没课」只由下面那张空态卡说一次（2026-12-15 用户反馈）——页头只负责
+    // 「今天是什么日子」，有没有课由课程区自己回答。
     val subtitle = buildString {
         append(WeekdayLabels[today.dayOfWeek.value - 1])
         if (week != null) {
             append("  ·  第 $week 周")
         }
-        // 「今天没课」只由下面那张空态卡说一次。以前这里也补一句，
-        // 没课那天一屏两句同样的话（2026-12-15 用户反馈）——页头只负责「今天是什么日子」，
-        // 有没有课由课程区自己回答。
     }
 
     Column(
@@ -372,23 +383,26 @@ private fun TodayHeaderModule(
                 top = AppSpacing.Xl,
             ),
     ) {
-        Text(
-            text = "${today.monthValue}月${today.dayOfMonth}日",
-            fontSize = AppType.Title,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = TextPrimary,
-            maxLines = 1,
-        )
-        Spacer(Modifier.height(AppSpacing.Xs))
-        Text(
-            text = subtitle,
-            fontSize = AppType.Footnote,
-            lineHeight = 16.sp,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        // 日期两行随上划慢慢变小、变淡、往左上角偏移，最后消失（见 FadeAwayTitle）。
+        FadeAwayTitle(scrollState = scrollState) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "${today.monthValue}月${today.dayOfMonth}日",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         // 三个入口常驻：有没有课表都要显示。考试 / 成绩各有自己的本地缓存与教务刷新，
         // 不依赖课表；空教室在没有课表时进页会给出「先导入一张课表」的提示，不是无效按钮。
         Spacer(Modifier.height(AppSpacing.Sm))

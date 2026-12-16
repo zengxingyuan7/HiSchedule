@@ -165,10 +165,6 @@ class BackupJsonTest {
         ),
         settings = BackupSettings(
             selectedSemesterId = autumn.id,
-            notificationsEnabled = true,
-            classReminderMinutes = 15,
-            dailyReminderEnabled = true,
-            dailyReminderTime = LocalTime.of(21, 5),
             lastViewedWeek = 7,
             showOtherWeekCourses = true,
             autoCheckUpdate = false,
@@ -298,15 +294,10 @@ class BackupJsonTest {
     fun `恢复设置时强制标记默认学期已建过`() {
         val settings = richBackup().settings.toUserSettings()
         assertTrue(settings.defaultSemesterCreated)
-        assertEquals(LocalTime.of(21, 5), settings.dailyReminderTime)
         // 导出的设置项要与 UserSettings 一一对得上，别在搬运途中丢字段。
         val roundTrip = UserSettings(
             selectedSemesterId = "s1",
             defaultSemesterCreated = false,
-            notificationsEnabled = true,
-            classReminderMinutes = 20,
-            dailyReminderEnabled = true,
-            dailyReminderTime = LocalTime.of(7, 0),
             activeTemplateId = "builtin-hi",
             periodTimes = DEFAULT_PERIOD_TIMES,
             lastViewedWeek = 3,

@@ -41,15 +41,14 @@ import com.hischedule.app.ui.theme.OnAccent
  *   这个放大没有公开参数能关；长按那颗圆会“鼓”一圈，正是我们不要的。
  * - 它自带的圆形涟漪也和全 App 其它控件（[pressHighlight] 的纯色块、无涟漪）不是一套，
  *   还会被 0.85 的缩放一起缩、圆心半径跟着变形。
- * 自绘之后按压只改轨道颜色，拇指尺寸只跟「开 / 关」有关，按多久都不会变大。
+ * 自绘之后按压只改轨道颜色，拇指尺寸固定 20dp，开、关、按压都不会变。
  *
- * 视觉沿用原来的规格：轨道 44×27dp、拇指关态 14dp 开态 20dp、开启浅蓝 [Accent]、
- * 关闭中性灰 [InteractionFill]；这些都是把 M3 原尺寸（52×32、16/24）按 0.85 折过来的。
+ * 视觉规格：轨道 44×27dp、拇指开 / 关统一 20dp（两端各留 3.5dp）、开启浅蓝 [Accent]、
+ * 关闭中性灰 [InteractionFill]；轨道是把 M3 原尺寸（52×32）按 0.85 折过来的。
  */
 private val TrackWidth = 44.dp
 private val TrackHeight = 27.dp
-private val ThumbUnchecked = 14.dp
-private val ThumbChecked = 20.dp
+private val ThumbSize = 20.dp
 
 /**
  * 开 / 关的进度，0 关、1 开。轨道颜色、拇指直径、拇指位置都从它插值，
@@ -94,11 +93,12 @@ fun AppSwitch(
         label = "appSwitchThumb",
     )
 
-    val thumbSize = lerpDp(ThumbUnchecked, ThumbChecked, progress)
-    // 关态拇指贴左边（垂直居中的边距），开态贴右边；直径变大时两端自动让位。
+    // 拇指开 / 关都是同一个 20dp 圆（用户要求：两态白圆点一样大，统一按开态尺寸），
+    // 只有位置随进度滑动；不再做 14→20 的缩放。两端各留 (轨道高 - 拇指) / 2。
+    val thumbInset = (TrackHeight - ThumbSize) / 2
     val thumbX = lerpDp(
-        (TrackHeight - ThumbUnchecked) / 2,
-        TrackWidth - (TrackHeight - ThumbChecked) / 2 - ThumbChecked,
+        thumbInset,
+        TrackWidth - thumbInset - ThumbSize,
         progress,
     )
 
@@ -123,10 +123,10 @@ fun AppSwitch(
                 .offset {
                     IntOffset(
                         thumbX.roundToPx(),
-                        ((TrackHeight - thumbSize) / 2).roundToPx(),
+                        thumbInset.roundToPx(),
                     )
                 }
-                .size(thumbSize)
+                .size(ThumbSize)
                 .clip(CircleShape)
                 .background(thumbColor),
         )

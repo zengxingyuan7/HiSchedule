@@ -70,8 +70,10 @@ import kotlinx.coroutines.flow.collectLatest
  *        底栏是浮层，内容底部留白要自己把底栏高度算进去。
  * @param spacing 相邻两块内容之间的固定间距，等价于 `Arrangement.spacedBy`。
  * @param bottomBar 钉在屏幕底部的行动区（如 [GlassDockSlot] 包一颗 [GlassDock]），浮在内容之上。
+ * @param topBlur 顶栏模糊带开关：默认 true，滚起来时把滑到状态栏 / 顶栏下的内容糊开。
+ *        传 false 表示这页只要自然上翻、不要顶部模糊（今日页、我的页用）。
  * @param scrollState 这一页的滚动状态。默认在内部新建，只有「顶栏要读滚动位置」的页面
- *        才需要从外面传进来（例如「我的」页标题要跟着反白，见 [PageTopScrim]）。
+ *        才需要从外面传进来（例如顶栏要跟着滚动位置变色，见 [PageTopScrim]）。
  */
 @Composable
 fun ScrollPage(
@@ -81,6 +83,7 @@ fun ScrollPage(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     spacing: Dp = 0.dp,
     bottomBar: (@Composable () -> Unit)? = null,
+    topBlur: Boolean = true,
     scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -103,7 +106,11 @@ fun ScrollPage(
     // 这层录制每帧都要把整页内容多画一遍，只在真的滚动时才挂上：
     // 滚起来立刻挂，回顶后延迟 220ms 再摘——等模糊带 140ms 的淡出走完。
     var blurAttached by remember { mutableStateOf(false) }
-    LaunchedEffect(scrollState) {
+    LaunchedEffect(scrollState, topBlur) {
+        if (!topBlur) {
+            blurAttached = false
+            return@LaunchedEffect
+        }
         snapshotFlow { scrollState.value > 0 }
             .collectLatest { scrolled ->
                 if (scrolled) {
