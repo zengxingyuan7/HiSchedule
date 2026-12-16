@@ -1,0 +1,118 @@
+package com.hischedule.app
+
+import com.hischedule.app.domain.EmptyRoom
+import com.hischedule.app.domain.emptyRoomBuildingOptions
+import com.hischedule.app.domain.filterEmptyRoomsByCampus
+import com.hischedule.app.scraper.JwEmptyRoomSync
+import java.io.IOException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EmptyRoomTest {
+
+    @Test
+    fun `parser keeps building key separate from display name`() {
+        val rooms = JwEmptyRoomSync.parseJson(
+            """
+            {"items":[
+              {"cdbh":"BH0201","cdmc":"博文楼0201","lh":"BW","jxlmc":"博文楼","xqmc":"湖光校区","zws":"60"},
+              {"cdbh":"ZH0302","cdmc":"钟海楼0302","lh":"ZH","jxlmc":"钟海楼","xqmc":"湖光校区","zws":"80"}
+            ]}
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("博文楼", "钟海楼"), rooms.map { it.building })
+        assertEquals(listOf("BW", "ZH"), rooms.map { it.buildingKey })
+    }
+
+    @Test
+    fun `building key falls back to display name when lh is missing`() {
+        val rooms = JwEmptyRoomSync.parseJson(
+            """
+            {"items":[
+              {"cdbh":"ZL402","cdmc":"主教学楼402","jxlmc":"主教学楼","xqmc":"湖光校区","zws":"80"}
+            ]}
+            """.trimIndent(),
+        )
+
+        assertEquals("主教学楼", rooms.single().buildingKey)
+    }
+
+    @Test
+    fun `building list from campus endpoint keeps JXLDM as query id`() {
+        val options = JwEmptyRoomSync.parseBuildingsJson(
+            """
+            [
+              {"XQH_ID":"1","JXLDM":"17","JXLMC":"钟海楼"},
+              {"XQH_ID":"1","JXLDM":"41","JXLMC":"博文楼"},
+              {"XQH_ID":"1","JXLDM":"17","JXLMC":"钟海楼"}
+            ]
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("17" to "钟海楼", "41" to "博文楼"), options.map { it.id to it.name })
+    }
+
+    @Test
+    fun `building options are derived from current result and deduplicated`() {
+        val rooms = listOf(
+            room(code = "ZH0301", building = "钟海楼", buildingKey = "ZH"),
+            room(code = "ZH0302", building = "钟海楼", buildingKey = "ZH"),
+            room(code = "BW0101", building = "博文楼", buildingKey = "BW"),
+        )
+
+        val options = emptyRoomBuildingOptions(rooms)
+
+        assertEquals(listOf("BW" to "博文楼", "ZH" to "钟海楼"), options.map { it.id to it.name })
+    }
+
+    @Test
+    fun `campus filter drops mixed campus rooms`() {
+        val rooms = listOf(
+            room(code = "ZH0301", campus = "湖光校区", building = "钟海楼", buildingKey = "ZH"),
+            room(code = "YJ0101", campus = "阳江校区", building = "阳江楼", buildingKey = "YJ"),
+        )
+
+        val filtered = filterEmptyRoomsByCampus(rooms, "湖光校区")
+
+        assertEquals(listOf("ZH0301"), filtered.map { it.code })
+    }
+
+    @Test
+    fun `campus filter allows legacy payload without campus labels`() {
+        val rooms = listOf(
+            room(code = "ZH0301", campus = "", building = "钟海楼", buildingKey = "ZH"),
+            room(code = "ZH0302", campus = "", building = "钟海楼", buildingKey = "ZH"),
+        )
+
+        assertEquals(rooms, filterEmptyRoomsByCampus(rooms, "湖光校区"))
+    }
+
+    @Test
+    fun `empty items are valid but malformed payload throws`() {
+        assertTrue(JwEmptyRoomSync.parseJson("""{"items":[]}""").isEmpty())
+        try {
+            JwEmptyRoomSync.parseJson("<html>统一身份认证</html>")
+        } catch (expected: IOException) {
+            return
+        }
+        throw AssertionError("非 JSON 应抛出 IOException")
+    }
+
+    private fun room(
+        code: String,
+        campus: String = "湖光校区",
+        building: String,
+        buildingKey: String,
+    ) = EmptyRoom(
+        code = code,
+        name = "$building$code",
+        campus = campus,
+        building = building,
+        buildingKey = buildingKey,
+        floor = "1",
+        type = "普通教室",
+        seats = 60,
+    )
+}

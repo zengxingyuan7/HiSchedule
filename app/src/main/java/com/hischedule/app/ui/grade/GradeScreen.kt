@@ -1,21 +1,44 @@
 package com.hischedule.app.ui.grade
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.Grade
+import com.hischedule.app.domain.ScoreDistribution
+import com.hischedule.app.domain.scoreDistribution
 import com.hischedule.app.domain.summarizeGrades
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyHint
+import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.ScoreDistributionBar
+import com.hischedule.app.ui.components.ScoreDistributionSegment
 import com.hischedule.app.ui.components.ScrollPage
-import com.hischedule.app.ui.components.TermPickerRow
+import com.hischedule.app.ui.components.TermRailPicker
 import com.hischedule.app.ui.components.settings.HeroMetric
 import com.hischedule.app.ui.components.settings.HeroMetricCard
 import com.hischedule.app.ui.components.settings.SettingsCard
@@ -24,12 +47,20 @@ import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.splitTermKey
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.design.PageNote
 import com.hischedule.app.ui.theme.DangerInk
+import com.hischedule.app.ui.theme.ScoreAverage
+import com.hischedule.app.ui.theme.ScoreExcellent
+import com.hischedule.app.ui.theme.ScoreFail
+import com.hischedule.app.ui.theme.ScoreGood
+import com.hischedule.app.ui.theme.ScorePass
 import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.theme.TextSecondary
 import java.util.Locale
 
 /**
@@ -49,8 +80,12 @@ import java.util.Locale
 fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     val grades by vm.grades.collectAsState()
     val syncing by vm.gradesSyncing.collectAsState()
+    val subScoreLoading by vm.subScoreLoading.collectAsState()
     val context = LocalContext.current
+    // 明细手风琴：一次只展开一门，切学期换到别的课后旧 key 自然落空。
+    var expandedGradeId by remember { mutableStateOf<String?>(null) }
     val summary = remember(grades) { summarizeGrades(grades) }
+    val distribution = remember(grades) { scoreDistribution(grades) }
     // 默认跟随最新一期；切过的学期记在 key 里，刷新后若它已不在就自动退回最新。
     var selectedTermKey by remember { mutableStateOf<String?>(null) }
     val terms = summary.terms
@@ -110,31 +145,38 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                     ),
                 ),
             )
+            if (distribution.scoredCourses > 0) {
+                GradeDistributionCard(
+                    totalCourses = summary.totalCourses,
+                    distribution = distribution,
+                )
+            }
             // 只组合当前选中的学期（默认最新），不是把全部学期一次性塞进 Column。
             // 这一页卡在主帧测排所有课程行：65 门 × 所有学期同时进树，首帧就几十上百行。
             // 切学期只换这一行的数据，组合量恒定在一个学期。
             if (currentTerm != null) {
                 Column {
-                    // 学期入口拆成「学年」「学期」两个独立下拉，右边是这一期的绩点。
-                    // 两个下拉互不打架：只有一份状态，学年由当前学期反推（换学年时落到那一届最新一学期）。
-                    TermPickerRow(
+                    // 学年直接排在轨道上，学期只列当前学年；右边是这一期的绩点。
+                    // 只有一份状态：换学年时落到那一届最新一学期。
+                    TermRailPicker(
                         currentKey = currentTerm.termKey,
                         terms = splits,
                         onPick = { selectedTermKey = it.termKey },
-                        trailingLabel = "绩点：",
+                        trailingLabel = "绩点",
                         trailingValue = gpaText(currentTerm.weightedGpa),
                     )
                     // 卡内不再有长得像科目的切换行（那会被读成第一门课），
                     // 整卡也没有图标行，分隔线从文字左缘起笔。
-                    SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
-                        currentTerm.courses.forEach { grade ->
-                            SettingsDivider()
+                    SettingsCard(
+                        title = "课程 · ${currentTerm.courses.size} 门",
+                        dividerStart = SettingsStyle.DividerStartNoIcon,
+                    ) {
+                        currentTerm.courses.forEachIndexed { index, grade ->
+                            if (index > 0) SettingsDivider()
+                            val expanded = expandedGradeId == grade.id
                             SettingsRow(
                                 title = grade.courseName,
                                 subtitle = gradeDetail(grade),
-                                value = grade.scoreText,
-                                // 没通过的分数用危险色标住：一眼扫过去就知道哪门要重修。
-                                valueColor = if (grade.passed) TextPrimary else DangerInk,
                                 // 课程性质（必修 / 选修 / 限选）跟在课名后面当小标签；
                                 // 教务没给性质时是「普通课程」，那种情况不占一个标签的位置。
                                 // 「估算」= 这条的绩点是本机按分数折算的（教务没给官方 `jd`），
@@ -146,7 +188,65 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                                     if (grade.gpaEstimated) add("估算")
                                 },
                                 showChevron = false,
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        // 分数固定成右侧一列：所有行的数字右缘对齐，扫读时只走一条竖线。
+                                        // 没通过的分数用危险色标住，一眼就知道哪门要重修。
+                                        Text(
+                                            text = grade.scoreText,
+                                            fontSize = AppType.Title,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (grade.passed) TextPrimary else DangerInk,
+                                            textAlign = TextAlign.End,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(end = AppSpacing.Sm),
+                                        )
+                                        // 展开 / 收起用旋转而不是换图标：和空教室筛选卡同一套节奏，
+                                        // 换图标是一帧闪过去，跟下面 220ms 的展开动画对不上。
+                                        val turn by animateFloatAsState(
+                                            targetValue = if (expanded) 180f else 0f,
+                                            animationSpec = tween(AppMotion.Expand),
+                                            label = "subScoreChevronTurn",
+                                        )
+                                        Icon(
+                                            imageVector = AppIcons.ChevronDown,
+                                            contentDescription = if (expanded) "收起分项明细" else "展开分项明细",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(16.dp).rotate(turn),
+                                        )
+                                    }
+                                },
+                                onClick = { expandedGradeId = if (expanded) null else grade.id },
                             )
+                            // 分项不会随成绩刷新变：点开时抓一次、落库缓存，之后直接读本地。
+                            ExpandReveal(visible = expanded) {
+                                LaunchedEffect(grade.id) { vm.loadGradeSubScores(context, grade) }
+                                // ExpandReveal 用的是顶层 AnimatedVisibility（非 ColumnScope 重载），
+                                // content 里多个 children 会全叠在 (0,0)。空教室、加课页那些调用点
+                                // 要么只放单个根节点，要么自己包了 Column——这里也必须自己包一层，
+                                // 否则分隔线和多行分项会挤成一行。
+                                Column {
+                                    SettingsDivider()
+                                    when {
+                                        grade.subScores.isNotEmpty() ->
+                                            grade.subScores.forEachIndexed { index, sub ->
+                                                if (index > 0) SettingsDivider()
+                                                SettingsRow(
+                                                    title = sub.itemName,
+                                                    subtitle = "占比 ${sub.weightText}",
+                                                    value = sub.scoreText,
+                                                    valueColor = TextPrimary,
+                                                    showChevron = false,
+                                                )
+                                            }
+
+                                        grade.id in subScoreLoading -> SubScoreHint("正在读取分项…")
+                                        grade.jxbId.isBlank() -> SubScoreHint("旧缓存没有明细入口，刷新成绩后再点开")
+                                        else -> SubScoreHint("教务没有给出分项明细")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -155,6 +255,98 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             // 位置在整页最后（[PageNote] 的固定用法：相关卡片之后的一段注解）。
             if (grades.any { it.gpaEstimated }) {
                 PageNote("标「估算」的成绩，教务没有返回官方绩点，已按分数折算，仅供参考。")
+            }
+        }
+    }
+}
+
+/**
+ * 累计成绩分布卡：标题在外，卡内先写统计范围，再放分段条和逐档数量。
+ *
+ * 这张卡只读 [ScoreDistribution]（累计、有效成绩口径），不跟下面的学期切换联动；
+ * 课程列表仍只显示当前学期。两个范围在文案上写清楚，避免把「累计 65 门」
+ * 误读成当前学期。
+ */
+@Composable
+private fun GradeDistributionCard(
+    totalCourses: Int,
+    distribution: ScoreDistribution,
+) {
+    val caption = if (distribution.scoredCourses < totalCourses) {
+        "累计 ${distribution.scoredCourses} 门有分数课程"
+    } else {
+        "累计 ${distribution.scoredCourses} 门课程"
+    }
+    val highest = distribution.highestScore?.let(::shortScoreText) ?: "—"
+    val lowest = distribution.lowestScore?.let(::shortScoreText) ?: "—"
+
+    SettingsCard(title = "成绩分布") {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.Lg)
+                .padding(top = AppSpacing.Md, bottom = AppSpacing.Lg),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = caption,
+                    fontSize = AppType.BodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "最高 $highest · 最低 $lowest",
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(AppSpacing.Md))
+            ScoreDistributionBar(
+                segments = listOf(
+                    ScoreDistributionSegment(
+                        "90–100",
+                        distribution.excellent,
+                        ScoreExcellent,
+                        valueColor = ScoreExcellent,
+                    ),
+                    ScoreDistributionSegment(
+                        "80–89",
+                        distribution.good,
+                        ScoreGood,
+                        valueColor = ScoreGood,
+                    ),
+                    ScoreDistributionSegment(
+                        "70–79",
+                        distribution.medium,
+                        ScoreAverage,
+                        valueColor = ScoreAverage,
+                    ),
+                    ScoreDistributionSegment(
+                        "60–69",
+                        distribution.pass,
+                        ScorePass,
+                        valueColor = ScorePass,
+                    ),
+                    ScoreDistributionSegment(
+                        "<60",
+                        distribution.fail,
+                        ScoreFail,
+                        valueColor = ScoreFail,
+                    ),
+                ),
+            )
+            if (distribution.scoredCourses < totalCourses) {
+                Spacer(Modifier.height(AppSpacing.Sm))
+                Text(
+                    text = "等级制成绩没有数值分，未计入分布",
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
+                )
             }
         }
     }
@@ -193,3 +385,30 @@ private fun creditText(value: Double): String = String.format(Locale.US, "%.1f",
 private fun gpaText(value: Double): String = String.format(Locale.US, "%.2f", value)
 
 private fun scoreText(value: Double): String = String.format(Locale.US, "%.1f", value)
+
+/** 最高 / 最低分在卡头只占一行：整数去掉 `.0`，真有半档时保留一位小数。 */
+private fun shortScoreText(value: Double): String =
+    if (value == value.toInt().toDouble()) value.toInt().toString()
+    else String.format(Locale.US, "%.1f", value)
+
+/**
+ * 分项区里的一行短提示。
+ *
+ * 不是整页空态，别用 [HintSlot]（默认 220dp）把一张课程卡撑成半屏；
+ * 只留一档上下内边距的一行灰字，展开后卡片长高多少一眼能预期。
+ */
+@Composable
+private fun SubScoreHint(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = AppSpacing.Md),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = AppType.Footnote,
+            color = TextSecondary,
+        )
+    }
+}

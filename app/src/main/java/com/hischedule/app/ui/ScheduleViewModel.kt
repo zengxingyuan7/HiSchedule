@@ -13,11 +13,13 @@ import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.EmptyRoom
 import com.hischedule.app.domain.EmptyRoomOption
 import com.hischedule.app.domain.Exam
+import com.hischedule.app.domain.Grade
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.domain.WeekExpression
+import com.hischedule.app.domain.filterEmptyRoomsByCampus
 import com.hischedule.app.domain.ScheduleJsonException
 import com.hischedule.app.domain.parseScheduleJson
 import com.hischedule.app.domain.parseBackup
@@ -43,8 +45,12 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
@@ -352,9 +358,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                         selectSemester(it.id)
                     }
                 }
-                mergeSummary(added = added, updated = updated, removed = removed)
-                    ?.let { "${items.size} 个学期 · $it" }
-                    ?: "已是最新"
+                val warningCount = items.sumOf { it.warnings.size }
+                buildString {
+                    append("${items.size} 个学期")
+                    append(" · ")
+                    append(mergeSummary(added = added, updated = updated, removed = removed) ?: "已是最新")
+                    if (warningCount > 0) {
+                        append(" · 跳过 $warningCount 条无法解析的记录")
+                    }
+                }
             }.onSuccess { message ->
                 MessageCenter.post(message)
                 onDone(true)
@@ -390,7 +402,9 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private fun weeksCovering(courses: List<Course>): Int =
         courses
             .filter { !it.weeksExpr.isNullOrBlank() }
-            .mapNotNull { WeekExpression.parse(it.weeksExpr, MAX_SEMESTER_WEEKS).maxOrNull() }
+            // 严格解析：坏表达式不能当成「全周」把学期撑到 25 周；
+            // 它本来也不该出现在这里（导课解析已跳过并给警告）。
+            .mapNotNull { WeekExpression.parseExplicit(it.weeksExpr, MAX_SEMESTER_WEEKS)?.maxOrNull() }
             .maxOrNull() ?: 0
 
     /**
@@ -812,6 +826,44 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
 
     val grades = repo.grades.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // 分项明细：点开课程行才抓，正在抓的课 id 集合，页面据此显示转圈。
+    private val _subScoreLoading = MutableStateFlow<Set<String>>(emptySet())
+    val subScoreLoading: StateFlow<Set<String>> = _subScoreLoading.asStateFlow()
+    // 抓过但教务没给明细的课记一次：展开再收起不该反复打接口。
+    private val subScoreAttempted = mutableSetOf<String>()
+
+    /**
+     * 点开课程行才抓平时 / 期末分项，抓到就落库缓存。
+     *
+     * 已有缓存、没有教学班 id（老缓存 / 教务没给）、正在抓、抓过且确认没有明细的，
+     * 都直接跳过。失败不记 attempted：收起再展开就是一次重试。
+     */
+    fun loadGradeSubScores(context: Context, grade: Grade) {
+        if (grade.subScores.isNotEmpty() || grade.jxbId.isBlank()) return
+        if (grade.id in subScoreAttempted || grade.id in _subScoreLoading.value) return
+        _subScoreLoading.value += grade.id
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    JwExamGradeSync.withSession(context) { session ->
+                        JwExamGradeSync.fetchGradeSubScores(session, grade)
+                    }
+                }
+            }
+            _subScoreLoading.value -= grade.id
+            result.onSuccess { list ->
+                subScoreAttempted += grade.id
+                if (list.isNotEmpty()) repo.saveGradeSubScores(grade.id, list)
+            }.onFailure { error ->
+                if (error is JwSessionExpiredException) {
+                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
+                } else {
+                    MessageCenter.post("获取分项成绩失败：${error.message ?: "未知错误"}")
+                }
+            }
+        }
+    }
+
     private val _examsSyncing = MutableStateFlow(false)
     val examsSyncing: StateFlow<Boolean> = _examsSyncing.asStateFlow()
 
@@ -842,8 +894,9 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 刷新考试安排：把该学生的**所有学期**各抓一次，整表覆盖，结果用一条轻提示回报。
      *
      * 一学期一个请求、串行发：并发打教务容易触发频控，而且这条链路本来就带着转圈提示。
-     * 某学期抓失败就跳过（那学期还没排考、教务没开放都算正常）；会话失效照旧立刻中断，
-     * 给一条带「去登录」动作的提示。
+     * 任一学期失败就整批放弃（**不覆盖本地缓存**）——整表覆盖一旦缺学期，旧考试会被误删。
+     * 某学期确实没排考时接口会返回合法空列表，那是成功，不算失败。
+     * 会话失效照旧立刻中断，给一条带「去登录」动作的提示。
      */
     fun refreshExams(context: Context) {
         if (_examsSyncing.value) return
@@ -853,11 +906,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 runCatching {
                     val terms = examTerms()
                     JwExamGradeSync.withSession(context) { session ->
+                        // 任一学期失败就整批失败，不能跳过后继续 replaceExams：
+                        // 整表覆盖会把没抓到的那个学期的旧考试一起清掉。
                         val all = mutableListOf<Exam>()
                         terms.forEach { term ->
-                            runCatching { JwExamGradeSync.fetchExams(session, term) }
-                                .onSuccess { all += it }
-                                .onFailure { if (it is JwSessionExpiredException) throw it }
+                            all += JwExamGradeSync.fetchExams(session, term)
                         }
                         all
                     }
@@ -911,12 +964,9 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                             .distinctBy { it.key }
                             .sortedByDescending { it.sortKey }
                         val exams = runCatching {
-                            val all = mutableListOf<Exam>()
-                            terms.forEach { term ->
-                                all += runCatching { JwExamGradeSync.fetchExams(session, term) }
-                                    .getOrDefault(emptyList())
-                            }
-                            all
+                            // 同上：自动补抓也按整批成败算；某一学期失败就保留旧缓存，
+                            // 不拿一份缺学期的列表去整表覆盖。
+                            terms.map { term -> JwExamGradeSync.fetchExams(session, term) }.flatten()
                         }.getOrNull()
                         exams to grades
                     }
@@ -924,7 +974,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 val exams = fetched.first
                 val grades = fetched.second
                 exams?.let { repo.replaceExams(it) }
-                grades?.let { repo.replaceGrades(it) }
+                if (grades != null) {
+                    // 同上：成绩整表覆盖后旧的分项尝试标记要失效。
+                    subScoreAttempted.clear()
+                    repo.replaceGrades(grades)
+                }
                 exams != null || grades != null
             }
             _examsSyncing.value = false
@@ -947,6 +1001,9 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             }
             _gradesSyncing.value = false
             result.onSuccess { list ->
+                // 整表覆盖会把 subScores 清空，旧的「抓过但没明细」标记必须一起失效，
+                // 否则刷新完再展开会一直误报「教务没有给出分项明细」。
+                subScoreAttempted.clear()
                 repo.replaceGrades(list)
                 MessageCenter.post(if (list.isEmpty()) "没有查到成绩" else "已更新 ${list.size} 条成绩")
             }.onFailure { error ->
@@ -985,14 +1042,21 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         /** 这次条件已经查过一轮（用来区分「还没查」和「查了但一间都没有」）。 */
         val queried: Boolean = false,
         val rooms: List<EmptyRoom> = emptyList(),
+        /** [rooms] 属于哪个校区；页面据此避免换校区时短暂显示上一校区结果。 */
+        val resultsCampusId: String? = null,
+        /** [rooms] 属于哪栋楼（`JXLDM`）；换楼栋时避免短暂挂着上一栋的结果。 */
+        val resultsBuildingId: String? = null,
         /** 这一轮结果的查询时刻；页面用它写「21:47 更新」。 */
         val queriedAt: LocalDateTime? = null,
-        /** 校区 / 楼栋清单：从查询页的 `<select>` 读，整个进程共用。 */
+        /** 校区清单：从查询页的 `<select>` 读，整个进程共用。 */
         val campuses: List<EmptyRoomOption> = emptyList(),
+        /** 当前校区可选的楼栋：按校区调楼栋接口取，换校区就换一份。 */
         val buildings: List<EmptyRoomOption> = emptyList(),
-        /** [buildings] 属于哪个校区；null 表示还是不带校区的那份全校清单。 */
+        /** [buildings] 属于哪个校区；null 表示还没读。 */
         val buildingsCampusId: String? = null,
-        /** 正在按校区读楼栋清单。 */
+        /** 正在读取当前校区的楼栋清单。 */
+        val buildingsLoading: Boolean = false,
+        /** 正在读取校区清单。 */
         val optionsLoading: Boolean = false,
         /** 可显示的错误（会话失效也是这一条，提示里另挂了「去登录」）。 */
         val error: String? = null,
@@ -1005,19 +1069,42 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private var emptyRoomJob: Job? = null
     private var emptyRoomOptionsJob: Job? = null
     private var emptyRoomBuildingsJob: Job? = null
-    /** 每个校区只读一次楼栋，换回来不再走网络。 */
-    private val emptyRoomBuildingsCache = mutableMapOf<String, List<EmptyRoomOption>>()
 
     /**
-     * 先把校区 / 楼栋清单读回来。
+     * 空教室这组请求（查楼栋 / 查空教室）的串行闸。
      *
-     * 页面进来看不到楼栋就没法查（教务不带楼栋的那份结果是被削过的），所以清单要先到；
-     * 只读一次，之后整个进程都用这一份。
+     * 会话里的 Cookie 罐是普通 `LinkedHashMap`，同一份 session 上同时跑两条请求
+     * 可能一边改一边读。后台补楼栋和查询各走各的协程，用这把锁保证一次只有一条在跑。
+     */
+    private val emptyRoomLock = Mutex()
+
+    /** 每个校区读一次楼栋就记住，切回该校区不再走网络。 */
+    private val emptyRoomBuildingsCache = mutableMapOf<String, List<EmptyRoomOption>>()
+
+    /** 每个校区上次选过的楼栋（`JXLDM`）：再进空教室页时自动选回上次那栋。 */
+    private val lastEmptyRoomBuildings = mutableMapOf<String, String>()
+
+    /** 记下用户在某校区选的楼栋；下次进页面自动选它。 */
+    fun rememberEmptyRoomBuilding(campusId: String, buildingId: String) {
+        if (campusId.isNotBlank() && buildingId.isNotBlank()) {
+            lastEmptyRoomBuildings[campusId] = buildingId
+        }
+    }
+
+    /** 上次在该校区选的楼栋；没选过返回 null。 */
+    fun rememberedEmptyRoomBuilding(campusId: String): String? =
+        lastEmptyRoomBuildings[campusId]
+
+    /**
+     * 先把校区清单读回来。
+     *
+     * 不读楼栋：桌面查询页的楼栋下拉是全校写死的一份、不随校区变；楼栋按校区
+     * 单独走 [loadEmptyRoomBuildings]。
      */
     fun loadEmptyRoomOptions(context: Context) {
         val state = _emptyRoomState.value
         if (emptyRoomOptionsJob?.isActive == true) return
-        if (state.campuses.isNotEmpty() && state.buildings.isNotEmpty()) return
+        if (state.campuses.isNotEmpty()) return
         emptyRoomOptionsJob = viewModelScope.launch {
             _emptyRoomState.value = _emptyRoomState.value.copy(optionsLoading = true)
             val options = try {
@@ -1039,10 +1126,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             if (options != null) {
                 _emptyRoomState.value = _emptyRoomState.value.copy(
                     campuses = options.campuses,
-                    // 不带校区拿到的是全校楼栋，只用来给页面一个初始值；
-                    // 页面选定校区后会再用 loadEmptyRoomBuildings 换成该校区的那份。
-                    buildings = options.buildings,
-                    buildingsCampusId = null,
                     optionsLoading = false,
                 )
             } else {
@@ -1052,55 +1135,105 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     }
 
     /**
-     * 按校区读楼栋清单。
+     * 按校区读楼栋清单（真实网页切校区后调 `/cdjy/cdjyMobile_cxXqlhList.html`）。
      *
-     * 教务的楼栋下拉是跟着校区渲染的：不带 `xqh_id` 会拿到全校楼栋，
-     * 和校区拼在一起就会出现「这栋楼不在这个校区」。这里按校区取，取到就缓存。
+     * 换校区先查缓存：命中就**同步**写状态，页面这一帧画出来的就是新校区的楼栋清单——
+     * 之前要等下一帧的 `LaunchedEffect` 才发请求，中间会空出一帧「正在读取楼栋…」，
+     * 列表塌下去又长回来，切校区看着就是闪。没命中才挂 loading 走网络。
+     *
+     * 每个校区读一次就缓存；读当前校区的同时，其余还没读过的校区顺带在后台补齐，
+     * 下次切过去直接命中，不再等网络。
      */
     fun loadEmptyRoomBuildings(context: Context, campusId: String) {
-        // 先停掉上一个校区的请求：它回来得晚会把当前校区的楼栋盖掉。
-        emptyRoomBuildingsJob?.cancel()
-        emptyRoomBuildingsCache[campusId]?.let { cached ->
-            _emptyRoomState.value = _emptyRoomState.value.copy(
-                buildings = cached,
-                buildingsCampusId = campusId,
-                optionsLoading = false,
-            )
+        val state = _emptyRoomState.value
+        // 已经在这个校区上（读完了，或正在读）：别重复请求，也别取消在飞的那次。
+        if (state.buildingsCampusId == campusId &&
+            (state.buildingsLoading || state.buildings.isNotEmpty())
+        ) {
             return
         }
-        _emptyRoomState.value = _emptyRoomState.value.copy(optionsLoading = true)
-        emptyRoomBuildingsJob = viewModelScope.launch {
-            val options = try {
-                withContext(Dispatchers.IO) {
-                    JwExamGradeSync.withSession(context) { session ->
-                        JwEmptyRoomSync.fetchOptions(session, campusId)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e is JwSessionExpiredException) {
-                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
-                }
-                null
+        val cached = emptyRoomBuildingsCache[campusId]
+        if (cached != null) {
+            _emptyRoomState.value = state.copy(
+                buildings = cached,
+                buildingsCampusId = campusId,
+                buildingsLoading = false,
+            )
+        } else {
+            _emptyRoomState.value = state.copy(
+                buildings = emptyList(),
+                buildingsCampusId = campusId,
+                buildingsLoading = true,
+            )
+        }
+        startBuildingsFetch(context, campusId)
+    }
+
+    /**
+     * 打开地点面板时顺手把其余还没读过的校区楼栋补齐（当前校区已命中缓存时调用）。
+     *
+     * 面板里切校区是高频动作，提前读好就不用在切换瞬间等网络、也不会闪。
+     */
+    fun prefetchEmptyRoomBuildings(context: Context) {
+        if (emptyRoomBuildingsJob?.isActive == true) return
+        val current = _emptyRoomState.value.buildingsCampusId ?: return
+        startBuildingsFetch(context, current)
+    }
+
+    /**
+     * 顺序读楼栋：先读 [first]（用户当前选中的校区），其余校区跟在后面补齐。
+     *
+     * 同一时刻只跑一轮，切校区时先取消上一轮。读不出来时：正在等的那个校区要结束
+     * loading（页面据此给提示）、会话过期还要挂「去登录」；后台顺带补的校区失败就先
+     * 跳过，等用户真切过去再单独试。
+     */
+    private fun startBuildingsFetch(context: Context, first: String) {
+        emptyRoomBuildingsJob?.cancel()
+        val queue = buildList {
+            add(first)
+            _emptyRoomState.value.campuses.forEach { campus ->
+                if (campus.id != first) add(campus.id)
             }
-            val current = _emptyRoomState.value
-            if (options != null) {
-                emptyRoomBuildingsCache[campusId] = options.buildings
-                _emptyRoomState.value = current.copy(
-                    campuses = if (options.campuses.isNotEmpty()) options.campuses else current.campuses,
-                    buildings = options.buildings,
-                    buildingsCampusId = campusId,
-                    optionsLoading = false,
-                )
-            } else {
-                // 读失败也标记成「这个校区试过了」：页面给一句「没有可查询的楼栋」，
-                // 比一直停在「正在读取」诚实；下次重新进页面缓存是空的，会再试一次。
-                _emptyRoomState.value = current.copy(
-                    buildings = emptyList(),
-                    buildingsCampusId = campusId,
-                    optionsLoading = false,
-                )
+        }.filter { !emptyRoomBuildingsCache.containsKey(it) }
+        if (queue.isEmpty()) return
+        emptyRoomBuildingsJob = viewModelScope.launch {
+            for (campusId in queue) {
+                currentCoroutineContext().ensureActive()
+                val isCurrent = _emptyRoomState.value.buildingsCampusId == campusId
+                val fetched = try {
+                    withContext(Dispatchers.IO) {
+                        emptyRoomLock.withLock {
+                            JwExamGradeSync.withSession(context) { session ->
+                                JwEmptyRoomSync.fetchBuildings(session, campusId)
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isCurrent) {
+                        if (e is JwSessionExpiredException) {
+                            MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
+                        }
+                        _emptyRoomState.value = _emptyRoomState.value.copy(buildingsLoading = false)
+                        // 正在等的校区都读不出来，多半是会话或网络整体有问题，别再挨个试。
+                        break
+                    }
+                    continue
+                }
+                if (fetched.isEmpty()) {
+                    if (isCurrent) {
+                        _emptyRoomState.value = _emptyRoomState.value.copy(buildingsLoading = false)
+                    }
+                    continue
+                }
+                emptyRoomBuildingsCache[campusId] = fetched
+                if (_emptyRoomState.value.buildingsCampusId == campusId) {
+                    _emptyRoomState.value = _emptyRoomState.value.copy(
+                        buildings = fetched,
+                        buildingsLoading = false,
+                    )
+                }
             }
         }
     }
@@ -1111,14 +1244,20 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 条件变了就再查一次，上一次未完成的直接取消——这里没有「先来后到」的语义，
      * 用户看的是最后一组条件的结果。发新查询时先把上一组 rooms 收掉：
      * 否则改完条件到结果回来之间，页面会挂着上一组条件的房间。
+     *
+     * 楼栋是查询条件（`lh`），由服务端只返回这一栋的空教室，不再查整校区再本地筛。
      */
     fun queryEmptyRooms(
         context: Context,
         week: Int,
         dayOfWeek: Int,
         sections: List<Int>,
+        campusId: String?,
+        campusName: String,
         buildingId: String?,
     ) {
+        val campus = campusId?.trim().orEmpty()
+        val building = buildingId?.trim().orEmpty()
         val semester = selectedSemester.value ?: return
         // 手建的课表没有教务学期码，教务也不知道该查哪个学期，直接给一句能懂的话。
         val term = semester.jwTermKey
@@ -1130,17 +1269,20 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 loading = false,
                 queried = false,
                 rooms = emptyList(),
+                resultsCampusId = campus.takeIf { it.isNotEmpty() },
+                resultsBuildingId = building.takeIf { it.isNotEmpty() },
                 queriedAt = null,
                 error = "这张课表不是从教务导入的，查不了空教室",
             )
             return
         }
-        // 还没选楼栋时不查：教务对「不带楼栋」返回的是一份被削过的列表，宁可不画。
-        if (sections.isEmpty() || buildingId == null) {
+        if (sections.isEmpty() || campus.isEmpty() || building.isEmpty()) {
             _emptyRoomState.value = _emptyRoomState.value.copy(
                 loading = false,
                 queried = false,
                 rooms = emptyList(),
+                resultsCampusId = campus.takeIf { it.isNotEmpty() },
+                resultsBuildingId = building.takeIf { it.isNotEmpty() },
                 queriedAt = null,
                 error = null,
             )
@@ -1151,31 +1293,41 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             loading = true,
             queried = false,
             rooms = emptyList(),
+            resultsCampusId = campus,
+            resultsBuildingId = building,
             queriedAt = null,
             error = null,
         )
         emptyRoomJob = viewModelScope.launch {
+            // 后台补楼栋让路：查询优先，剩下没读的校区等下次再补。
+            emptyRoomBuildingsJob?.cancel()
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    JwExamGradeSync.withSession(context) { session ->
-                        JwEmptyRoomSync.query(
-                            session = session,
-                            context = context,
-                            xnm = term.xnm,
-                            xqm = term.xqm,
-                            week = week,
-                            dayOfWeek = dayOfWeek,
-                            sections = sections,
-                            buildingId = buildingId,
-                        )
+                    emptyRoomLock.withLock {
+                        JwExamGradeSync.withSession(context) { session ->
+                            JwEmptyRoomSync.query(
+                                session = session,
+                                context = context,
+                                xnm = term.xnm,
+                                xqm = term.xqm,
+                                week = week,
+                                dayOfWeek = dayOfWeek,
+                                sections = sections,
+                                campusId = campus,
+                                buildingId = building,
+                            )
+                        }
                     }
                 }
             }
-            result.onSuccess { rooms ->
+            result.onSuccess { fetched ->
+                val rooms = filterEmptyRoomsByCampus(fetched, campusName)
                 _emptyRoomState.value = _emptyRoomState.value.copy(
                     loading = false,
                     queried = true,
                     rooms = rooms,
+                    resultsCampusId = campus,
+                    resultsBuildingId = building,
                     queriedAt = LocalDateTime.now(),
                     error = null,
                 )
@@ -1190,6 +1342,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     loading = false,
                     queried = true,
                     rooms = emptyList(),
+                    resultsCampusId = campus,
+                    resultsBuildingId = building,
                     queriedAt = null,
                     error = if (expired) {
                         "登录状态已失效，请重新登录教务"

@@ -11,6 +11,7 @@ import com.hischedule.app.domain.DEFAULT_TEMPLATE_ID
 import com.hischedule.app.domain.DEFAULT_TEMPLATE_NAME
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.Grade
+import com.hischedule.app.domain.GradeSubScore
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.planCourseMerge
@@ -22,6 +23,8 @@ import com.hischedule.app.domain.toUserSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -65,6 +68,10 @@ class ScheduleRepository(
     suspend fun replaceExams(exams: List<Exam>) = dao.replaceExams(exams.map(Exam::toEntity))
 
     suspend fun replaceGrades(grades: List<Grade>) = dao.replaceGrades(grades.map(Grade::toEntity))
+
+    /** 点开课程行抓到分项明细后只回写这一行，不动成绩本身和汇总。 */
+    suspend fun saveGradeSubScores(id: String, subScores: List<GradeSubScore>) =
+        dao.updateGradeSubScores(id, encodeSubScores(subScores))
 
     suspend fun ensureSemester(semester: Semester) {
         dao.upsertSemester(semester.toEntity())
@@ -463,6 +470,10 @@ private fun GradeEntity.toDomain() = Grade(
     passed = passed,
     gpaEstimated = gpaEstimated,
     scoreEstimated = scoreEstimated,
+    jxbId = jxbId,
+    rawXnm = rawXnm,
+    rawXqm = rawXqm,
+    subScores = decodeSubScores(subScores),
 )
 
 private fun Grade.toEntity() = GradeEntity(
@@ -481,4 +492,38 @@ private fun Grade.toEntity() = GradeEntity(
     passed = passed,
     gpaEstimated = gpaEstimated,
     scoreEstimated = scoreEstimated,
+    jxbId = jxbId,
+    rawXnm = rawXnm,
+    rawXqm = rawXqm,
+    subScores = encodeSubScores(subScores),
 )
+
+/** 分项明细在库里存一列 JSON 文本：只有几行小数据，单列比再开一张子表省一层 join。 */
+private fun encodeSubScores(list: List<GradeSubScore>): String {
+    if (list.isEmpty()) return ""
+    val array = JSONArray()
+    list.forEach { s ->
+        array.put(
+            JSONObject()
+                .put("itemName", s.itemName)
+                .put("weightText", s.weightText)
+                .put("scoreText", s.scoreText),
+        )
+    }
+    return array.toString()
+}
+
+private fun decodeSubScores(text: String): List<GradeSubScore> {
+    if (text.isBlank()) return emptyList()
+    val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
+    return (0 until array.length()).mapNotNull { i ->
+        val o = array.optJSONObject(i) ?: return@mapNotNull null
+        val name = o.optString("itemName").trim()
+        if (name.isEmpty()) return@mapNotNull null
+        GradeSubScore(
+            itemName = name,
+            weightText = o.optString("weightText").ifBlank { "-" },
+            scoreText = o.optString("scoreText").ifBlank { "-" },
+        )
+    }
+}

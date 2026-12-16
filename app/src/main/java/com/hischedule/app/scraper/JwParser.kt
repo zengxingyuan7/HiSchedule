@@ -1,7 +1,9 @@
 package com.hischedule.app.scraper
 
 import com.hischedule.app.domain.Course
+import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.Semester
+import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.ui.theme.courseColor
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -220,8 +222,18 @@ object JwParser {
             ?.copy(jwTermKey = "${xnm.trim()}-${xqm.trim()}")
     }
 
-    /** 解析移动端课表接口返回的 JSON（body 含 kbList 数组），失败或为空时返回空列表。 */
-    fun parseMobileKbList(json: String, semester: Semester): List<Course> {
+    /**
+     * 解析移动端课表接口返回的 JSON（body 含 kbList 数组），失败或为空时返回空列表。
+     *
+     * 星期 / 节次 / 周次任一项解析不出来的记录会跳过，并往 [warnings] 里写一条
+     * 可以直接展示给用户的中文说明。不能像以前那样把坏周次原样留下——那会在
+     * 读取时回退成「全部教学周」，一门坏数据变成整学期每周都有课。
+     */
+    fun parseMobileKbList(
+        json: String,
+        semester: Semester,
+        warnings: MutableList<String> = mutableListOf(),
+    ): List<Course> {
         val root = runCatching { JSONTokener(json).nextValue() as? JSONObject }.getOrNull()
             ?: return emptyList()
         val arr = root.optJSONArray("kbList") ?: return emptyList()
@@ -230,16 +242,35 @@ object JwParser {
             val item = arr.optJSONObject(i) ?: continue
             val name = cleanName(item.optString("kcmc").trim())
             if (name.isBlank() || isNoTimeBrief(name)) continue
-            val day = item.optString("xqj").trim().toIntOrNull()?.takeIf { it in 1..7 } ?: continue
+
+            val rawDay = item.optString("xqj").trim()
+            val day = rawDay.toIntOrNull()?.takeIf { it in 1..7 }
+            if (day == null) {
+                warnings += "《$name》星期无法解析（${rawDay.ifBlank { "空" }}），已跳过"
+                continue
+            }
+
+            // 同一条记录可能带多段节次（连堂跨大节），逐段成课。
+            val periods = item.optString("jc").ifBlank { item.optString("jcs") }
+            val segments = periodSegments(periods)
+            if (segments.isEmpty()) {
+                warnings += "《$name》节次无法解析（${periods.ifBlank { "空" }}），已跳过"
+                continue
+            }
+
+            val rawWeeks = item.optString("zcd").trim()
+            val weeksExpr = extractWeeks(rawWeeks).ifBlank {
+                rawWeeks.replace('（', '(').replace('）', ')')
+            }
+            if (WeekExpression.parseExplicit(weeksExpr, MAX_SEMESTER_WEEKS) == null) {
+                warnings += "《$name》周次无法解析（${rawWeeks.ifBlank { "空" }}），已跳过"
+                continue
+            }
+
             val teacher = normalizeTeachers(item.optString("xm").trim())
             // cdmc 已是完整地点（如「湖光校区 明德楼A1201」），tidyLocation 只负责统一「(多)」标记
             val location = tidyLocation(item.optString("cdmc").trim())
-            val weeksExpr = extractWeeks(item.optString("zcd")).ifBlank {
-                item.optString("zcd").trim().replace('（', '(').replace('）', ')')
-            }
-            // 同一条记录可能带多段节次（连堂跨大节），逐段成课
-            val periods = item.optString("jc").ifBlank { item.optString("jcs") }
-            periodSegments(periods).forEach { (start, end) ->
+            segments.forEach { (start, end) ->
                 out += buildCourse(name, weeksExpr, location, teacher, day, start, end, semester)
             }
         }

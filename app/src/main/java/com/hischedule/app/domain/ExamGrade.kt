@@ -132,6 +132,27 @@ data class Grade(
     val gpaEstimated: Boolean = false,
     /** 数值分是本机按等级制对照表补的（教务没给 `bfzcj`）。 */
     val scoreEstimated: Boolean = false,
+    /** 教务的教学班 id：查分项明细时要原样回传；老缓存没有，默认空。 */
+    val jxbId: String = "",
+    /** 教务原始学年码（`xnm`）：查明细时按原值回传，不用展示名推。 */
+    val rawXnm: String = "",
+    /** 教务原始学期码（`xqm`）：同上。 */
+    val rawXqm: String = "",
+    /** 平时 / 期末等分项明细缓存；点开课程行才抓，抓到后落库，刷新成绩整表覆盖时重来。 */
+    val subScores: List<GradeSubScore> = emptyList(),
+)
+
+/**
+ * 一条成绩分项（平时成绩 / 期末成绩 / 实验 …）。
+ *
+ * 权重和分数都保留教务原文：有的版本给「30% + 92」，有的只在名称里写「平时(30%)」，
+ * 还有的只给分数没有权重。缺的那一项写 `-`，**不替教务猜权重**——猜出来的占比
+ * 会让汇总时对不上教务处那个数。
+ */
+data class GradeSubScore(
+    val itemName: String,
+    val weightText: String,
+    val scoreText: String,
 )
 
 /** 一个学期的成绩汇总（同课多次修读只取最好的一次，见 [bestAttempts]）。 */
@@ -161,6 +182,23 @@ data class GradeSummary(
 )
 
 /**
+ * 累计成绩的五档分布。
+ *
+ * 只统计有数值分的有效成绩；等级制成绩没有数值分时不计入这里，
+ * 但仍照常计入 [GradeSummary.totalCourses]。
+ */
+data class ScoreDistribution(
+    val excellent: Int,
+    val good: Int,
+    val medium: Int,
+    val pass: Int,
+    val fail: Int,
+    val highestScore: Double?,
+    val lowestScore: Double?,
+    val scoredCourses: Int,
+)
+
+/**
  * 同一门课修读多次（重修 / 补考）只算一次，取「最好的一次」：先看是否通过，
  * 再看绩点，最后看分数。学分和 GPA 都按这次算，否则重修会把自己的学分重复累加。
  */
@@ -183,6 +221,47 @@ private fun bestAttempts(grades: List<Grade>): List<Grade> {
     return best.values.toList()
 }
 
+/**
+ * 统计累计成绩分布。只统计有数值分的有效成绩，等级制成绩没有数值分时跳过，
+ * 因此 [ScoreDistribution.scoredCourses] 可能小于 [GradeSummary.totalCourses]。
+ * 去重口径和 [summarizeGrades] 共用 [bestAttempts]，别在页面里另算。
+ */
+fun scoreDistribution(grades: List<Grade>): ScoreDistribution {
+    var excellent = 0
+    var good = 0
+    var medium = 0
+    var pass = 0
+    var fail = 0
+    var highest: Double? = null
+    var lowest: Double? = null
+    var scoredCourses = 0
+
+    bestAttempts(grades).forEach { grade ->
+        val score = grade.score ?: return@forEach
+        scoredCourses++
+        highest = highest?.let { maxOf(it, score) } ?: score
+        lowest = lowest?.let { minOf(it, score) } ?: score
+        when {
+            score >= 90 -> excellent++
+            score >= 80 -> good++
+            score >= 70 -> medium++
+            score >= 60 -> pass++
+            else -> fail++
+        }
+    }
+
+    return ScoreDistribution(
+        excellent = excellent,
+        good = good,
+        medium = medium,
+        pass = pass,
+        fail = fail,
+        highestScore = highest,
+        lowestScore = lowest,
+        scoredCourses = scoredCourses,
+    )
+}
+
 private fun round2(value: Double): Double = Math.round(value * 100.0) / 100.0
 
 /**
@@ -193,8 +272,13 @@ private fun round2(value: Double): Double = Math.round(value * 100.0) / 100.0
  * 但照常计入 GPA 与学分。
  */
 fun summarizeGrades(grades: List<Grade>): GradeSummary {
+    // 总汇总跨学期去重：重修通过后，只按通过的那次计算累计学分 / GPA。
     val effective = bestAttempts(grades)
-    val terms = effective.groupBy { it.termKey }.map { (termKey, items) ->
+    val terms = grades.groupBy { it.termKey }.map { (termKey, items) ->
+        // 学期汇总必须在**学期内部**去重。不能直接拿全局 effective 分组：
+        // 一门课在 A 学期挂科、B 学期重修通过时，全局去重会把 A 学期那条记录
+        // 整个吃掉，A 学期的 GPA、尝试学分和挂科数都会算错。
+        val termGrades = bestAttempts(items)
         var creditsEarned = 0.0
         var creditsAttempted = 0.0
         var gpaSum = 0.0
@@ -203,7 +287,7 @@ fun summarizeGrades(grades: List<Grade>): GradeSummary {
         var scoreDenom = 0.0
         var passed = 0
         var failed = 0
-        items.forEach { grade ->
+        termGrades.forEach { grade ->
             creditsAttempted += grade.credit
             if (grade.passed) {
                 creditsEarned += grade.credit
@@ -223,7 +307,7 @@ fun summarizeGrades(grades: List<Grade>): GradeSummary {
         TermGrades(
             termKey = termKey,
             termOrder = items.maxOf { it.termOrder },
-            courses = items.sortedByDescending { it.credit },
+            courses = termGrades.sortedByDescending { it.credit },
             creditsEarned = round2(creditsEarned),
             creditsAttempted = round2(creditsAttempted),
             weightedGpa = if (gpaDenom > 0) round2(gpaSum / gpaDenom) else 0.0,

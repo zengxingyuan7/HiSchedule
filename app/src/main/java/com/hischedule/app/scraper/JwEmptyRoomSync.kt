@@ -12,51 +12,97 @@ import java.io.IOException
 import java.net.URLEncoder
 
 /**
- * 教务「空闲教室查询」：正方 `cdjy` 模块，和海大课表用的是同一个官方接口。
+ * 教务「空闲教室查询」：正方 `cdjy` 模块。
  *
- * 它分两步：先 GET 查询页，从 `<select>` 里读校区 / 楼栋 / 教室类别（接口本身不返回
- * 这份清单）；再 POST 同一个地址带 `doType=query`，按位掩码筛周次与节次。
+ * 三步：GET 桌面查询页读校区清单；按校区 POST 移动端楼栋接口拿该校区楼栋；再按
+ * 校区 + 楼栋 + 周次 + 节次 POST 查询接口。
+ *
+ * **楼栋按校区取，且是查询条件**：桌面查询页的 `<select name=lh>` 是全校 33 栋写死、
+ * 不随校区变，不能用；真正的按校区楼栋清单在移动端页面用的接口
+ * `/cdjy/cdjyMobile_cxXqlhList.html`（`xqh_id` → `[{JXLDM, JXLMC}]`，真实网页里切换
+ * 校区后就是调它重填楼栋选择器）。查询接口的 `lh` 传 `JXLDM`，服务端只返回该栋的
+ * 空教室——一次一栋，不用再拉整校区几百条再本地筛。
  *
  * 这是**实时数据**，落库没有意义：这一秒空，下一节就可能有课。所以这里只做「查一次、
  * 返回一份列表」，不缓存、不排历史。
  *
  * 接口与参数口径照搬参考实现（`GDOU-haida-schedule` 的 `gdouEndpoints.ts` /
- * `campusToolsParser.ts`，GPL-3.0，© aoligei233666）；本文件是同一行为的 Kotlin 重写。
+ * `campusToolsParser.ts`，GPL-3.0，© aoligei233666）及 2026-12-16 抓到的真实网页 JS。
  */
 object JwEmptyRoomSync {
 
-    /** 查询页：既是下拉选项的来源，也是接口的 Referer。 */
+    /** 查询页：既是校区下拉的来源，也是接口的 Referer。 */
     private const val PAGE_PATH = "/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"
 
     /** 查询接口：同一路径加 `doType=query`。 */
     private const val QUERY_PATH = "/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155"
 
-    /** 查询页上的两份下拉：校区与楼栋。 */
+    /** 移动端网页按校区取楼栋清单用的接口（真实网页 `getLhxxList(xqh_id)`）。 */
+    private const val BUILDINGS_PATH = "/cdjy/cdjyMobile_cxXqlhList.html"
+
+    /** 教务单页最多返回的条数（`queryModel.showCount`）。 */
+    private const val PAGE_SIZE = 200
+
+    /** 翻页上限：200×10 足够覆盖单个校区一个时段，也防止接口异常时无限翻页。 */
+    private const val MAX_PAGES = 10
+
+    /** 查询页上的校区下拉。 */
     data class Options(
         val campuses: List<EmptyRoomOption>,
-        val buildings: List<EmptyRoomOption>,
     )
 
     /**
-     * 读校区与楼栋清单。
+     * 只读校区清单。
      *
-     * 必须带校区：不传 `xqh_id` 时教务按「全部校区」查，湖光、海滨、阳江的教室会混在
-     * 一张列表里（还有「网络教学平台」这类虚拟教室），找自习位时全是噪音。
-     * 教室类别（`cdlb_id`）对「哪儿能坐下」没有决定作用，先不进界面。
+     * 桌面查询页的楼栋下拉是全校 33 栋写死在一起、不随校区变，读它没有意义；楼栋
+     * 改走 [fetchBuildings] 按校区取。教室类别（`cdlb_id`）对「哪儿能坐下」没有
+     * 决定作用，不进界面。
      */
-    fun fetchOptions(session: JwNativeSession, campusId: String? = null): Options {
-        // 楼栋下拉是服务端按校区渲染的：带上 `xqh_id` 才会只列这个校区的楼。
-        // 不带校区时拿到的是全校楼栋，选别的校区配湖光的楼名会查出一份空结果。
-        val pagePath = if (campusId.isNullOrBlank()) PAGE_PATH else "$PAGE_PATH&xqh_id=$campusId"
-        val html = session.getPage(pagePath, refererPath = PAGE_PATH)
+    fun fetchOptions(session: JwNativeSession): Options {
+        val html = session.getPage(PAGE_PATH, refererPath = PAGE_PATH)
         if (session.isCasLoginPage(html)) {
             throw JwSessionExpiredException("登录已过期，请重新登录")
         }
         val doc = Jsoup.parse(html)
-        return Options(
-            campuses = readOptions(doc.select("select[name=xqh_id] option")),
-            buildings = readOptions(doc.select("select[name=lh] option")),
-        )
+        return Options(campuses = readOptions(doc.select("select[name=xqh_id] option")))
+    }
+
+    /**
+     * 按校区读该校区真正有的楼栋（移动端网页切校区后调的就是这个接口）。
+     *
+     * 返回教务顺序（大致按 JXLDM 排），[EmptyRoomOption.id] 是 `JXLDM`，查询时原样
+     * 传给 `lh`。湖光 32 栋、海滨 9 栋、霞山 5 栋、阳江 16 栋，各校区互不相同。
+     */
+    fun fetchBuildings(session: JwNativeSession, campusId: String): List<EmptyRoomOption> {
+        val body = form("xqh_id" to campusId)
+        val text = session.postApi(BUILDINGS_PATH, body, refererPath = PAGE_PATH)
+        if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+            throw JwSessionExpiredException("登录已过期，请重新登录")
+        }
+        return parseBuildingsJson(text)
+    }
+
+    /** 纯解析入口，不依赖 Android `Context`，供 JVM 单测直接调用。 */
+    internal fun parseBuildingsJson(text: String): List<EmptyRoomOption> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val root = runCatching { JSONTokener(trimmed).nextValue() }.getOrNull()
+            ?: throw IOException("楼栋清单解析失败")
+        val items = when (root) {
+            is JSONArray -> root
+            is JSONObject -> root.optJSONArray("items") ?: JSONArray()
+            else -> throw IOException("楼栋清单解析失败")
+        }
+        val seen = LinkedHashSet<String>()
+        return buildList {
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val id = item.firstNonEmpty("JXLDM", "lh") ?: continue
+                val name = item.firstNonEmpty("JXLMC", "jxlmc") ?: continue
+                if (!seen.add(id)) continue
+                add(EmptyRoomOption(id = id, name = name))
+            }
+        }
     }
 
     /**
@@ -82,7 +128,11 @@ object JwEmptyRoomSync {
      *
      * [sections] 给的是具体节次（如 1、2、3、4），内部按位或成掩码；教务那边是
      * 「这些节次都没课」的交集筛选，不是并集。
-     * [buildingId] 为 null 表示全部楼栋。
+     * [campusId] 直接写入 `xqh_id`，[buildingId]（`JXLDM`）写入 `lh`，服务端按
+     * 「这个校区这栋楼」过滤——实测一栋楼通常几十间，单页 200 就够。
+     *
+     * 仍保留按 `currentPage` 翻页兜底（大教学楼高峰期可能超过 200 间），用短页 /
+     * 总数 / 无新增判停，结果按教室编号去重合并。
      */
     fun query(
         session: JwNativeSession,
@@ -92,41 +142,82 @@ object JwEmptyRoomSync {
         week: Int,
         dayOfWeek: Int,
         sections: List<Int>,
-        buildingId: String?,
+        campusId: String,
+        buildingId: String,
     ): List<EmptyRoom> {
-        val body = form(
-            "fwzt" to "cx",
-            // 校区不在这里筛：教务按 `xqh_id` 过滤后，楼栋清单不会跟着变（都返回全校楼栋），
-            // 于是「海滨 + 湖光的楼」会查出一片假空。改成取回教室自带的 `xqmc`，由页面本地筛。
-            "xqh_id" to "",
-            "xnm" to xnm,
-            "xqm" to xqm,
-            "cdlb_id" to "",
-            "cdejlb_id" to "",
-            "qszws" to "",
-            "jszws" to "",
-            "cdmc" to "",
-            "lh" to buildingId.orEmpty(),
-            "jyfs" to "0",
-            "cdjylx" to "",
-            "sfbhkc" to "",
-            "zcd" to bitmask(listOf(week), maxIndex = 30).toString(),
-            "xqj" to dayOfWeek.toString(),
-            "jcd" to bitmask(sections, maxIndex = 16).toString(),
-            "_search" to "false",
-            "nd" to System.currentTimeMillis().toString(),
-            "queryModel.showCount" to "200",
-            "queryModel.currentPage" to "1",
-            "queryModel.sortName" to "cdbh",
-            "queryModel.sortOrder" to "asc",
-            "time" to "0",
-        )
-        val text = session.postApi(QUERY_PATH, body, refererPath = PAGE_PATH)
-        if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
-            throw JwSessionExpiredException("登录已过期，请重新登录")
+        val seen = LinkedHashSet<String>()
+        val all = mutableListOf<EmptyRoom>()
+        var total: Int? = null
+        var pageIndex = 1
+        while (pageIndex <= MAX_PAGES) {
+            val body = queryBody(
+                pageIndex = pageIndex,
+                xnm = xnm,
+                xqm = xqm,
+                week = week,
+                dayOfWeek = dayOfWeek,
+                sections = sections,
+                campusId = campusId,
+                buildingId = buildingId,
+            )
+            val text = session.postApi(QUERY_PATH, body, refererPath = PAGE_PATH)
+            if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+                throw JwSessionExpiredException("登录已过期，请重新登录")
+            }
+            val parsed = parsePayload(text) { saveDump(context, text) }
+            total = parsed.total ?: total
+            var added = 0
+            parsed.rooms.forEach { room ->
+                if (seen.add(room.code)) {
+                    all += room
+                    added++
+                }
+            }
+            // 短页 = 最后一页；总数已够 / 这一页全是重复（服务端没认分页参数）也停，
+            // 避免无限翻页。
+            if (parsed.rooms.size < PAGE_SIZE) break
+            if (total != null && all.size >= total) break
+            if (added == 0) break
+            pageIndex++
         }
-        return parse(context, text)
+        // 按楼栋、教室号排：同一栋楼挨在一起，页面上正好一组一张卡。
+        return all.sortedWith(compareBy({ it.building }, { it.name }))
     }
+
+    private fun queryBody(
+        pageIndex: Int,
+        xnm: String,
+        xqm: String,
+        week: Int,
+        dayOfWeek: Int,
+        sections: List<Int>,
+        campusId: String,
+        buildingId: String,
+    ): String = form(
+        "fwzt" to "cx",
+        "xqh_id" to campusId,
+        "xnm" to xnm,
+        "xqm" to xqm,
+        "cdlb_id" to "",
+        "cdejlb_id" to "",
+        "qszws" to "",
+        "jszws" to "",
+        "cdmc" to "",
+        "lh" to buildingId,
+        "jyfs" to "0",
+        "cdjylx" to "",
+        "sfbhkc" to "",
+        "zcd" to bitmask(listOf(week), maxIndex = 30).toString(),
+        "xqj" to dayOfWeek.toString(),
+        "jcd" to bitmask(sections, maxIndex = 16).toString(),
+        "_search" to "false",
+        "nd" to System.currentTimeMillis().toString(),
+        "queryModel.showCount" to PAGE_SIZE.toString(),
+        "queryModel.currentPage" to pageIndex.toString(),
+        "queryModel.sortName" to "cdbh",
+        "queryModel.sortOrder" to "asc",
+        "time" to "0",
+    )
 
     /**
      * 解析查询结果。
@@ -134,21 +225,34 @@ object JwEmptyRoomSync {
      * 正常是一段 JSON（`{"items":[...]}`）；被踢回登录页时会拿回整页 HTML，那种情况
      * 在 [query] 里已经拦掉了，这里再兜一次：解析不出来就当会话没了，而不是显示「没有空教室」。
      */
-    fun parse(context: Context, text: String): List<EmptyRoom> {
+    fun parse(context: Context, text: String): List<EmptyRoom> =
+        parsePayload(text) { saveDump(context, text) }.rooms
+
+    /** 纯解析入口，不依赖 Android `Context`，供 JVM 单测直接调用。 */
+    internal fun parseJson(text: String): List<EmptyRoom> = parsePayload(text) {}.rooms
+
+    /** 一页响应：本页教室 + 教务报的总数（有就带上，用于判断翻页是否结束）。 */
+    private data class ParsedPage(val rooms: List<EmptyRoom>, val total: Int?)
+
+    private fun parsePayload(text: String, onInvalidRoot: () -> Unit): ParsedPage {
         val trimmed = text.trim()
         // 空响应 = 这一组条件确实没有空教室，不是错误。
-        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.isEmpty()) return ParsedPage(emptyList(), null)
         if (!trimmed.startsWith("{")) {
             throw IOException("教务返回的不是空教室数据（可能登录状态已失效）")
         }
         val root = runCatching { JSONTokener(trimmed).nextValue() }.getOrNull()
         if (root !is JSONObject) {
-            saveDump(context, text)
+            onInvalidRoot()
             throw IOException("空教室数据解析失败")
         }
+        val total = listOf("totalResult", "total", "totalCount", "records")
+            .firstNotNullOfOrNull { key ->
+                root.optInt(key, -1).takeIf { it >= 0 }
+            }
         val items = when (val raw = root.opt("items") ?: root.opt("rows")) {
             is JSONArray -> raw
-            else -> return emptyList()
+            else -> return ParsedPage(emptyList(), total)
         }
         val seen = LinkedHashSet<String>()
         val rooms = mutableListOf<EmptyRoom>()
@@ -157,6 +261,7 @@ object JwEmptyRoomSync {
             val name = item.firstNonEmpty("cdmc", "cdbh") ?: continue
             val code = item.firstNonEmpty("cdbh", "cd_id", "cdmc") ?: name
             if (!seen.add(code)) continue
+            val buildingId = item.firstNonEmpty("lh")
             val building = item.firstNonEmpty("jxlmc", "lh")
                 ?: name.takeWhile { !it.isDigit() }.ifEmpty { "未标注楼栋" }
             rooms += EmptyRoom(
@@ -164,14 +269,16 @@ object JwEmptyRoomSync {
                 name = name,
                 campus = item.optString("xqmc").trim(),
                 building = building,
+                buildingKey = buildingId ?: item.firstNonEmpty("jxlmc") ?: building,
                 floor = item.optString("lch").orEmpty(),
                 type = item.optString("cdlbmc").orEmpty(),
                 seats = item.optString("zws").toIntOrNull() ?: 0,
             )
         }
         // 按楼栋、教室号排：同一栋楼挨在一起，页面上正好一组一张卡。
-        return rooms.sortedWith(
-            compareBy({ it.building }, { it.name }),
+        return ParsedPage(
+            rooms = rooms.sortedWith(compareBy({ it.building }, { it.name })),
+            total = total,
         )
     }
 

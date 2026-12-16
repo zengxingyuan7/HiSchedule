@@ -3,6 +3,7 @@ package com.hischedule.app.scraper
 import android.content.Context
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.Grade
+import com.hischedule.app.domain.GradeSubScore
 import com.hischedule.app.domain.shortExamType
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,6 +45,12 @@ object JwExamGradeSync {
     private val GRADE_PATHS = listOf(
         "/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005",
         "/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005",
+    )
+
+    /** 单门课的成绩分项明细：正方两个版本挂在不同路径上，按顺序试。 */
+    private val GRADE_DETAIL_PATHS = listOf(
+        "/cjcx/cjcx_cxCjxqGjh.html?gnmkdm=N305005",
+        "/cjcx/cjcx_cxXsgrcjDetail.html?gnmkdm=N305005",
     )
 
     // ---------------------------------------------------------------- 会话
@@ -123,7 +130,7 @@ object JwExamGradeSync {
             "queryModel.sortOrder" to "asc",
             "time" to "0",
         )
-        val text = postAny(session, EXAM_PATHS, body)
+        val text = postAny(session, EXAM_PATHS, body, ::looksLikeJson)
         if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
             throw JwSessionExpiredException("登录已过期，请重新登录")
         }
@@ -132,7 +139,7 @@ object JwExamGradeSync {
 
     /** 解析正方 `/kwgl/kscx_cxXsksxxIndex.html?doType=query` 的 JSON。 */
     fun parseExams(json: String, term: JwTerm): List<Exam> {
-        val list = rows(json) ?: return emptyList()
+        val list = rows(json)
         val termKey = term.label
         val termOrder = term.sortKey
         val seen = LinkedHashSet<String>()
@@ -243,7 +250,7 @@ object JwExamGradeSync {
             "queryModel.sortOrder" to "asc",
             "time" to "0",
         )
-        val text = postAny(session, GRADE_PATHS, body)
+        val text = postAny(session, GRADE_PATHS, body, ::looksLikeJson)
         if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
             throw JwSessionExpiredException("登录已过期，请重新登录")
         }
@@ -252,7 +259,7 @@ object JwExamGradeSync {
 
     /** 解析正方 `/cjcx/cjcx_cxXsgrcj.html?doType=query` 的 JSON。 */
     fun parseGrades(json: String): List<Grade> {
-        val list = rows(json) ?: return emptyList()
+        val list = rows(json)
         val seen = LinkedHashSet<String>()
         val grades = mutableListOf<Grade>()
         for (i in 0 until list.length()) {
@@ -289,7 +296,9 @@ object JwExamGradeSync {
             val termKey = "$academicYear 第${semester}学期"
             val examNature = first(item, "ksxz", "ksxzmc").ifBlank { "正常考试" }
 
-            val dedup = "$courseCode|$termKey|$examNature|$scoreText"
+            // 课程号为空时必须回退课名：否则同一学期、同考试性质、同分数文字
+            // （比如很多门「通过 / 优秀」）的课会被去重成一条。
+            val dedup = "${courseCode.ifBlank { courseName }}|$termKey|$examNature|$scoreText"
             if (!seen.add(dedup)) continue
 
             grades += Grade(
@@ -308,12 +317,153 @@ object JwExamGradeSync {
                 passed = passed,
                 gpaEstimated = officialGpa == null && (mapped != null || score != null),
                 scoreEstimated = scoreRaw == null && mapped != null,
+                jxbId = first(item, "jxb_id"),
+                rawXnm = first(item, "xnm"),
+                rawXqm = first(item, "xqm"),
             )
         }
         return grades.sortedWith(
             compareByDescending<Grade> { it.termOrder }.thenByDescending { it.credit },
         )
     }
+
+    /**
+     * 抓一门课的成绩分项（平时 / 期末 …）。
+     *
+     * [Grade.jxbId] 是正方认课的唯一键，为空就别发请求——拿课名去查同名课或查不到，
+     * 结果不可信。两个明细路径只取第一份能解析出内容的；都拿不到就返回空列表，
+     * 这是点开课程行的附加快照，不该因为一门课没明细就把整页说成失败。
+     */
+    fun fetchGradeSubScores(session: JwNativeSession, grade: Grade): List<GradeSubScore> {
+        if (grade.jxbId.isBlank()) return emptyList()
+        val body = form(
+            "xnm" to grade.rawXnm,
+            "xqm" to grade.rawXqm,
+            "jxb_id" to grade.jxbId,
+            "kcmc" to grade.courseName,
+        )
+        GRADE_DETAIL_PATHS.forEach { path ->
+            val text = try {
+                session.postApi(path, body)
+            } catch (e: JwSessionExpiredException) {
+                throw e
+            } catch (e: Exception) {
+                return@forEach
+            }
+            if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+                throw JwSessionExpiredException("登录已过期，请重新登录")
+            }
+            val parsed = parseGradeSubScores(text)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
+
+    /**
+     * 解析成绩分项：正方有的版本回 JSON，有的回一张 `<table id="subtab">` 表格。
+     *
+     * 权重与分数都留教务原文，缺的那项写 `-`——不替教务猜占比，猜出来的数对不上
+     * 教务处那份。口径照参考实现 `gradeParser.ts` 的 `parseZfGradeSubScoresResponse`。
+     */
+    fun parseGradeSubScores(raw: String): List<GradeSubScore> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            val fromJson = runCatching {
+                parseGradeSubScoresJson(JSONTokener(trimmed).nextValue())
+            }.getOrNull()
+            if (!fromJson.isNullOrEmpty()) return fromJson
+        }
+        return parseGradeSubScoresHtml(trimmed)
+    }
+
+    private fun parseGradeSubScoresJson(root: Any?): List<GradeSubScore> {
+        val list = when (root) {
+            is JSONArray -> root
+            is JSONObject -> when {
+                root.has("items") -> root.optJSONArray("items") ?: JSONArray()
+                root.has("rows") -> root.optJSONArray("rows") ?: JSONArray()
+                root.has("data") -> root.optJSONArray("data") ?: JSONArray()
+                else -> JSONArray()
+            }
+            else -> return emptyList()
+        }
+        val out = mutableListOf<GradeSubScore>()
+        val seen = HashSet<String>()
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val rawName = first(item, "xmblmc", "cjfx", "xmbmc", "fxmc", "name")
+            if (rawName.isBlank()) continue
+            var weight = first(item, "xmbl", "bl", "qz", "weight")
+            val inline = SUBSCORE_INLINE_RE.find(rawName)
+            val name = inline?.groupValues?.get(1)?.trim()?.ifBlank { rawName } ?: rawName
+            if (weight.isBlank() && inline != null) weight = inline.groupValues[2]
+            if (weight.isNotBlank() && !weight.contains('%')) weight = "$weight%"
+            if (SKIP_SUBSCORE_RE.containsMatchIn(name)) continue
+            val score = first(item, "xmcj", "cj", "score", "fxcj")
+            if (!seen.add("$name|$weight|$score")) continue
+            out += GradeSubScore(name, weight.ifBlank { "-" }, score.ifBlank { "-" })
+        }
+        return out
+    }
+
+    private fun parseGradeSubScoresHtml(html: String): List<GradeSubScore> {
+        val out = mutableListOf<GradeSubScore>()
+        val seen = HashSet<String>()
+        SUBSCORE_ROW_RE.findAll(html).forEach { row ->
+            val cells = SUBSCORE_CELL_RE.findAll(row.value)
+                .map { stripHtmlTags(it.groupValues[1]) }
+                .toList()
+            if (cells.size < 2) return@forEach
+            val name: String
+            var weight: String
+            val score: String
+            if (cells.size == 2) {
+                val left = cells[0].replace(SUBSCORE_BRACKET_RE, "").trim()
+                val inline = SUBSCORE_INLINE_RE.find(left)
+                if (inline != null) {
+                    name = inline.groupValues[1].trim()
+                    weight = inline.groupValues[2]
+                } else {
+                    name = left
+                    weight = ""
+                }
+                score = cells[1]
+            } else {
+                val last = cells.lastIndex
+                score = cells[last]
+                val secondLast = cells[last - 1]
+                val thirdLast = cells[last - 2]
+                if (SUBSCORE_WEIGHT_RE.matches(secondLast)) {
+                    name = thirdLast
+                    weight = secondLast
+                } else {
+                    val inline = SUBSCORE_INLINE_RE.find(secondLast)
+                    if (inline != null) {
+                        name = inline.groupValues[1].trim()
+                        weight = inline.groupValues[2]
+                    } else {
+                        name = secondLast
+                        weight = ""
+                    }
+                }
+            }
+            if (name.isBlank() || SKIP_SUBSCORE_RE.containsMatchIn(name)) return@forEach
+            if (weight.isNotBlank() && !weight.contains('%')) weight = "$weight%"
+            if (!seen.add("$name|$weight|$score")) return@forEach
+            out += GradeSubScore(name, weight.ifBlank { "-" }, score.ifBlank { "-" })
+        }
+        return out
+    }
+
+    private fun stripHtmlTags(raw: String): String = raw
+        .replace(HTML_TAG_RE, " ")
+        .replace("&nbsp;", " ", ignoreCase = true)
+        .replace("&amp;", "&", ignoreCase = true)
+        .replace("&lt;", "<", ignoreCase = true)
+        .replace("&gt;", ">", ignoreCase = true)
+        .replace(WHITESPACE_RE, " ")
+        .trim()
 
     /** 「2024-2025 第1学期」这种展示名里的学年；教务给 `xnmmc` 时直接用它。 */
     private fun academicYearOf(item: JSONObject): String {
@@ -378,13 +528,33 @@ object JwExamGradeSync {
         """(\d{1,2}):(\d{2})(?::\d{2})?\s*[-~至]\s*(\d{1,2}):(\d{2})(?::\d{2})?""",
     )
 
-    /** 正方这两个接口在 `items` / `rows` 里返回列表，个别版本直接给数组。 */
-    private fun rows(json: String): JSONArray? {
-        val root = runCatching { JSONTokener(json).nextValue() }.getOrNull() ?: return null
+    // 成绩分项：正方表格里常见「【平时(30%)】 / 92」或「平时成绩 / 30% / 92」两种排布。
+    private val SUBSCORE_ROW_RE = Regex("""<tr[\s\S]*?</tr>""", RegexOption.IGNORE_CASE)
+    private val SUBSCORE_CELL_RE = Regex("""<t[dh][^>]*>([\s\S]*?)</t[dh]>""", RegexOption.IGNORE_CASE)
+    private val SUBSCORE_INLINE_RE = Regex("""^(.+?)\s*[（(]\s*([0-9.]+%?)\s*[）)]$""")
+    private val SUBSCORE_WEIGHT_RE = Regex("""^\d+(?:\.\d+)?%?$""")
+    private val SUBSCORE_BRACKET_RE = Regex("""[【】\[\]]""")
+    private val SKIP_SUBSCORE_RE = Regex("""成绩分项|分项名称|课程名称|学号|姓名""")
+    private val HTML_TAG_RE = Regex("""<[^>]+>""")
+    private val WHITESPACE_RE = Regex("""\s+""")
+
+    /**
+     * 正方这两个接口在 `items` / `rows` 里返回列表，个别版本直接给数组。
+     *
+     * 解析不出来时必须抛错，不能返回空列表：调用方是「整表覆盖」落库，
+     * 空列表会被当成「教务说没有考试 / 成绩」，把本地缓存清光。
+     */
+    private fun rows(json: String): JSONArray {
+        val root = runCatching { JSONTokener(json).nextValue() }.getOrNull()
+            ?: throw IOException("教务返回的数据解析失败")
         return when (root) {
             is JSONArray -> root
-            is JSONObject -> root.optJSONArray("items") ?: root.optJSONArray("rows")
-            else -> null
+            is JSONObject -> when {
+                root.has("items") -> root.optJSONArray("items") ?: JSONArray()
+                root.has("rows") -> root.optJSONArray("rows") ?: JSONArray()
+                else -> throw IOException("教务返回的数据缺少 items/rows")
+            }
+            else -> throw IOException("教务返回的数据格式异常")
         }
     }
 
@@ -403,22 +573,54 @@ object JwExamGradeSync {
         }
 
     /**
-     * 同一份表单依次打 [paths]，第一个拿得到响应的就用。
+     * 只认「带 items/rows 的 JSON 对象」或「JSON 数组」。
      *
-     * 只有「路径不对」（404 / 405）这类异常才换下一个；会话失效由
-     * [JwNativeSession.postApi] 自己重新握手，通不了时它抛的那条错误会原样带上去。
+     * 单纯一个 JSON 对象不够：正方出错时也会回 `{"code":"1","msg":"系统繁忙"}`，
+     * 把它当成成功会让后面的 `rows()` 抛错、却不继续试下一个候选路径。
      */
-    private fun postAny(session: JwNativeSession, paths: List<String>, body: String): String {
+    private fun looksLikeJson(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return false
+        val root = runCatching { JSONTokener(trimmed).nextValue() }.getOrNull() ?: return false
+        return when (root) {
+            is JSONArray -> true
+            is JSONObject -> root.has("items") || root.has("rows")
+            else -> false
+        }
+    }
+
+    /**
+     * 同一份表单依次打 [paths]，第一个**返回合法 JSON** 的才用。
+     *
+     * 只有「路径不对」（404 / 405）这类异常才换下一个；会话失效立即向上抛，
+     * 不浪费后面的候选路径。这样某个版本路径返回 200 HTML 时不会把
+     * 「页面不是 JSON」误当成「这个学期没有考试 / 成绩」。
+     */
+    private fun postAny(
+        session: JwNativeSession,
+        paths: List<String>,
+        body: String,
+        accepts: (String) -> Boolean,
+    ): String {
         var last: Throwable? = null
         paths.forEach { path ->
-            val text = runCatching { session.postApi(path, body) }
-                .onFailure { last = it }
-                .getOrNull()
-            if (text != null) return text
+            val text = try {
+                session.postApi(path, body)
+            } catch (e: JwSessionExpiredException) {
+                // 会话失效要原样带上去，不能重新包装成普通 IOException——
+                // 考试 / 成绩页靠这个类型决定要不要在提示上挂「去登录」按钮。
+                throw e
+            } catch (e: Exception) {
+                last = e
+                null
+            }
+            if (text == null) return@forEach
+            if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+                throw JwSessionExpiredException("登录已过期，请重新登录")
+            }
+            if (accepts(text)) return text
+            last = IOException("教务接口返回的数据格式不认识")
         }
-        // 会话失效要原样带上去，不能重新包装成普通 IOException——
-        // 考试 / 成绩页靠这个类型决定要不要在提示上挂「去登录」按钮。
-        if (last is JwSessionExpiredException) throw last
         throw IOException(last?.message ?: "教务接口没有返回数据")
     }
 }

@@ -72,8 +72,8 @@ object JwNativeSync {
             ?: runCatching { fetchTermJson(session, term) }.getOrNull()
             ?: return null
         JwNativeSessions.cacheTerm(term.key, body)
-        val courses: List<Course> = JwParser.parseMobileKbList(body, base)
-        if (courses.isEmpty()) return null
+        val warnings = mutableListOf<String>()
+        val courses: List<Course> = JwParser.parseMobileKbList(body, base, warnings)
         val cal = runCatching { fetchCalendar(session, term) }.getOrNull()
         val weekOne = cal?.first
         val weeks = cal?.second ?: 0
@@ -85,7 +85,12 @@ object JwNativeSync {
         } else {
             base
         }
-        return JwTermSync.Bundle(semester = semester, courses = courses, weekOne = weekOne)
+        return JwTermSync.Bundle(
+            semester = semester,
+            courses = courses,
+            weekOne = weekOne,
+            warnings = warnings,
+        )
     }
 
     // ---------------------------------------------------------------- 接口

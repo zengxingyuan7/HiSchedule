@@ -55,6 +55,8 @@ object JwTermSync {
         val semester: Semester,
         val courses: List<Course>,
         val weekOne: LocalDate? = null,
+        /** 导入时被跳过的课程记录（星期 / 节次 / 周次解析失败），确认卡会逐条展示。 */
+        val warnings: List<String> = emptyList(),
     )
 
     // ---------------------------------------------------------------- 公共 JS
@@ -344,9 +346,10 @@ var __hsFetchTerm = function(term, onOk, onFail){
             return
         }
         val body = one?.optString("body").orEmpty()
-        val courses = JwParser.parseMobileKbList(body, base)
+        val warnings = mutableListOf<String>()
+        val courses = JwParser.parseMobileKbList(body, base, warnings)
         if (courses.isEmpty()) {
-            onFail("${term.label} 没解析出课程")
+            onFail(warnings.firstOrNull() ?: "${term.label} 没解析出课程")
             return
         }
         // 校历给的是第 1 周的周一，直接拿来当开学日；顺带把学期真实周数（19/20 周）一起收下，
@@ -361,7 +364,7 @@ var __hsFetchTerm = function(term, onOk, onFail){
         } else {
             base
         }
-        onResult(Bundle(semester = semester, courses = courses, weekOne = weekOne))
+        onResult(Bundle(semester = semester, courses = courses, weekOne = weekOne, warnings = warnings))
     }
 
     /** `2024-09-02` → LocalDate；空串或格式不对返回 null。 */

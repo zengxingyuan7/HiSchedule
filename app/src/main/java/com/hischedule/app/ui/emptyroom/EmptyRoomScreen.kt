@@ -1,28 +1,13 @@
 package com.hischedule.app.ui.emptyroom
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,42 +19,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.EmptyRoom
 import com.hischedule.app.domain.currentTeachingWeek
+import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyHint
-import com.hischedule.app.ui.components.ExpandReveal
-import com.hischedule.app.ui.components.GlassSheet
+import com.hischedule.app.ui.components.EmptyRoomFilterBar
+import com.hischedule.app.ui.components.EmptyRoomLocationSheet
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.WheelPickerSheet
 import com.hischedule.app.ui.components.WheelSpec
-import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
-import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.design.PageNote
-import com.hischedule.app.ui.theme.Accent
-import com.hischedule.app.ui.theme.Divider
-import com.hischedule.app.ui.theme.InteractionPale
-import com.hischedule.app.ui.theme.Outline
-import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
@@ -118,31 +92,51 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     var week by remember(semester?.id) { mutableIntStateOf(defaultWeek) }
     var day by remember(semester?.id) { mutableIntStateOf(defaultDate.dayOfWeek.value) }
     var pickedBlocks by remember(semester?.id) { mutableStateOf(setOf(defaultBlock.first)) }
-    // 条件卡默认收起：进来先看结果，要改条件再展开。
-    var filtersExpanded by remember(semester?.id) { mutableStateOf(false) }
-    var campusId by remember { mutableStateOf<String?>(null) }
-    var buildingId by remember { mutableStateOf<String?>(null) }
-
-    // 翻一天：跨周自动进位（第 16 周周日 → 第 17 周周一），翻出学期就不动。
-    fun shiftDay(delta: Int) {
-        var d = day + delta
-        var w = week
-        while (d > 7) {
-            d -= 7
-            w += 1
-        }
-        while (d < 1) {
-            d += 7
-            w -= 1
-        }
-        if (w !in 1..totalWeeks) return
-        day = d
-        week = w
+    // 校区默认值：优先湖光（主校区，绝大多数课在这边），没有就取教务给的第一项。
+    // 上次进过这页时状态里已经有校区和楼栋，首帧直接取用：不然会先画一帧
+    // 「选好楼栋后开始查询」再跳成结果。
+    val initialCampusId = remember {
+        state.campuses.firstOrNull { it.name.contains("湖光") }?.id
+            ?: state.campuses.firstOrNull()?.id
     }
+    var campusId by remember { mutableStateOf(initialCampusId) }
+    /** 选中的楼栋（`JXLDM`）；null = 还没选，选好后才开始查询。 */
+    var buildingId by remember {
+        mutableStateOf(
+            initialCampusId?.let { cid ->
+                state.buildings
+                    .takeIf { state.buildingsCampusId == cid }
+                    ?.let { list ->
+                        val remembered = vm.rememberedEmptyRoomBuilding(cid)
+                        list.firstOrNull { it.id == remembered }?.id ?: list.firstOrNull()?.id
+                    }
+            },
+        )
+    }
+    /** 进页面自动选过楼栋没有：只在进页面选一次，面板里换校区不自动选。 */
+    var autoPicked by remember { mutableStateOf(buildingId != null) }
+    /** 已生效楼栋的显示名：面板里只切校区（草稿）不动这里，当前查询的显示也不变。 */
+    var appliedBuildingName by remember {
+        mutableStateOf(
+            state.buildings
+                .takeIf { state.buildingsCampusId == campusId }
+                ?.firstOrNull { it.id == buildingId }
+                ?.name,
+        )
+    }
+    /** 地点面板里的草稿校区：选中楼栋前不改已生效校区，也不动当前结果。 */
+    var draftCampusId by remember { mutableStateOf<String?>(null) }
 
-    // 知道开学日才算得出真实日期；不知道时退化成「第 N 周 + 周几」。
-    val targetDate = semester?.startDate?.let { start ->
-        start.plusWeeks((week - 1).toLong()).plusDays((day - 1).toLong())
+    // 周历必须和课表共用「第 1 周周一」这个锚点：教务给的开学日可能不是周一，
+    // 直接从开学日加天数会把周三算成周一。开学日未知时只写星期，不假装有日期。
+    val weekOneMonday = semester?.startDate?.let(::semesterWeekOneMonday)
+    val weekDates = remember(weekOneMonday, week) {
+        val first = weekOneMonday?.plusWeeks((week - 1).toLong())
+        if (first != null) {
+            List(7) { offset -> first.plusDays(offset.toLong()) }
+        } else {
+            List(7) { null }
+        }
     }
     // 刷新按钮：条件没变也要重查一次，靠这个记数把 LaunchedEffect 再点一次火。
     var reloadToken by remember { mutableIntStateOf(0) }
@@ -155,8 +149,7 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
     }
     val sections = remember(mergedRanges) { mergedRanges.flatMap { it.toList() } }
 
-    // 条件一变就重查；连点多枚节次时只发最后一次（200ms 内的抖动合掉）。
-    // 进页面先把校区 / 楼栋清单读回来：没有楼栋就不发查询（见 queryEmptyRooms 的注释）。
+    // 进页面先把校区清单读回来；楼栋按校区单独拉（切换校区就刷新）。
     LaunchedEffect(semester?.id) {
         if (semester != null) vm.loadEmptyRoomOptions(context)
     }
@@ -170,62 +163,55 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
         }
     }
 
-    // 楼栋没有「全部」：不带楼栋时教务返回的是一份被削过的列表（实测同一时刻
-    // 「全部楼栋」108 间、只查广学楼 129 间——子集比全集还多），那种数字不能给人看。
-    // 因此默认落在教务列出的第一栋楼上，用户换校区时也跟着重选。
-    // 换校区后楼栋清单要重新拉；清单回来之前不拿旧校区的楼去查。
+    // 校区一变就读该校区真正有的楼栋（教务移动端切校区调的同一个接口）。
     LaunchedEffect(campusId) {
-        campusId?.let { vm.loadEmptyRoomBuildings(context, it) }
+        val id = campusId ?: return@LaunchedEffect
+        vm.loadEmptyRoomBuildings(context, id)
     }
 
-    LaunchedEffect(state.buildings, state.buildingsCampusId, campusId) {
-        if (campusId == null || state.buildingsCampusId == campusId) {
-            if (buildingId == null || state.buildings.none { it.id == buildingId }) {
-                buildingId = state.buildings.firstOrNull()?.id
-            }
-        }
+    // 进页面自动选一栋楼、直接开始查：优先上次在这个校区选过的，没有就取清单第一栋。
+    // 只在进页面时选这一次；之后在面板里换校区不自动选，等用户点楼栋（和网页一致）。
+    LaunchedEffect(campusId, state.buildingsCampusId, state.buildings) {
+        if (autoPicked) return@LaunchedEffect
+        val cid = campusId ?: return@LaunchedEffect
+        if (state.buildingsCampusId != cid || state.buildings.isEmpty()) return@LaunchedEffect
+        val remembered = vm.rememberedEmptyRoomBuilding(cid)
+        val picked = state.buildings.firstOrNull { it.id == remembered }
+            ?: state.buildings.first()
+        buildingId = picked.id
+        appliedBuildingName = picked.name
+        autoPicked = true
     }
 
-    LaunchedEffect(week, day, sections, buildingId, semester?.id, reloadToken) {
-        delay(200)
-        vm.queryEmptyRooms(
-            context = context,
-            week = week,
-            dayOfWeek = day,
-            sections = sections,
-            buildingId = buildingId,
-        )
-    }
-
-    val buildingName = state.buildings.firstOrNull { it.id == buildingId }?.name
     val campusName = state.campuses.firstOrNull { it.id == campusId }?.name ?: "未选择校区"
-    // 校区在本地再兜一层：按校区取楼栋后理论上不会串，但接口偶尔会带回别的校区。
-    // 这层只做过滤，不再用它解释空结果。
-    val roomsInCampus = remember(state.rooms, campusId, campusName) {
-        if (campusId == null) {
-            state.rooms
-        } else {
-            state.rooms.filter { it.campus.isBlank() || it.campus == campusName }
-        }
-    }
-    // 收起时的摘要：有真实日期就写日期（这页问的是「哪一天」），没有就退回「第 N 周」。
-    // 周次本身在展开态的副行里，收起的这一行不再重复塞四个条件。
-    val filterSummary = buildString {
-        val date = targetDate
-        if (date != null) {
-            append("${date.monthValue}月${date.dayOfMonth}日 ")
-        } else if (thisWeek == null) {
-            append("第 $week 周（手动） ")
-        }
-        append(weekdayLabel(day))
-        append(" · ")
-        append(sectionSummaryLabel(mergedRanges))
-        if (buildingName != null) {
-            append(" · ")
-            append(buildingName)
+
+    // 条件一变就重查；连点多枚节次时只发最后一次（200ms 内的抖动合掉）。
+    // 没选楼栋不查：楼栋是查询条件（`lh`），选好楼栋后才发请求。
+    // 进页面第一次查询不等：上一回留在状态里的结果可能是别的条件的，晚 200ms 清
+    // 掉会先挂在屏幕上闪一下。
+    var firstQuery by remember { mutableStateOf(true) }
+    LaunchedEffect(week, day, sections, campusId, buildingId, semester?.id, reloadToken) {
+        val cid = campusId
+        val bid = buildingId
+        if (semester?.id != null && cid != null && bid != null) {
+            if (!firstQuery) delay(200)
+            firstQuery = false
+            vm.queryEmptyRooms(
+                context = context,
+                week = week,
+                dayOfWeek = day,
+                sections = sections,
+                campusId = cid,
+                campusName = campusName,
+                buildingId = bid,
+            )
         }
     }
 
+    // 校区 + 楼栋双重标记：切换时旧结果被这层挡住，不会短暂挂着上一处房间。
+    val roomsInCampus = state.rooms.takeIf {
+        state.resultsCampusId == campusId && state.resultsBuildingId == buildingId
+    }.orEmpty()
     ScrollPage(
         topBar = {
             PageTopBar(
@@ -233,12 +219,11 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "重新查询",
-                actionIconRotating = state.loading || state.optionsLoading,
+                actionIconRotating = state.loading || state.optionsLoading || state.buildingsLoading,
                 onActionIcon = {
                     reloadToken++
                     if (state.campuses.isEmpty()) vm.loadEmptyRoomOptions(context)
                     campusId?.let { id ->
-                        // 清单没回来或读失败时，刷新也顺带重试一次楼栋。
                         if (state.buildingsCampusId != id || state.buildings.isEmpty()) {
                             vm.loadEmptyRoomBuildings(context, id)
                         }
@@ -258,276 +243,101 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
-            // 条件卡：默认收起成一行摘要，点开才展开「周次 / 星期 / 节次 / 校区 / 楼栋」。
-            // 这样首屏先看到结果，而不是先看到一整张筛选表；摘要本身也是收起入口。
-            SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
-                // 这一行有**两种身份**，长相必须跟着变，否则展开后它会被读成「又一个可选字段」：
-                // - 收起时：它是这页的第二行标题——15sp 主色 Medium、52dp 高、右侧一个「展开」箭头；
-                // - 展开时：它退成这组条件的组标题——12sp 次要色、40dp 高、右侧变成「收起」。
-                // 下面的字段行则始终是「灰标签 + 深色值 + 双尖角」。
-                // 三种长相差异（字号 / 颜色 / 箭头方向）叠起来，才一眼分得清谁是概括、谁是字段。
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (filtersExpanded) 40.dp else 52.dp)
-                        .clickable(
-                            interactionSource = null,
-                            indication = pressHighlight(RowPressed),
-                        ) { filtersExpanded = !filtersExpanded }
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        // 展开时写「筛选条件」而不重复摘要：下面第一行就是日期步进，
-                        // 两行都写「12月14日 周一」等于同一句话说两遍。
-                        text = if (filtersExpanded) "筛选条件" else filterSummary,
-                        fontSize = if (filtersExpanded) AppType.Footnote else AppType.RowTitle,
-                        fontWeight = if (filtersExpanded) FontWeight.Normal else FontWeight.Medium,
-                        color = if (filtersExpanded) TextSecondary else TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(AppSpacing.Sm))
-                    // 只有箭头变向，不再写「收起」二字：节次那一行右侧也有一个「收起」，
-                    // 同一张卡里两个「收起」会让人分不清收哪一个。
-                    // 方向用旋转动画（180°）而不是换图标：换图标是一帧闪过去，和下面 220ms 的
-                    // 展开动画节奏对不上。
-                    val chevronTurn by animateFloatAsState(
-                        targetValue = if (filtersExpanded) 180f else 0f,
-                        animationSpec = tween(AppMotion.Expand),
-                        label = "filterChevronTurn",
-                    )
-                    Icon(
-                        imageVector = AppIcons.ChevronDown,
-                        contentDescription = if (filtersExpanded) "收起筛选条件" else "展开筛选条件",
-                        tint = TextSecondary,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .rotate(chevronTurn),
-                    )
-                }
-                // 展开动画走公共的 ExpandReveal（220ms 从行下缘长出 / 180ms 收起）：
-                // 原来直接 `if (filtersExpanded)` 换内容，卡片是"啪"地跳高一截，很生硬。
-                ExpandReveal(visible = filtersExpanded) {
-                    Column {
-                    SettingsDivider()
-                    // 日期步进：一天一天翻，跨周自动进位（第 16 周周日 → 第 17 周周一）。
-                    // 原来这里是「周次面板（20 个圆点）+ 星期下拉」两个控件：查空教室问的是
-                    // 「这一天有没有空教室」，翻一天比先挑周再挑星期少一步、也不用读 20 个圆点。
-                    // 只有知道开学日时才显示真实日期；不知道就退化成「第 N 周 + 周几」。
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        DayStepButton(
-                            icon = AppIcons.ChevronLeft,
-                            description = "前一天",
-                            enabled = !(week == 1 && day == 1),
-                        ) { shiftDay(-1) }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                // 中间这块可点：滚轮快速跳到任意一周（步进只管前后一天）。
-                                // 否则从第 16 周看第 20 周要点 28 下。
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(
-                                    interactionSource = null,
-                                    indication = pressHighlight(RowPressed),
-                                ) {
-                                    if (sheetHost != null) {
-                                        sheetHost.show { close ->
-                                            WheelPickerSheet(
-                                                title = "选择周次",
-                                                columns = listOf(
-                                                    WheelSpec(
-                                                        values = (1..totalWeeks).map { "第 $it 周" },
-                                                        initialIndex = (week - 1)
-                                                            .coerceIn(0, totalWeeks - 1),
-                                                    ),
-                                                ),
-                                                note = "只换周次，${weekdayLabel(day)}不变。",
-                                                onDismiss = close,
-                                                onConfirm = { picked ->
-                                                    week = (picked.firstOrNull() ?: week - 1) + 1
-                                                    close()
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                                .padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = targetDate?.let { "${it.monthValue}月${it.dayOfMonth}日" }
-                                        ?: "第 $week 周",
-                                    fontSize = AppType.RowTitle,
-                                    fontWeight = FontWeight.Medium,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                )
-                                // 双尖角：和「校区 / 楼栋」同一套「这里还能选」的提示。
-                                Spacer(Modifier.width(AppSpacing.Xs))
-                                Icon(
-                                    imageVector = AppIcons.Selector,
-                                    contentDescription = "选择周次",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                            }
-                            Text(
-                                text = if (targetDate != null) {
-                                    "${weekdayLabel(day)} · 第 $week 周"
-                                } else {
-                                    weekdayLabel(day)
-                                },
-                                fontSize = AppType.Footnote,
-                                color = TextSecondary,
-                                maxLines = 1,
-                            )
-                        }
-                        DayStepButton(
-                            icon = AppIcons.ChevronRight,
-                            description = "后一天",
-                            enabled = !(week == totalWeeks && day == 7),
-                        ) { shiftDay(1) }
-                    }
-                    SettingsDivider()
-                    // 节次常驻铺开：它是最常改的条件，不再藏一层「节次：9-10 ⇕ / 收起」。
-                    // 一行一个标签 + 两行等宽格子，展开条件卡就能直接点。
-                    Column(
-                        modifier = Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 12.dp,
-                            bottom = 14.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "节次（可多选）",
-                            fontSize = AppType.Footnote,
-                            color = TextSecondary,
+            EmptyRoomFilterBar(
+                week = week,
+                totalWeeks = totalWeeks,
+                dayOfWeek = day,
+                weekDates = weekDates,
+                blocks = blocks,
+                lastPeriod = lastPeriod,
+                selectedBlocks = pickedBlocks,
+                campusName = campusName,
+                buildingName = appliedBuildingName,
+                canGoPreviousWeek = week > 1,
+                canGoNextWeek = week < totalWeeks,
+                onPreviousWeek = { week = (week - 1).coerceAtLeast(1) },
+                onNextWeek = { week = (week + 1).coerceAtMost(totalWeeks) },
+                onPickWeek = {
+                    sheetHost?.show { close ->
+                        WheelPickerSheet(
+                            title = "选择周次",
+                            columns = listOf(
+                                WheelSpec(
+                                    values = (1..totalWeeks).map { "第 $it 周" },
+                                    initialIndex = (week - 1).coerceIn(0, totalWeeks - 1),
+                                ),
+                            ),
+                            note = "只换周次，${weekdayLabel(day)}不变。",
+                            onDismiss = close,
+                            onConfirm = { picked ->
+                                week = (picked.firstOrNull() ?: week - 1) + 1
+                                close()
+                            },
                         )
-                        blocks.chunked(3).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { block ->
-                                    SectionChip(
-                                        label = blockLabel(block, lastPeriod),
-                                        selected = block.first in pickedBlocks,
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        pickedBlocks = if (block.first in pickedBlocks) {
-                                            pickedBlocks - block.first
-                                        } else {
-                                            pickedBlocks + block.first
-                                        }
-                                    }
-                                }
-                                // 最后一行不满时用等宽空位补齐，三列才始终对得齐。
-                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
                     }
-                    // 校区行始终在：它决定下面那份楼栋清单，藏起来会让「换校区」无处可点；
-                    // 只有一个校区时点开也只有一项，但至少读得出「现在查的是哪边」。
-                    run {
-                        SettingsDivider()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FilterField("校区：", campusName, Modifier.weight(1f)) {
-                                if (sheetHost != null) {
-                                    sheetHost.show { close ->
-                                        GlassSheet(
-                                            title = "选择校区",
-                                            onDismiss = close,
-                                            confirmText = null,
-                                            cancelText = "取消",
-                                        ) {
-                                            if (state.campuses.isEmpty()) {
-                                                Box(Modifier.fillMaxWidth().height(80.dp)) {
-                                                    CenteredHint(
-                                                        if (state.optionsLoading) "正在读取校区…" else "没有读到校区",
-                                                    )
-                                                }
-                                            } else {
-                                                OptionList(
-                                                    options = state.campuses.map { it.id to it.name },
-                                                    selectedId = campusId,
-                                                    onPick = {
-                                                        campusId = it
-                                                        // 换校区就清掉楼栋：楼栋清单要按新校区重新拉。
-                                                        buildingId = null
-                                                        close()
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                },
+                onPickDay = { day = it },
+                onToggleBlock = { start ->
+                    pickedBlocks = if (start in pickedBlocks) {
+                        pickedBlocks - start
+                    } else {
+                        pickedBlocks + start
                     }
-                    SettingsDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterField(
-                            "楼栋：",
-                            buildingName ?: if (state.optionsLoading) "读取中…" else "未选择",
-                            Modifier.weight(1f),
-                        ) {
-                            if (sheetHost != null) {
-                                sheetHost.show { close ->
-                                    GlassSheet(
-                                        title = "选择楼栋",
-                                        onDismiss = close,
-                                        confirmText = null,
-                                        cancelText = "取消",
-                                    ) {
-                                        when {
-                                            state.optionsLoading ||
-                                                (campusId != null && state.buildingsCampusId != campusId) ->
-                                                Box(Modifier.fillMaxWidth().height(80.dp)) {
-                                                    CenteredHint("正在读取楼栋…")
-                                                }
-
-                                            state.buildings.isEmpty() ->
-                                                Box(Modifier.fillMaxWidth().height(80.dp)) {
-                                                    CenteredHint("这个校区暂时没有可查询的楼栋")
-                                                }
-
-                                            else -> OptionList(
-                                                options = state.buildings.map { it.id to it.name },
-                                                selectedId = buildingId,
-                                                onPick = {
-                                                    buildingId = it
-                                                    close()
-                                                },
-                                            )
-                                        }
-                                    }
+                },
+                onPickLocation = {
+                    // 面板里切校区是高频动作：顺手把其余校区的楼栋在后台补齐，
+                    // 切过去时直接命中缓存。面板以当前已生效的校区为起点。
+                    vm.prefetchEmptyRoomBuildings(context)
+                    campusId?.let { vm.loadEmptyRoomBuildings(context, it) }
+                    draftCampusId = campusId
+                    sheetHost?.show { close ->
+                        val draftCampus = draftCampusId
+                        EmptyRoomLocationSheet(
+                            campuses = state.campuses,
+                            selectedCampusId = draftCampus,
+                            buildings = if (draftCampus != null &&
+                                state.buildingsCampusId == draftCampus
+                            ) {
+                                state.buildings
+                            } else {
+                                emptyList()
+                            },
+                            // 面板选中态跟着草稿校区：切到别的校区看的是那个校区上次选过的楼，
+                            // 切回当前校区才显示正在生效的那栋。
+                            selectedBuildingId = if (draftCampus == campusId) {
+                                buildingId
+                            } else {
+                                draftCampus?.let { vm.rememberedEmptyRoomBuilding(it) }
+                            },
+                            optionsLoading = state.optionsLoading,
+                            buildingsLoading = state.buildingsLoading ||
+                                (draftCampus != null && state.buildingsCampusId != draftCampus),
+                            // 只切校区：记在草稿里、换楼栋列表，不改已生效校区也不重查。
+                            onCampusPick = { picked ->
+                                if (picked != draftCampusId) {
+                                    draftCampusId = picked
+                                    vm.loadEmptyRoomBuildings(context, picked)
                                 }
-                            }
-                        }
-                        }
+                            },
+                            // 真正点了楼栋才把「校区 + 楼栋」一起生效并开始查询。
+                            onBuildingPick = { picked ->
+                                val targetCampus = draftCampusId ?: campusId
+                                if (targetCampus != null) {
+                                    appliedBuildingName = state.buildings
+                                        .takeIf { state.buildingsCampusId == targetCampus }
+                                        ?.firstOrNull { it.id == picked }
+                                        ?.name
+                                    campusId = targetCampus
+                                    buildingId = picked
+                                    vm.rememberEmptyRoomBuilding(targetCampus, picked)
+                                }
+                                close()
+                            },
+                            onDismiss = close,
+                        )
                     }
-                }
-            }
+                },
+            )
 
             // 开学日没设置时周次是手填的：写在页面上，不假装知道现在是第几周。
             if (thisWeek == null) {
@@ -535,44 +345,54 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             }
 
             when {
-                state.error != null -> HintSlot { CenteredHint(state.error.orEmpty()) }
-                // 校区/楼栋一条都没读回来：以前这里会一直停在「正在准备查询…」——
+                state.error != null &&
+                    state.resultsCampusId == campusId &&
+                    state.resultsBuildingId == buildingId ->
+                    HintSlot { CenteredHint(state.error.orEmpty()) }
+                // 校区一条都没读回来：以前这里会一直停在「正在准备查询…」——
                 // 那句话是假的，其实什么都没在跑（教务没登录、会话过期、网络不通都会走这里）。
                 // 说清事实并给出下一步，用户才知道是去登录还是点刷新。
                 campusId == null && !state.optionsLoading && state.campuses.isEmpty() ->
                     HintSlot { CenteredHint("没读到校区，点右上角刷新重试") }
                 // 节次没选时查询会直接返回，先把这个前提说清楚。
                 sections.isEmpty() -> HintSlot { CenteredHint("先选要用的节次") }
-                campusId != null && state.buildingsCampusId != campusId ->
+                // 楼栋读取中的提示只属于「还没生效楼栋」的首次进入：已经查着的当前结果
+                // 不因面板里浏览别的校区而被顶掉。
+                buildingId == null && campusId != null &&
+                    (state.buildingsCampusId != campusId || state.buildingsLoading) ->
                     HintSlot { CenteredHint("正在读取楼栋…") }
-                campusId != null && state.buildingsCampusId == campusId &&
-                    state.buildings.isEmpty() && !state.optionsLoading ->
-                    HintSlot { CenteredHint("这个校区暂时没有可查询的楼栋") }
-                // 还没查过就不写「没有空教室」：那会在清单读到之前先闪一句假结论。
-                // 这里把「读校区/楼栋」和「查空教室」分开说：一直停在同一句话上时，
-                // 用户至少知道卡在哪一步，而不是盯着「正在准备查询…」猜。
+                buildingId == null && campusId != null &&
+                    state.buildingsCampusId == campusId && state.buildings.isEmpty() ->
+                    HintSlot { CenteredHint("没读到这个校区的楼栋，点右上角刷新重试") }
+                // 楼栋必选：和网页一样，选好楼栋才发查询。
+                buildingId == null -> HintSlot {
+                    CenteredHint("点上方地点，选好楼栋后开始查询")
+                }
+                state.resultsCampusId != campusId || state.resultsBuildingId != buildingId ->
+                    HintSlot {
+                        CenteredHint(if (state.loading) "正在查询空教室…" else "正在准备查询…")
+                    }
                 !state.queried || (state.loading && roomsInCampus.isEmpty()) -> HintSlot {
                     CenteredHint(
                         when {
-                            state.optionsLoading -> "正在读取楼栋…"
+                            state.optionsLoading -> "正在读取校区…"
                             state.loading -> "正在查询空教室…"
                             else -> "正在准备查询…"
                         },
                     )
                 }
                 roomsInCampus.isEmpty() -> HintSlot {
-                    EmptyHint(icon = AppIcons.Building, text = "这个时段没有空教室")
+                    EmptyHint(icon = AppIcons.Building, text = "这节这栋楼没有空教室")
                 }
                 else -> {
                     // 教务已按楼栋 + 教室号排好，这里只管分组：一组一张卡，标题写明几间。
-                    // 组之间按房间数从多到少：楼下房间多，才是「能坐下的地方」，
-                    // 像「工厂」这种只有一间虚拟教室的组自然沉到最后。
+                    // 按 `lh` 查回来的都是同一栋，正常只有一组；兜底接口偶尔混入别的楼。
                     val grouped = remember(roomsInCampus) {
                         roomsInCampus.groupBy { it.building }
                             .entries
                             .sortedByDescending { it.value.size }
                     }
-                    // 结果头：先回答「有几间、几栋、什么时候查的」，再往下读楼栋。
+                    // 结果头：先回答「有几间、什么时候查的」，再往下读楼栋。
                     // 改条件时不再整屏清空结果（那会让人以为查询失败），
                     // 只在右侧把时间换成「查询中…」，新结果回来原地替换。
                     Row(
@@ -587,16 +407,6 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                             fontWeight = FontWeight.Medium,
                             color = TextPrimary,
                         )
-                        // 只有一栋时不再写「1 栋」：下面的分组标题已经写着「博文楼 · 54 间」，
-                        // 再报一次栋数等于把同一个数字说两遍。
-                        if (grouped.size > 1) {
-                            Spacer(Modifier.width(AppSpacing.Sm))
-                            Text(
-                                text = "${grouped.size} 栋",
-                                fontSize = AppType.BodySmall,
-                                color = TextSecondary,
-                            )
-                        }
                         Spacer(Modifier.weight(1f))
                         val stamp = when {
                             state.loading -> "查询中…"
@@ -614,7 +424,6 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                         SettingsCard(
                             // 只有一栋时标题不写数字：上面那行「41 间空教室」已经报了总数，
                             // 再写一次「博文楼 · 41 间」是同一个数字说两遍（用户指出的）。
-                            // 多栋时每个标题的数字才有意义——它回答「这栋楼里有几间」。
                             title = if (grouped.size > 1) {
                                 "$building · ${rooms.size} 间"
                             } else {
@@ -631,52 +440,10 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 }
             }
 
-            if (roomsInCampus.size >= RESULT_LIMIT) {
-                PageNote("结果已经到 ${RESULT_LIMIT} 间上限，先选一栋楼或收窄节次再看。")
-            }
             if (roomsInCampus.isNotEmpty()) {
                 PageNote("来自教务「空闲教室查询」，需要教务在线；只代表查询这一秒的状态。")
             }
         }
-    }
-}
-
-/**
- * 日期步进按钮：左右各一枚，翻一天。
- *
- * 40dp 点击区（够拇指）、图标 18dp；翻到学期两端时置灰且不可点——
- * 置灰比"点了没反应"诚实。不用胶囊或玻璃：它就在白卡里，页面正文层的动作走扁平样式。
- */
-@Composable
-private fun DayStepButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .then(
-                if (enabled) {
-                    Modifier.clickable(
-                        interactionSource = null,
-                        indication = pressHighlight(RowPressed),
-                        onClick = onClick,
-                    )
-                } else {
-                    Modifier
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = if (enabled) TextPrimary else Outline,
-            modifier = Modifier.size(18.dp),
-        )
     }
 }
 
@@ -692,146 +459,17 @@ private fun EmptyRoomRow(room: EmptyRoom) {
     )
 }
 
-/**
- * 条件行里的一个选择器：灰标签 + 深色的值 + 一枚双尖角。
- *
- * 和成绩 / 考试页「学年：」那一行同一套读法（见 `TermPickerRow` 的 `PickerLabel`），
- * 只是这里装在设置卡里、左右内边距按卡片的 16dp。
- */
-@Composable
-private fun FilterField(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(
-                interactionSource = null,
-                indication = pressHighlight(RowPressed),
-                onClick = onClick,
-            )
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = TextSecondary,
-            maxLines = 1,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge,
-            color = TextPrimary,
-            maxLines = 1,
-        )
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            imageVector = AppIcons.Selector,
-            contentDescription = null,
-            tint = TextSecondary,
-            modifier = Modifier.size(14.dp),
-        )
-    }
-}
-
-/** 一节次格子：选中填浅色底 + 主色字，未选只留一条发丝描边。 */
-@Composable
-private fun SectionChip(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) InteractionPale else Color.Transparent)
-            .then(
-                if (selected) Modifier else Modifier.border(0.5.dp, Divider, RoundedCornerShape(9.dp)),
-            )
-            .clickable(
-                interactionSource = null,
-                indication = pressHighlight(RowPressed),
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) Accent else TextPrimary,
-        )
-    }
-}
-
-/** 校区 / 楼栋列表：玻璃面板里的一列单选，带勾。 */
-@Composable
-private fun OptionList(
-    options: List<Pair<String?, String>>,
-    selectedId: String?,
-    onPick: (String?) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 360.dp)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        options.forEach { (id, name) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(
-                        interactionSource = null,
-                        indication = pressHighlight(RowPressed),
-                    ) { onPick(id) }
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                if (id == selectedId) {
-                    Icon(
-                        imageVector = AppIcons.Check,
-                        contentDescription = null,
-                        tint = Accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            if (id != options.last().first) {
-                Box(Modifier.fillMaxWidth().height(0.5.dp).background(Divider))
-            }
-        }
-    }
-}
-
-/** 与接口里 `queryModel.showCount` 同一个数：到顶就说明列表被截断了，得提醒一句。 */
-private const val RESULT_LIMIT = 200
-
 // ---------------------------------------------------------------- 文案与小工具
 
 private fun weekdayLabel(day: Int): String =
     listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日").getOrNull(day - 1) ?: "周一"
 
-/** 「1-2、3-4」；一节没选时写「未选」。 */
 /**
  * 勾选的大节 → 连续的节次区间（含端点）。
  *
  * `{1, 3}`（1-2 节 + 3-4 节）→ `1..4`；`{1, 9}` → `1..2`、`9..10`。
- * 合并的只是读法：教务按位或查「这几节全空」，连着与不连着本来就等价，
- * 但摘要写成「1-4 节」比「1-2、3-4」少一个顿号，也少一次心算。
+ * 教务按位或查「这几节全空」，连着与不连着等价；合并后查询还是同一组节次，
+ * 页面只把连续大节折成一段，少一次无意义的拆查询。
  */
 private fun mergeSelectedBlocks(picked: Set<Int>, lastPeriod: Int): List<IntRange> {
     if (picked.isEmpty()) return emptyList()
@@ -851,20 +489,6 @@ private fun mergeSelectedBlocks(picked: Set<Int>, lastPeriod: Int): List<IntRang
     }
     if (from >= 0) ranges += from..to
     return ranges
-}
-
-/** 节次的读法：`1..4` → 「1-4 节」，多段用「、」隔着（`1-4、9-10 节`）。 */
-private fun sectionSummaryLabel(ranges: List<IntRange>): String {
-    if (ranges.isEmpty()) return "未选"
-    val body = ranges.joinToString("、") { range ->
-        if (range.first == range.last) "${range.first}" else "${range.first}-${range.last}"
-    }
-    return "$body 节"
-}
-
-private fun blockLabel(block: IntRange, lastPeriod: Int): String {
-    val end = block.last.coerceAtMost(lastPeriod)
-    return if (end > block.first) "${block.first}-$end" else block.first.toString()
 }
 
 /**

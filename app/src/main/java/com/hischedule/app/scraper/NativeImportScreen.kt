@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.domain.CourseMergePreview
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.ConfirmDialog
 import com.hischedule.app.ui.components.AnimatedPopupMenu
@@ -565,13 +566,21 @@ fun NativeImportScreen(
             }
             importing = false
             note = null
-            if (bundles.isEmpty()) {
-                error = "没取到课表，可能教务限流，稍后再试"
+            // 某个学期可能整批解析失败（全部是坏时间字段），返回的 Bundle 里课程为空；
+            // 这种不能拿去覆盖课表，只把警告交给用户看。
+            val usable = bundles.filter { it.courses.isNotEmpty() }
+            if (usable.isEmpty()) {
+                val detail = bundles.flatMap { it.warnings }.firstOrNull()
+                error = if (detail != null) {
+                    "没取到可导入的课程：$detail"
+                } else {
+                    "没取到课表，可能教务限流，稍后再试"
+                }
                 return@launch
             }
             // 不直接写库：先把「新增 / 更新 / 移除」摆出来，用户确认后才落。
-            pendingImport = bundles to
-                vm.previewJwImport(bundles.map { it.semester to it.courses })
+            pendingImport = usable to
+                vm.previewJwImport(usable.map { it.semester to it.courses })
         }
     }
 
@@ -1081,6 +1090,31 @@ fun NativeImportScreen(
                     color = TextSecondary,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+            }
+            val warnings = bundles.flatMap { it.warnings }
+            if (warnings.isNotEmpty()) {
+                Text(
+                    text = "有 ${warnings.size} 条课程记录未能解析，已跳过：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DangerInk,
+                    modifier = Modifier.padding(top = AppSpacing.Sm),
+                )
+                warnings.take(5).forEach { warning ->
+                    Text(
+                        text = "· $warning",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DangerInk,
+                        modifier = Modifier.padding(top = AppSpacing.Xs),
+                    )
+                }
+                if (warnings.size > 5) {
+                    Text(
+                        text = "…还有 ${warnings.size - 5} 条，导入后可在课表里手动补上",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DangerInk,
+                        modifier = Modifier.padding(top = AppSpacing.Xs),
+                    )
+                }
             }
         }
     }
