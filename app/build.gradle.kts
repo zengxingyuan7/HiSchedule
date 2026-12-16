@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 27
+        versionCode = 28
         // 1.3.0 正式版：不带后缀，正式与预发布两条通道都会收到；
         // 与 1.2.0 同签名，覆盖安装不丢数据。
-        versionName = "1.3.0"
+        versionName = "1.3.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

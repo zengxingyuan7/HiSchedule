@@ -45,6 +45,8 @@ import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -65,6 +67,8 @@ import kotlin.math.roundToInt
  * @param onPick 选中某个学期后回调，调用方只维护一个 `termKey` 即可。
  * @param trailingLabel 右侧结论的标签（「绩点」「共」），和 [trailingValue] 一起才显示。
  * @param trailingValue 右侧结论的主数字（「2.72」「2 场」）。
+ * @param trailingLabelEmphasized 标签是否跟主数字同色同字重（「共 5 场」连成一句）；
+ *   默认 false 保持「灰色小标签 + 黑色主数字」的主次。
  */
 @Composable
 fun TermRailPicker(
@@ -74,6 +78,7 @@ fun TermRailPicker(
     modifier: Modifier = Modifier,
     trailingLabel: String? = null,
     trailingValue: String? = null,
+    trailingLabelEmphasized: Boolean = false,
 ) {
     if (terms.isEmpty()) return
 
@@ -144,7 +149,11 @@ fun TermRailPicker(
                     modifier = Modifier.weight(1f),
                 )
                 if (trailingValue != null) {
-                    RailMetric(label = trailingLabel, value = trailingValue)
+                    RailMetric(
+                        label = trailingLabel,
+                        value = trailingValue,
+                        labelEmphasized = trailingLabelEmphasized,
+                    )
                 }
             }
         }
@@ -173,24 +182,33 @@ private fun RailTrack(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
     val centers = remember(entries.map { it.key }) { mutableStateMapOf<Int, Float>() }
+    val textWidths = remember(entries.map { it.key }) { mutableStateMapOf<Int, Float>() }
     val barX = remember { Animatable(0f) }
+    val barW = remember { Animatable(0f) }
     val positioned = remember { mutableStateOf(false) }
     val lineBottom = remember { mutableStateOf(0f) }
     val underlinePx = with(density) { underlineWidth.toPx() }
-    val bottomOffsetPx = with(density) { UnderlineHeight.toPx() }
+    val bottomInsetPx = with(density) { (TabPaddingV + UnderlineHeight).toPx() }
+    val maxUnderlinePx = with(density) { UnderlineMaxWidth.toPx() }
     val activeCenter = centers[activeIndex]
+    val activeWidth = textWidths[activeIndex]
 
-    LaunchedEffect(activeCenter, underlinePx) {
+    LaunchedEffect(activeCenter, activeWidth, underlinePx, maxUnderlinePx) {
         val center = activeCenter ?: return@LaunchedEffect
-        val target = center - underlinePx / 2f
+        // 下划线不跟文字等宽（通栏线太像输入框下划线），也不写死过短：
+        // 取实测宽度但封顶到 [UnderlineMaxWidth]，居中压在选中文字下面。
+        val width = (activeWidth ?: underlinePx).coerceAtMost(maxUnderlinePx)
+        val target = center - width / 2f
         if (!positioned.value) {
             barX.snapTo(target)
+            barW.snapTo(width)
             positioned.value = true
         } else {
-            barX.animateTo(
-                targetValue = target,
-                animationSpec = tween(AppMotion.Expand, easing = FastOutSlowInEasing),
-            )
+            val spec = tween<Float>(AppMotion.Expand, easing = FastOutSlowInEasing)
+            coroutineScope {
+                launch { barX.animateTo(targetValue = target, animationSpec = spec) }
+                launch { barW.animateTo(targetValue = width, animationSpec = spec) }
+            }
         }
     }
 
@@ -227,6 +245,9 @@ private fun RailTrack(
                             lineBottom.value = coordinates.positionInParent().y +
                                 coordinates.size.height
                         },
+                        onTextWidth = { width ->
+                            if (textWidths[index] != width) textWidths[index] = width
+                        },
                         onClick = entry.onClick,
                     )
                 }
@@ -237,10 +258,11 @@ private fun RailTrack(
                         .offset {
                             IntOffset(
                                 x = barX.value.roundToInt(),
-                                y = (lineBottom.value - bottomOffsetPx).roundToInt(),
+                                // 贴着文字下沿留 [UnderlineGap]，不再压到行底 padding 上。
+                                y = (lineBottom.value - bottomInsetPx).roundToInt(),
                             )
                         }
-                        .width(underlineWidth)
+                        .width(with(density) { barW.value.toDp() })
                         .height(UnderlineHeight)
                         .background(TextPrimary, AppRadius.Capsule),
                 )
@@ -268,6 +290,7 @@ private fun RailTab(
     fontSize: TextUnit,
     underlineWidth: Dp,
     modifier: Modifier = Modifier,
+    onTextWidth: (Float) -> Unit = {},
     onClick: () -> Unit,
 ) {
     Column(
@@ -278,7 +301,7 @@ private fun RailTab(
                 indication = pressHighlight(RowPressed),
                 onClick = onClick,
             )
-            .padding(horizontal = AppSpacing.Xs, vertical = AppSpacing.Xs),
+            .padding(horizontal = AppSpacing.Xs, vertical = TabPaddingV),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -288,6 +311,9 @@ private fun RailTab(
             color = if (active) TextPrimary else TextSecondary,
             maxLines = 1,
             softWrap = false,
+            modifier = Modifier.onGloballyPositioned { coordinates ->
+                onTextWidth(coordinates.size.width.toFloat())
+            },
         )
         Spacer(Modifier.height(UnderlineGap))
         Box(
@@ -299,14 +325,15 @@ private fun RailTab(
 }
 
 @Composable
-private fun RailMetric(label: String?, value: String) {
+private fun RailMetric(label: String?, value: String, labelEmphasized: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(AppSpacing.Sm))
         if (!label.isNullOrBlank()) {
             Text(
                 text = label,
-                fontSize = AppType.Footnote,
-                color = TextSecondary,
+                fontSize = if (labelEmphasized) AppType.BodySmall else AppType.Footnote,
+                fontWeight = if (labelEmphasized) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (labelEmphasized) TextPrimary else TextSecondary,
                 maxLines = 1,
             )
             Spacer(Modifier.width(AppSpacing.Xs))
@@ -324,7 +351,11 @@ private fun RailMetric(label: String?, value: String) {
 
 private val LabelWidth = 28.dp
 private val RailRowMinHeight = 48.dp
-private val UnderlineGap = 2.dp
+private val TabPaddingV = AppSpacing.Xs
+private val UnderlineGap = 3.dp
 private val UnderlineHeight = 2.dp
+
+/** 下划线最长封顶：比选中文字短、居中，视觉是一枚短划而不是通栏线。 */
+private val UnderlineMaxWidth = 18.dp
 private val YearUnderlineWidth = 15.dp
 private val TermUnderlineWidth = 22.dp

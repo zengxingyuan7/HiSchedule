@@ -68,6 +68,14 @@ data class AppColors(
     val warningBg: Color,
     val warningInk: Color,
     val dangerInk: Color,
+    /**
+     * 成绩分布五档：一条从「荣誉」走到「警戒」的语义阶梯，是**色条用的颜色**，
+     * 不再兼作数字文字色（数量一律主文字色，只有不及格用 [dangerInk]）。
+     * 90+ 鎏金（金榜 / 顶尖）→ 80+ 翡翠绿（扎实、一路绿灯）→ 70+ 霁蓝（平稳）→
+     * 60+ 琥珀橙（刚过线，暖色提醒别松懈）→ <60 朱砂红（危险、挂科）。
+     * 明度与饱和度拉齐到同一档宝石色，白卡上不刺眼、也不发灰发棕；
+     * 深色档整体提亮，在深卡上不糊。
+     */
     val scoreExcellent: Color,
     val scoreGood: Color,
     val scoreAverage: Color,
@@ -191,11 +199,11 @@ val LightAppColors = AppColors(
     warningBg = Color(0xFFFDF4E3),
     warningInk = Color(0xFF8A5B12),
     dangerInk = Color(0xFFB3402F),
-    scoreExcellent = Color(0xFF337E5E),
-    scoreGood = Color(0xFF367985),
-    scoreAverage = Color(0xFF5A69AC),
-    scorePass = Color(0xFF956A1B),
-    scoreFail = Color(0xFFAF4B3F),
+    scoreExcellent = Color(0xFFD4A017),
+    scoreGood = Color(0xFF2E9F73),
+    scoreAverage = Color(0xFF3B8BD9),
+    scorePass = Color(0xFFE58A2B),
+    scoreFail = Color(0xFFDA4A3B),
     scrim = Color.Black,
     topScrim = Color(0xFF2E2E33),
 
@@ -243,11 +251,11 @@ val DarkAppColors = AppColors(
     warningBg = Color(0xFF332A18),
     warningInk = Color(0xFFE6BD72),
     dangerInk = Color(0xFFF09A8B),
-    scoreExcellent = Color(0xFF78C79C),
-    scoreGood = Color(0xFF82BDCD),
-    scoreAverage = Color(0xFF9EAEE8),
-    scorePass = Color(0xFFE2B96C),
-    scoreFail = Color(0xFFF09A8B),
+    scoreExcellent = Color(0xFFEBC45C),
+    scoreGood = Color(0xFF58C99A),
+    scoreAverage = Color(0xFF6BB1EC),
+    scorePass = Color(0xFFF0A455),
+    scoreFail = Color(0xFFF27A6C),
     scrim = Color.Black,
     topScrim = Color(0xFF000000),
 

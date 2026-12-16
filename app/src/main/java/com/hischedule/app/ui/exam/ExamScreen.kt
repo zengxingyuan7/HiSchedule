@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -117,6 +115,8 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                     onPick = { selectedTermKey = it.termKey },
                     trailingLabel = "共",
                     trailingValue = if (termExams.isEmpty()) null else "${termExams.size} 场",
+                    // 「共」和后面的「5 场」连成一句：同色同字重，不要一个灰小字拖在黑色数字前。
+                    trailingLabelEmphasized = true,
                 )
                 if (upcoming.isNotEmpty()) ExamGroup(title = "即将进行", exams = upcoming, now = now)
                 if (past.isNotEmpty()) ExamGroup(title = "已结束", exams = past, now = now)
@@ -239,13 +239,6 @@ private fun ExamListRow(exam: Exam, now: LocalDateTime, showType: Boolean) {
             if (location.isNotBlank() || seat.isNotBlank()) {
                 Spacer(Modifier.height(AppSpacing.Xs))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = AppIcons.MapPin,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(ExamMetaIconSize),
-                    )
-                    Spacer(Modifier.width(AppSpacing.Xs))
                     if (location.isNotBlank()) {
                         Text(
                             text = location,
@@ -306,7 +299,6 @@ private val ExamRowMinHeight = 92.dp
 /** 日期列定宽：`MM-dd` 等宽，周几和日期都从这里起笔。 */
 private val ExamDateWidth = 44.dp
 
-private val ExamMetaIconSize = 14.dp
 
 /**
  * 考试时段：`09:00–11:00`。

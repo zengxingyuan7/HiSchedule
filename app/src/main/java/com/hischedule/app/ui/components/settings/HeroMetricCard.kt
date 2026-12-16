@@ -60,50 +60,73 @@ fun HeroMetricCard(
     metrics: List<HeroMetric> = emptyList(),
 ) {
     SettingsCard(modifier = modifier, title = title) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AppSpacing.Lg)
-                .padding(top = AppSpacing.Lg, bottom = AppSpacing.Lg),
-        ) {
+        HeroMetricContent(
+            heroLabel = heroLabel,
+            heroValue = heroValue,
+            heroCaption = heroCaption,
+            metrics = metrics,
+        )
+    }
+}
+
+/**
+ * [HeroMetricCard] 的卡片内容（不带卡片外壳与标题）。
+ *
+ * 拆出来给需要把这块内容放进自己容器的地方用（成绩页把「汇总」与「成绩分布」
+ * 合并成一张卡左右滑，汇总这一页要用同一套版式，不能再套一层 [SettingsCard]）。
+ * 单独调用方仍用 [HeroMetricCard]；这里的参数含义与它完全一致。
+ */
+@Composable
+fun HeroMetricContent(
+    heroLabel: String,
+    heroValue: String,
+    modifier: Modifier = Modifier,
+    heroCaption: String? = null,
+    metrics: List<HeroMetric> = emptyList(),
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppSpacing.Lg)
+            .padding(top = AppSpacing.Lg, bottom = AppSpacing.Lg),
+    ) {
+        Text(
+            text = heroLabel,
+            fontSize = AppType.Footnote,
+            color = TextSecondary,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(2.dp))
+        // 主数字和注脚按**基线**对齐：22sp 和 12sp 的中心线差得太远，
+        // 按中心对齐会看着注脚悬在半空。
+        Row {
             Text(
-                text = heroLabel,
-                fontSize = AppType.Footnote,
-                color = TextSecondary,
+                text = heroValue,
+                fontSize = AppType.Display,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
                 maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.alignByBaseline(),
             )
-            Spacer(Modifier.height(2.dp))
-            // 主数字和注脚按**基线**对齐：22sp 和 12sp 的中心线差得太远，
-            // 按中心对齐会看着注脚悬在半空。
-            Row {
+            if (heroCaption != null) {
+                Spacer(Modifier.width(AppSpacing.Sm))
                 Text(
-                    text = heroValue,
-                    fontSize = AppType.Display,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
+                    text = heroCaption,
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
                     maxLines = 1,
-                    softWrap = false,
                     modifier = Modifier.alignByBaseline(),
                 )
-                if (heroCaption != null) {
-                    Spacer(Modifier.width(AppSpacing.Sm))
-                    Text(
-                        text = heroCaption,
-                        fontSize = AppType.Footnote,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        modifier = Modifier.alignByBaseline(),
-                    )
-                }
             }
-            if (metrics.isNotEmpty()) {
-                Spacer(Modifier.height(AppSpacing.Lg))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
-                ) {
-                    metrics.forEach { metric -> HeroMetricCell(metric = metric) }
-                }
+        }
+        if (metrics.isNotEmpty()) {
+            Spacer(Modifier.height(AppSpacing.Lg))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+            ) {
+                metrics.forEach { metric -> HeroMetricCell(metric = metric) }
             }
         }
     }
