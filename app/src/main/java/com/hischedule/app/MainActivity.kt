@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
                 ReminderRescheduleEffect(context.applicationContext, vm)
                 // 自动检测更新（开启应用时检查一次）：只在「有新版本」时弹卡片，
                 // 已最新 / 网络失败都保持安静——启动时不该被无意义的打扰。
-                AutoUpdateCheckEffect(context.applicationContext, vm)
+                AutoUpdateCheckEffect(context.applicationContext)
             }
         }
     }
@@ -117,14 +117,18 @@ class MainActivity : ComponentActivity() {
  * 只在有新版本时弹卡片；检测失败、已是最新都静默。只重组自己，不波及 AppRoot。
  */
 @Composable
-private fun AutoUpdateCheckEffect(appContext: android.content.Context, vm: ScheduleViewModel) {
+private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
     var pendingRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
     // 上一次看到开关时的状态：只在「关 → 开」的翻转后检查一次，settings 的其他
     // 变化（翻周写盘等）不会引发重复请求。
     var lastCheckedState by remember { mutableStateOf<Boolean?>(null) }
+    val repo = remember(appContext) { ScheduleRepository.get(appContext) }
 
-    LaunchedEffect(vm) {
-        vm.settings.collect { settings ->
+    LaunchedEffect(repo) {
+        // 必须直接收 DataStore 的流：ViewModel.settings 是 stateIn(initialValue = UserSettings())，
+        // 首帧会先发一个默认值（autoCheckUpdate = true），用户明明关了开关也会被它
+        // 当成「开着」触发一次检查并弹更新卡片；DataStore 流只发真正落盘的设置。
+        repo.userSettings.collect { settings ->
             if (settings.autoCheckUpdate && lastCheckedState != true) {
                 val current = Updater.currentVersionName(appContext)
                 // 走用户在关于页选的通道：只想要正式版的人不该被 beta 弹窗打扰。
