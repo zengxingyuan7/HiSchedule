@@ -9,6 +9,7 @@ import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.activeSemesterFor
 import com.hischedule.app.domain.shortLocation
+import com.hischedule.app.ui.theme.assignCourseColorIndexes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -138,10 +139,11 @@ internal fun buildState(
         .filter { it.end.isAfter(nowTime) }
         .sortedBy { it.start }
 
-    // 色号按「课名在本学期里第一次出现的顺序」分配，和课表页 courseToneMap 同一口径。
-    val order = courses.map { it.name }.filter { it.isNotBlank() }.distinct()
+    // 色号与课表页 / 今日页同一口径：冲突感知分配（同一天 · 节次相交 · 周次相交的课不同色）。
+    // 这里必须调同一个函数，不能自己按课名顺序取模，否则桌面上那块的色会和课表里那门课对不上。
+    val indexByName = assignCourseColorIndexes(courses, semester.totalWeeks, toneCount)
     fun colored(item: TimedSlot): WidgetSlot {
-        val index = order.indexOf(item.slot.name).coerceAtLeast(0)
+        val index = indexByName[item.slot.name] ?: 0
         return item.slot.copy(toneIndex = if (toneCount > 0) index % toneCount else 0)
     }
 

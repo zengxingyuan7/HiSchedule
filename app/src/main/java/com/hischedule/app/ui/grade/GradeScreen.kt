@@ -84,7 +84,6 @@ import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.design.PageNote
-import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionFill
@@ -367,12 +366,14 @@ private fun GradeSummaryCard(
                 pageCount = pageCount,
                 currentPage = pagerState.currentPage,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
+                // 2026-12-19 用户要求：选中点从品牌蓝换回墨色，和上方标签同为黑白口径。
+                activeColor = InteractionInk,
             )
         }
     }
 }
 
-/** 卡上方的文字标签：选中用品牌互动色 `Accent` + 半粗，未选中退成组标题的灰。 */
+/** 卡上方的文字标签：选中用主墨色 `TextPrimary` + 半粗，未选中退成组标题的灰（2026-12-19 从蓝换黑）。 */
 @Composable
 private fun SummaryTab(
     label: String,
@@ -384,7 +385,7 @@ private fun SummaryTab(
         text = label,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) Accent else TextSecondary,
+        color = if (selected) TextPrimary else TextSecondary,
         maxLines = 1,
         modifier = if (clickable) {
             Modifier.clickable(
@@ -410,8 +411,9 @@ private fun SummaryTab(
 private fun SummaryPage(summary: GradeSummary) {
     // 汇总卡按绩点所处的档位染一层极淡的语义色（和成绩分布同一套五档系统色：
     // 深绿 = 拔尖、绿 = 扎实、蓝 = 平稳、橙 = 刚够、红 = 有挂科）。
-    // 渐变是**铺满整页**的：顶部 16%，往下淡到透明，所以整张卡是「上深下浅」的一片淡色，
-    // 不是只在顶边画一条色带（注释以前写成「只染上沿」，与实现不符，2026-12-18 更正）。
+    // 渐变**铺满整页**：顶部 16%，往下淡到底部 5%（不是全透明），整卡「上深下浅」但底部
+    // 仍留一层淡色——原先淡到 Color.Transparent，指标行下方露出白卡底、像一条白边
+    // （2026-12-19 用户反馈）。不是只在顶边画一条色带（注释以前写成「只染上沿」，2026-12-18 更正）。
     // 数字仍是主文字色——颜色说的是「大概什么水平」，不替数字下结论。
     val band = gpaBandColor(summary)
     // 必须 fillMaxSize 而不是 fillMaxWidth：这张页和「成绩分布」页在同一个等高 Pager 里，
@@ -425,7 +427,7 @@ private fun SummaryPage(summary: GradeSummary) {
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to band.copy(alpha = GpaBandTintAlpha),
-                        1f to Color.Transparent,
+                        1f to band.copy(alpha = GpaBandTintTailAlpha),
                     ),
                 )
             },
@@ -464,8 +466,9 @@ private fun gpaBandColor(summary: GradeSummary): Color = when {
     else -> ScoreFail
 }
 
-/** 汇总卡上沿那层底色的浓度：够看出色相，又不和 36sp 的主数字抢对比度。 */
+/** 汇总卡底色的浓度：顶 0.16 够看出色相又不和主数字抢对比；底 0.05 留一层淡色，避免淡到全透明露出白卡底（一条白边）。 */
 private const val GpaBandTintAlpha = 0.16f
+private const val GpaBandTintTailAlpha = 0.05f
 private const val GpaBandExcellent = 3.5
 private const val GpaBandGood = 2.5
 private const val GpaBandAverage = 1.5

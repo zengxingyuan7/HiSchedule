@@ -86,7 +86,8 @@ import kotlin.math.roundToInt
  * - 本周未选：透明底 + 蓝色描边 + 蓝色数字（只提示位置，不表达已选）；Ring 下用 1dp 细环，
  *   和已选的 2dp 靠线宽 + 字重分开，不另借颜色
  * - 本周且已选：Solid 合并成实心圆，描边收进填充里；Ring 取已选的环，不叠加本周
- * - 其余：透明底 + 发丝灰边 + 常规数字
+ * - 其余：Solid 是 0.5dp 淡化灰边空心圆（2026-12-19 用户嫌原先 1dp 灰边脏、又嫌纯裸数字
+ *   分不清边界，取中间值：线宽减半保住格子边界，墨水降下来）；Ring 仍是发丝灰边空心环
  *
  * 颜色全部走 [animateColorAsState] 过渡：连点勾选时一格格硬跳会显得在闪，
  * 150ms 补间让「点亮」这件事是长出来的。
@@ -185,7 +186,7 @@ private fun SolidWeekGrid(
     val density = LocalDensity.current
     val cellPx = with(density) { cell.toPx() }
     val gapPx = with(density) { CELL_GAP.toPx() }
-    val borderPx = with(density) { 1.dp.toPx() }
+    val softBorderPx = with(density) { 0.5.dp.toPx() }
     val currentBorderPx = with(density) { 1.5.dp.toPx() }
     val baseLabel = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
     // 语义色在组合期先取出来：Canvas 的绘制 lambda 不是 @Composable，读不到主题。
@@ -236,7 +237,11 @@ private fun SolidWeekGrid(
                 if (selected) {
                     drawCircle(color = accent, radius = radius, center = center)
                 }
-                val strokeWidth = if (selected || current) currentBorderPx else borderPx
+                // 每颗圆都保留一圈轮廓，但分两档：已选/本周是 1.5dp 蓝环，其余是
+                // 0.5dp 的极淡灰边（原来是 1dp Divider 发丝边，二十几圈叠起来显脏；
+                // 2026-12-19 试过纯裸数字，用户说分不清边界，改回淡化边框）。
+                // 线宽减半既保住格子的边界感，又把这些重复轮廓的墨水降下来。
+                val strokeWidth = if (selected || current) currentBorderPx else softBorderPx
                 drawCircle(
                     color = if (selected || current) accent else divider,
                     radius = radius - strokeWidth / 2f,

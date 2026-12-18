@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppRadius
@@ -38,15 +39,17 @@ private const val InactiveDotAlpha = 0.22f
  * 只是状态指示，不负责点击切页：切页入口留在页面自己的标签或手势上，
  * 这样点不会做成 6dp 的极小触控目标。只有一页时不渲染。
  *
- * 颜色走语义色：选中用品牌互动色 [Accent]（晴空蓝，和 dock 选中态同一颗蓝），
- * 未选中是主墨色压淡的纯中性灰（不用偏蓝的 Outline）。
+ * 颜色走语义色：未选中是主墨色压淡的纯中性灰（不用偏蓝的 Outline）；选中默认用
+ * 品牌互动色 [Accent]，个别页面可通过 [activeColor] 覆盖为墨色（成绩页按用户要求换黑）。
  * @param currentPage 当前页下标，越界时按最近的一端钳住。
+ * @param activeColor 选中点颜色，默认 [Accent]；只给需要墨色的调用点覆盖，不改全局默认值
  */
 @Composable
 fun PagerDots(
     pageCount: Int,
     currentPage: Int,
     modifier: Modifier = Modifier,
+    activeColor: Color = Accent,
 ) {
     if (pageCount <= 1) return
     val selectedPage = currentPage.coerceIn(0, pageCount - 1)
@@ -68,7 +71,7 @@ fun PagerDots(
                     .width(width)
                     .height(DotSize)
                     .clip(AppRadius.Capsule)
-                    .background(if (selected) Accent else inactiveColor),
+                    .background(if (selected) activeColor else inactiveColor),
             )
         }
     }

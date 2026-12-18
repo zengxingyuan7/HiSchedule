@@ -247,6 +247,22 @@ fun AddCourseScreen(
     vm: ScheduleViewModel,
     editingId: Long? = null,
     allSlots: Boolean = false,
+    /**
+     * 画布排课带上来的时段（长按课表空白格拖选后跳到这里）。
+     *
+     * 只填「第几天、第几节到第几节」，课名 / 周次 / 教室仍由用户填：画布能选的只有时间，
+     * 剩下的信息它不知道。三个都为 null 时就是原来的「从零填表」。
+     */
+    initialDay: Int? = null,
+    initialStart: Int? = null,
+    initialEnd: Int? = null,
+    /**
+     * 画布排课带上来的周次（在课表上画这一段时正看的那一周）。
+     *
+     * 直接写进第一个时段的周次表达式（「8周」）：用户是在第 8 周那张表上画的，
+     * 加完就该落在第 8 周。想改成整学期，点开周次面板重选即可。
+     */
+    initialWeek: Int? = null,
     onBack: () -> Unit,
 ) {
     // 加课 / 改课都落在当前课表上：用户选中哪张，就在这里改哪张。
@@ -299,12 +315,23 @@ fun AddCourseScreen(
     // 课名、时段、行 id、编号、动画 key 是一组平行列表，必须同一批存同一批恢复。
     var name by rememberSaveable(editingId) { mutableStateOf(editingCourse?.name.orEmpty()) }
     // 每个时段自带周次 / 节数 / 教室 / 老师；默认只有一个时段，点底部横幅增加。
-    val slots = rememberSaveable(editingId, editingRows, saver = SlotsSaver) {
+    val slots = rememberSaveable(
+        editingId, editingRows, initialDay, initialStart, initialEnd, initialWeek, saver = SlotsSaver,
+    ) {
         mutableStateListOf<TimeSlot>().apply {
             val focus = editingRows.getOrNull(focusIndex)
             when {
                 focus != null -> add(
                     TimeSlot(focus.dayOfWeek, focus.startPeriod, focus.endPeriod, focus.weeksExpr, focus.location, focus.teacher),
+                )
+                // 画布排课：时段已经在课表上拖好了，周次就是当时看的那一周，表单只差课名 / 教室。
+                initialDay != null && initialStart != null && initialEnd != null -> add(
+                    TimeSlot(
+                        day = initialDay,
+                        start = minOf(initialStart, initialEnd),
+                        end = maxOf(initialStart, initialEnd),
+                        weeksExpr = initialWeek?.takeIf { it > 0 }?.let { "${it}周" }.orEmpty(),
+                    ),
                 )
                 editingRows.isEmpty() -> add(TimeSlot())
                 else -> editingRows.forEach {

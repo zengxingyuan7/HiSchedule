@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import com.hischedule.app.ui.MessageCenter
 
@@ -111,9 +110,7 @@ object UpdateDownloadManager {
                     .putString(KEY_VERSION, release.versionName)
                     .putString(KEY_PATH, file.absolutePath)
                     .apply()
-                withContext(Dispatchers.Main) {
-                    MessageCenter.post("更新包已下载")
-                }
+                // 成功不弹提示（2026-12-19 删轻提示）：状态变成 Done 后按钮直接写「点击安装」。
             } catch (e: ApkInstaller.DownloadCancelled) {
                 _state.value = State.Idle
             } catch (e: ApkInstaller.VerificationFailed) {

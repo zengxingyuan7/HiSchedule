@@ -149,7 +149,7 @@ fun JwImportFlow(
         sheetOpen = false
         importing = true
         progress = "正在获取课表…"
-        vm.postMessage("正在获取课表…")
+        // 面板内的行内进度已经有了，不再往全局发「正在获取」轻提示（2026-12-19 删过程播报）。
         scope.launch {
             val bundles = withContext(Dispatchers.IO) {
                 picked.mapNotNull { item ->
@@ -178,7 +178,9 @@ fun JwImportFlow(
     fun applyImport(bundles: List<JwNativeSync.Bundle>) {
         importing = true
         scope.launch {
-            vm.importFromJwBatch(bundles) { ok ->
+            // guardShrink = false：确认卡上已经逐学期列了「新增 / 更新 / 删除」多少门，
+            // 用户点确认就是知情的。守卫只用来拦「没人看就落库」的那两条静默路径。
+            vm.importFromJwBatch(bundles, guardShrink = false) { ok ->
                 importing = false
                 if (ok) vm.syncExamGradesQuietly(context)
                 finish()

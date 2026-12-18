@@ -19,7 +19,6 @@ import com.hischedule.app.ui.components.ProfileAvatar
 import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
-import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -35,8 +34,9 @@ private val HeroPaddingV = AppSpacing.Md
  * 取代原来的「我的」大标题和卡内一行的账号行（2026-12-18 用户指定：中间是头像、下面是名字）。
  * 它不是卡片：直接坐在页面灰底上，与下面的设置卡形成「身份区 / 设置区」两段。
  *
- * 只有两行：姓名，和一行副行。副行是「状态位」——在线时写 `@学号`，离线时换成
- * `WarningInk` 的重登提示，未登录时换成登录引导语。**学籍摘要不再出现在这里**
+ * 姓名之下最多一行副行：在线纯学号（不挂 @）、离线 `WarningInk` 重登提示；
+ * **未登录时不显示副行**（2026-12-19 用户要求：只留头像 + 姓名，删掉引导语小字）。
+ * **学籍摘要不再出现在这里**
  * （2026-12-18 用户：「字太多了，都有三行字了」）：专业 / 学院 / 年级是账号页的内容，
  * 我的页只要「这是我 + 学号」就够。
  * **正常态不写「在线」**：在线标记只有头像右下角那枚绿点（与 `ProfileAvatar` 的既有约定一致）。
@@ -48,7 +48,7 @@ private val HeroPaddingV = AppSpacing.Md
  * 需要卡内左对齐的账号行不要再回来抄一份，这一页只有这一种账号形态。
  *
  * @param title 姓名；未登录传「未登录」
- * @param subtitle 副行（状态位）：在线 `@学号` / 离线「离线 · 需重新登录」/ 未登录「登录后可导入课表」
+ * @param subtitle 副行（状态位）：在线纯学号（不挂 @）/ 离线「离线 · 需重新登录」；未登录传 null 不渲染副行
  * @param subtitleTone 副行颜色：正常 `TextSecondary`，离线提示传 `WarningInk`
  * @param givenName 姓名去掉姓后的名（`givenNameOf` 取）；null 时头像退回人形占位
  * @param online 是否有有效票据：只决定头像叠不叠绿点
@@ -57,7 +57,7 @@ private val HeroPaddingV = AppSpacing.Md
 @Composable
 fun AccountHero(
     title: String,
-    subtitle: String,
+    subtitle: String?,
     givenName: String?,
     online: Boolean,
     signedIn: Boolean,
@@ -86,16 +86,13 @@ fun AccountHero(
                 .padding(horizontal = AppSpacing.Lg, vertical = HeroPaddingV),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 头像直接是 72dp 白底圆，**不再套 3dp 描边环**（2026-12-18 用户：
-            // 「去掉白色的描边，它都把在线状态给挡住了」）。白底放在灰底上本来就够分明，
-            // 多那一圈只会压在右下角的绿点旁边、把在线标记挤成一粒白边的小点。
+            // 72dp 彩底头像按名字稳定取色（2026-12-19 用户嫌白底太单调），不套描边环：
+            // 描边只会压在右下角绿点旁边、把在线标记挤成一粒带边的小点。
+            // 绿点描边由头像组件自己取页面底色，从彩底上干净切出。
             ProfileAvatar(
                 givenName = givenName,
                 online = online,
                 size = HeroAvatarSize,
-                // 绿点的描边取头像自己的白底，绿点才像从圆里咬出来，而不是浮在灰底上。
-                ringColor = AppSurface,
-                backgroundColor = AppSurface,
             )
 
             Spacer(Modifier.height(AppSpacing.Sm))
@@ -107,16 +104,19 @@ fun AccountHero(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(AppSpacing.Xs))
-            Text(
-                text = subtitle,
-                fontSize = AppType.BodySmall,
-                color = subtitleTone,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                // 宽度上限由外层 widthIn 兜住；这里再留 8dp，文字不贴块的左右边。
-                modifier = Modifier.padding(horizontal = AppSpacing.Sm),
-            )
+            // 未登录时副行为 null：连间距一起不渲染，账号区只剩头像 + 姓名两件。
+            if (subtitle != null) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Text(
+                    text = subtitle,
+                    fontSize = AppType.BodySmall,
+                    color = subtitleTone,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // 宽度上限由外层 widthIn 兜住；这里再留 8dp，文字不贴块的左右边。
+                    modifier = Modifier.padding(horizontal = AppSpacing.Sm),
+                )
+            }
         }
     }
 }

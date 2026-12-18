@@ -14,6 +14,7 @@ import com.hischedule.app.domain.Grade
 import com.hischedule.app.domain.GradeSubScore
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
 import com.hischedule.app.domain.PeriodTime
+import com.hischedule.app.domain.isCourseListShrunken
 import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.ScheduleTemplate
 import com.hischedule.app.domain.Semester
@@ -80,6 +81,12 @@ class ScheduleRepository(
     /** 记住用户选中的「当前课表」；null 表示还没选（或选中的那张被删了）。 */
     suspend fun setSelectedSemester(id: String?) = settings.setSelectedSemester(id)
 
+    /** 最近一次同步的课表异动；没有 / 已读过是 null。 */
+    val courseChangeReport = settings.courseChangeReport
+
+    suspend fun setCourseChangeReport(report: com.hischedule.app.domain.CourseChangeReport?) =
+        settings.setCourseChangeReport(report)
+
     /** 旧版「当前 / 正在看」合并成「当前」的一次性迁移，返回迁移后选中的 id。 */
     suspend fun migrateSelection(validIds: Set<String>): String? = settings.migrateSelection(validIds)
 
@@ -96,9 +103,32 @@ class ScheduleRepository(
      * 只有「上次从教务来、这次教务没返回」的课程会被移除。返回的 [CourseMergePlan]
      * 里带着三个数字，界面拿它报「新增 / 更新 / 移除」。
      */
-    suspend fun mergeCourses(semesterId: String, incoming: List<Course>): CourseMergePlan {
+    suspend fun mergeCourses(
+        semesterId: String,
+        incoming: List<Course>,
+        /**
+         * 是否启用「课表骤降守卫」。
+         *
+         * 用户已经在确认卡上看过删除量并点了确认（手动导课）时传 false：那是他知情的选择，
+         * 不该在落库这一步被静默推翻。静默路径（登录自动导入、立即刷新）保持 true。
+         */
+        guardShrink: Boolean = true,
+    ): CourseMergePlan {
         val existing = dao.courses(semesterId).first().map(CourseEntity::toDomain)
         val plan = planCourseMerge(existing, incoming.map { it.copy(semesterId = semesterId) })
+        // 教务这次只回了一小部分课：不落库，库里保持原样。
+        // 照常对账会把「没返回」当成「已删除」，用户看到的是刷新一下课全没了。
+        if (guardShrink && isCourseListShrunken(existing, incoming)) {
+            return plan.copy(
+                inserts = emptyList(),
+                updates = emptyList(),
+                deletes = emptyList(),
+                addedCourses = 0,
+                updatedCourses = 0,
+                removedCourses = 0,
+                blockedByShrinkGuard = true,
+            )
+        }
         // 删 / 改 / 增三步一个事务：对账本身就是「一删一插」成对出现的，拆开写会留下半截。
         dao.writeCourseChanges(
             deletes = plan.deletes.map { it.toEntity() },

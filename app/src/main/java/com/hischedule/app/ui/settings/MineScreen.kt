@@ -1,9 +1,18 @@
 package com.hischedule.app.ui.settings
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -13,9 +22,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.components.AnimatedPopupMenu
+import com.hischedule.app.ui.components.PopupMenuItem
+import com.hischedule.app.ui.components.RoundButtonIconSize
+import com.hischedule.app.ui.components.RoundIconButton
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -34,6 +48,7 @@ import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsNavRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.settings.SettingsSwitchRow
+import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.WarningInk
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +85,8 @@ fun MineScreen(
     onOpenAbout: () -> Unit = {},
     /** 进入「备份与恢复」子页（导出 / 恢复两个动作在里面）。 */
     onOpenBackup: () -> Unit = {},
+    /** 右上角「更多」菜单里的「登出」：清本机登录态并刷新账号区。 */
+    onLogout: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
     // 这一页的课表信息跟着「当前课表」走：上面三行（课表管理、开学日期、教学周数）
@@ -111,6 +128,9 @@ fun MineScreen(
     // 开关用乐观更新：先本地翻转、写盘在后台追上。
     // 原来 checked 直接绑 settings，要等 DataStore 写完回流几十毫秒开关才动，
     // 手感就是「卡」；本地先行后开关当帧就翻，写盘完成后自动对齐（多半同值）。
+    // 右上角「更多」菜单的开合。玻璃面板由 AnimatedPopupMenu 画在宿主层，这里只管状态。
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+
     var showOtherOptimistic by remember { mutableStateOf<Boolean?>(null) }
 
     LaunchedEffect(settings.showOtherWeekCourses) { showOtherOptimistic = null }
@@ -128,10 +148,52 @@ fun MineScreen(
         scrollState = scrollState,
         contentPadding = PaddingValues(top = 24.dp, bottom = 112.dp),
         spacing = SettingsStyle.CardGap,
+        // 右上角「更多」圆钮占一个悬浮顶栏槽：topBarHeight 传 0，账号区仍从状态栏下
+        // 24dp 起（页面本来没有标题栏，不为一颗按钮把整页往下推）。传了 topBar 也顺带
+        // 让 ScrollPage 挂上录制层并下发玻璃采样源，圆钮材质和课表页那颗一致。
+        topBarHeight = 0.dp,
+        topBar = {
+            // 和课表页「+」那颗同一个位置：状态栏下 64dp 高的行、右缘 16dp、垂直居中。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(64.dp)
+                    .padding(end = 16.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    RoundIconButton(onClick = { moreMenuExpanded = true }) {
+                        Icon(
+                            imageVector = AppIcons.MoreVertical,
+                            contentDescription = "更多操作",
+                            modifier = Modifier.size(RoundButtonIconSize),
+                        )
+                    }
+                    if (moreMenuExpanded) {
+                        // 和课表页「+」那颗共用同一套玻璃弹出菜单：点扩散展开、拖动跟随、
+                        // 收起动画播完才执行动作。只有一项「登出」，点一下直接退。
+                        AnimatedPopupMenu(
+                            items = listOf(
+                                PopupMenuItem(
+                                    label = "登出",
+                                    icon = AppIcons.LogOut,
+                                    // 图标与文字同色（黑色墨色），不沿用菜单默认的次级灰。
+                                    iconTint = TextPrimary,
+                                ) { onLogout() },
+                            ),
+                            onDismiss = { moreMenuExpanded = false },
+                        )
+                    }
+                }
+            }
+        },
     ) {
-        // 居中账号区：头像 + 姓名 + 一行副行，整块可点。
-        // 副行是状态位：在线写 @学号，离线/未登录换成提示，始终只有两行。
-        // 三态与点击去向：在线 → 学生账号页；离线 / 未登录 → 登录页（整块点就是动作，不另放按钮）。
+        // 居中账号区：头像 + 姓名 + 至多一行副行，整块可点。
+        // 副行三态：在线纯学号（不挂 @）；离线「离线 · 需重新登录」；**未登录不渲染**
+        // （2026-12-19 用户要求删掉「登录后可自动导入课表…」那行引导语小字）。
+        // 点击去向：在线 → 学生账号页；离线 / 未登录 → 登录页（整块点就是动作，不另放按钮）。
         val accountState = jwState
         if (accountState == null) {
             // 缓存还没就绪：同规格占位，避免账号区晚一拍出现把下面的卡片顶一下。
@@ -152,10 +214,10 @@ fun MineScreen(
                 name.isNotBlank() -> name
                 else -> account.user
             }
-            val subtitle = when {
-                account == null -> "登录后可自动导入课表、查看成绩"
+            val subtitle: String? = when {
+                account == null -> null // 未登录：删掉引导语小字，只留头像 + 姓名
                 !accountState.online -> "离线 · 需重新登录"
-                else -> "@${account.user}"
+                else -> account.user // 登录在线：保留学号，不挂 @（2026-12-19 用户要求）
             }
             AccountHero(
                 title = title,
@@ -175,7 +237,9 @@ fun MineScreen(
         // 每行一枚裸描边图标：不套底框、不按设置项分色相（2026-12-17 图标块已撤）。
         SettingsCard {
             SettingsNavRow(
-                icon = AppIcons.Calendar,
+                // 多张日历（Lucide calendars）：这一行管的是多张课表，比单张日历贴切；
+                // 也和下面「开学日期」的日历+1、「今日」tab 的日历+勾分开，不至于读成同一件事。
+                icon = AppIcons.Calendars,
                 // 入口名与课表页顶栏保持一字不差：外面叫什么，进去还是什么。
                 title = "课表管理",
                 // 还没有课表时右侧给个灰色「未创建」，和下面「未设置」一个待遇。
@@ -223,8 +287,8 @@ fun MineScreen(
             // 课表显示：开关本身说明一切，右侧就放一枚开关，不再挂箭头。
             // 只有点开关才切换：行本身不挂 onClick，点文字不会误触。
             SettingsSwitchRow(
-                // 睁眼=显示、闭眼=不看，图标跟着开关状态走，和右侧开关读成同一件事。
-                icon = if (showOtherChecked) AppIcons.Eye else AppIcons.EyeClosed,
+                // 睁眼=显示、斜杠眼=不显示，图标跟着开关状态走，和右侧开关读成同一件事。
+                icon = if (showOtherChecked) AppIcons.Eye else AppIcons.EyeOff,
                 title = "显示非本周课程",
                 checked = showOtherChecked,
                 onCheckedChange = { toggleShowOther() },

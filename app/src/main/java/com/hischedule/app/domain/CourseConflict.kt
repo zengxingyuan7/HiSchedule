@@ -14,6 +14,9 @@ data class CourseConflict(
  * 2. 节次区间相交 —— `start > to || end < from` 就是完全错开；
  * 3. 周次集合有交集 —— 「1-8 周」和「9-16 周」同一时间是两门不同的课，不该报冲突。
  *
+ * 两侧节次都先取 min/max 归一化：脏数据（或旧版本写入）里可能出现 `startPeriod > endPeriod`，
+ * 不归一化的话那门课会按「第 5 节开始」去比，漏掉它实际占的第 2–4 节，撞课就报不出来。
+ *
  * [excludeId] / [excludeIds] 用于修改课程：自己和自己的时段永远不算冲突。
  * 同一门课可能有多段（单周一条、双周一条、多次导入）：按课名合成一条，周次取并集。
  */
@@ -34,7 +37,9 @@ fun findCourseConflicts(
     return courses.mapNotNull { course ->
         if (course.id != 0L && (course.id == excludeId || course.id in excludeIds)) return@mapNotNull null
         if (course.dayOfWeek != dayOfWeek) return@mapNotNull null
-        if (course.startPeriod > to || course.endPeriod < from) return@mapNotNull null
+        val courseFrom = minOf(course.startPeriod, course.endPeriod)
+        val courseTo = maxOf(course.startPeriod, course.endPeriod)
+        if (courseFrom > to || courseTo < from) return@mapNotNull null
 
         val overlap = WeekExpression.parse(course.weeksExpr, totalWeeks).intersect(weeks)
         if (overlap.isEmpty()) null else CourseConflict(course, overlap)

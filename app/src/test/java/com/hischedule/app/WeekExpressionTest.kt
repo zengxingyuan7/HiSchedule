@@ -1,5 +1,6 @@
 package com.hischedule.app
 
+import com.hischedule.app.PropertyTestSupport.forAll
 import com.hischedule.app.domain.WeekExpression
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -62,5 +63,23 @@ class WeekExpressionTest {
         assertEquals("", WeekExpression.format(emptySet(), 20))
         // 超出学期范围的周次直接丢掉，不会写出「第 30 周」这种课程。
         assertEquals("1周", WeekExpression.format(setOf(1, 30), 20))
+    }
+
+    /**
+     * 上面那条往返测试是手挑的 8 组集合，切不出边角组合（三段以上、带长空档、单双周段接普通段）。
+     * 这里对任意周次子集随机验证同一条规律，并把「幂等」也一并钉住：
+     * 写一次 → 读回来 → 再写一次，必须逐字相同，否则周次面板每保存一次字符串就会漂一次。
+     */
+    @Test
+    fun `format round trips for any random week subset`() {
+        forAll("WeekExpression 任意周次子集往返", trials = 300, seed = 0xFEED_C0DEL) { rng, _ ->
+            val weeks = (1..20).filter { rng.nextBoolean() }.toSet()
+            if (weeks.isEmpty()) return@forAll
+
+            val expr = WeekExpression.format(weeks, 20)
+            assertEquals("第 $expr 解析不回原集合 $weeks", weeks, WeekExpression.parse(expr, 20))
+            assertEquals("第 $expr 二次格式化不幂等", expr, WeekExpression.format(WeekExpression.parse(expr, 20), 20))
+            assertEquals("取值范围外不该出现别的周次：$expr", weeks, WeekExpression.parse(expr, 20).intersect(1..20))
+        }
     }
 }

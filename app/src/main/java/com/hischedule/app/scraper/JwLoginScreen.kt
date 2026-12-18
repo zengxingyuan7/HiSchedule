@@ -597,7 +597,7 @@ fun JwLoginScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (passwordVisible) AppIcons.Eye else AppIcons.EyeOff,
+                                imageVector = if (passwordVisible) AppIcons.Eye else AppIcons.EyeClosed,
                                 contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
                                 tint = TextSecondary,
                                 modifier = Modifier.size(AppSpacing.Xl),

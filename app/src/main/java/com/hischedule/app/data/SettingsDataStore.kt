@@ -11,7 +11,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.UpdateChannel
+import com.hischedule.app.domain.CourseChangeReport
 import com.hischedule.app.domain.UserSettings
+import com.hischedule.app.domain.parseCourseChangeReport
+import com.hischedule.app.domain.toJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.LocalTime
@@ -35,6 +38,11 @@ class SettingsDataStore(private val context: Context) {
         val LAST_BACKUP_AT = stringPreferencesKey("last_backup_at")
         /** 首启引导是否已完成。独立于 UserSettings：不进备份、不在设置页露出。 */
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        /**
+         * 最近一次同步产生的课表异动（JSON）。只在课表页顶部提示一次，点开后清空。
+         * 不进备份：这是「刚刚发生了什么」的一次性提示，不是课表数据。
+         */
+        val COURSE_CHANGES = stringPreferencesKey("course_change_report")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -128,6 +136,19 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setLastBackupAt(date: String) = context.dataStore.edit {
         it[Keys.LAST_BACKUP_AT] = date
+    }
+
+    /** 最近一次同步的课表异动；没有 / 已读过就是 null。 */
+    val courseChangeReport: Flow<CourseChangeReport?> = context.dataStore.data.map {
+        parseCourseChangeReport(it[Keys.COURSE_CHANGES])
+    }
+
+    suspend fun setCourseChangeReport(report: CourseChangeReport?) = context.dataStore.edit { prefs ->
+        if (report == null) {
+            prefs.remove(Keys.COURSE_CHANGES)
+        } else {
+            prefs[Keys.COURSE_CHANGES] = report.toJson()
+        }
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.hischedule.app.ui.design
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -71,7 +72,7 @@ object AppRadius {
  * 这里把它们收成八档；老代码还没全部换过来，新代码必须用这里。
  */
 object AppType {
-    /** 36sp：汇总卡里的结论数字（成绩页加权绩点），一页只出现一个。 */
+    /** 36sp：一页只出现一个的展示型大字——汇总卡结论数字（成绩页绩点）/ 72dp 头像单字字标。 */
     val Display = 36.sp
 
     /** 22sp：关于页那种页面级大标题。 */
@@ -95,6 +96,29 @@ object AppType {
     /** 10sp：标签、徽章、极小注脚。 */
     val Micro = 10.sp
 }
+
+/**
+ * 等宽数字的 OpenType 特性值（tabular figures）。
+ *
+ * 默认字形是「比例数字」：`1` 比 `0` 窄，一行数字的总宽跟着内容变。数字**成列**或
+ * **逐秒改写**的地方（时间轴 08:00/08:45、倒计时「还剩 12 分钟」、绩点、统计数字），
+ * 比例数字会让冒号左右错位、整行宽度来回伸缩。
+ *
+ * 只在数字列上用，正文和标题不要套：等宽会让字距发松。中文字形不受影响。
+ */
+const val TabularDigits = "tnum"
+
+/**
+ * 等宽数字样式。与 [AppType] 的字号组合使用：
+ *
+ * ```
+ * Text("08:00", style = AppTabular, fontSize = AppType.Footnote)
+ * ```
+ *
+ * 只带 `fontFeatureSettings`，字号/字重/颜色仍由调用处（[AppType]、`fontWeight`、`color`）
+ * 决定——它不是第 27 档字号。
+ */
+val AppTabular = TextStyle(fontFeatureSettings = TabularDigits)
 
 /**
  * 动效时长（毫秒）。

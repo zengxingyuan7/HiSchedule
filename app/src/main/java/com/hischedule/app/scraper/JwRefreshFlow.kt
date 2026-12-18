@@ -66,8 +66,8 @@ fun JwRefreshFlow(
             return@LaunchedEffect
         }
 
-        vm.postMessage("正在刷新「${semester.name}」…")
-        val resumed = resumeJwSession(context, school, account) { vm.postMessage(it) }
+        // 「正在刷新」与会话恢复阶段日志属过程播报，已删（2026-12-19）；失败仍会提示。
+        val resumed = resumeJwSession(context, school, account)
         if (resumed == null) {
             // 没有可续期的票据：去登录一次，登录成功回来后自动重跑。
             finish()

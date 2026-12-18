@@ -87,6 +87,32 @@ object AppIcons {
         )
     }
 
+    /**
+     * 竖排三点（Lucide ellipsis-vertical）：「更多」菜单的触发符。
+     *
+     * 官方 SVG 是三个 `<circle cx=12 cy=5/12/19 r=1>`、描边 2dp。[strokeIcon] 只收
+     * path 字符串、画不了 circle 元素，所以用两段半圆弧拼出同样的整圆（每段 `a1 1 0 1 0
+     * 2 0` 再折回），圆心 / 半径与官方逐点一致——不再用短线段 + 圆头去「像」一个点。
+     */
+    val MoreVertical: ImageVector by lazy {
+        strokeIcon(
+            "morevertical (lucide:ellipsis-vertical)",
+            "M11 5a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+            "M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+            "M11 19a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+        )
+    }
+
+    /** 退出登录（Lucide log-out）：开门离去的箭头，菜单里的登出项用。 */
+    val LogOut: ImageVector by lazy {
+        strokeIcon(
+            "logout (lucide:log-out)",
+            "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
+            "m16 17 5-5-5-5",
+            "M21 12H9",
+        )
+    }
+
     // 折角：设置行、表单行共用一套几何（Lucide chevron-*）。
     // 线宽比主图标细一档：折角在 24 网格里只有 12dp 高，2dp 线占 1/6，和 14sp 正文
     // 摆一起偏重。1.5 沿线宽降到笔画占高度 1/8，接近系统导航折角的比例。
@@ -193,6 +219,25 @@ object AppIcons {
             "M16 2v3",
             "M5 3H19A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3Z",
             "M3 9h18",
+        )
+    }
+
+    /**
+     * 多张日历（Lucide calendars）：前一张完整，后一张从左上角露出边框。
+     *
+     * 用于「课表管理」——管的是多张课表，比单张的 [Calendar] 更贴切。
+     * 官方 SVG 里的 `rect` 已等价展开成圆角矩形 path（rx=2）。
+     */
+    val Calendars: ImageVector by lazy {
+        strokeIcon(
+            "calendars (lucide:calendars)",
+            "M12 2v2",
+            "M15.726 21.01A2 2 0 0 1 14 22H4a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2",
+            "M18 2v2",
+            "M2 13h2",
+            "M8 8h14",
+            // rect x=8 y=3 w=14 h=14 rx=2 的 path 等价写法。
+            "M10 3H20a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
         )
     }
 
@@ -386,7 +431,7 @@ object AppIcons {
         )
     }
 
-    /** 斜杠眼：不可见 / 隐藏的示意（Lucide eye-off）。开关的「不看」关态用 [EyeClosed]。 */
+    /** 斜杠眼：隐藏 / 不显示的示意（Lucide eye-off）。「显示非本周课程」关态用 [EyeOff]。 */
     val EyeOff: ImageVector by lazy {
         strokeIcon(
             "eyeoff (lucide:eye-off)",
@@ -397,7 +442,7 @@ object AppIcons {
         )
     }
 
-    /** 闭眼：开关关闭态的「暂时不看」示意（Lucide eye-closed），与 [Eye] 成对。 */
+    /** 闭眼：密码隐藏态的「不看」（Lucide eye-closed），与 [Eye] 成对。 */
     val EyeClosed: ImageVector by lazy {
         strokeIcon(
             "eyeclosed (lucide:eye-closed)",

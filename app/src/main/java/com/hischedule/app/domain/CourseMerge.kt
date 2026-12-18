@@ -15,6 +15,13 @@ data class CourseMergePlan(
     val addedCourses: Int = 0,
     val updatedCourses: Int = 0,
     val removedCourses: Int = 0,
+    /**
+     * 被「课表骤降守卫」拦下：这次**没有落库**，库里保持原样。
+     *
+     * 触发条件是教务这次只返回了一小部分课（见 [isCourseListShrunken]）。
+     * 这种残缺课表一旦照常对账，没返回的那几十门会被当成「教务已删除」全部清掉。
+     */
+    val blockedByShrinkGuard: Boolean = false,
 ) {
     val added: Int get() = addedCourses
     val updated: Int get() = updatedCourses
@@ -154,6 +161,34 @@ private fun applyMatch(current: Course, incoming: Course, updates: MutableList<C
 }
 
 /** 课程身份：课名。教务和本地对「一门课」的划分就是这个名字。 */
+/** 骤降守卫的门槛：旧课表至少这么多门才管——小学期、新生课只有三五门，不该被拦。 */
+const val SHRINK_GUARD_MIN_COURSES = 6
+
+/**
+ * 新课表门数低于旧课表的这个比例，就当成「教务这次没取全」，而不是「真的删了这么多课」。
+ *
+ * 0.5 是保守值：学生退课不会一次退掉一半，而教务的残缺返回（会话半失效、限流、
+ * 页面异常）通常只剩零头。
+ */
+const val SHRINK_GUARD_KEEP_RATIO = 0.5f
+
+/**
+ * 这次导入的课表是不是「骤降」了。
+ *
+ * 只数教务来源（[CourseOrigin.JW]）的课：手动添的课本来就不会被对账删掉，
+ * 算进基数反而会让门槛变得莫名其妙。课名相同算一门（同名多时段是一节课）。
+ *
+ * 为什么需要它：对账的语义是「教务没返回 = 教务已删除」，这个前提在一次**完整**的
+ * 拉取里成立；一旦教务只回了 3 门（而库里有 12 门），照常对账就会静默删掉 9 门，
+ * 用户看到的是「刷新一下课全没了」。空课表是这种残缺的极端情况，这里一并盖住。
+ */
+fun isCourseListShrunken(existing: List<Course>, incoming: List<Course>): Boolean {
+    val before = existing.filter { it.origin == CourseOrigin.JW }.distinctBy(::courseKey).size
+    if (before < SHRINK_GUARD_MIN_COURSES) return false
+    val after = incoming.distinctBy(::courseKey).size
+    return after < before * SHRINK_GUARD_KEEP_RATIO
+}
+
 private fun courseKey(course: Course): String = course.name.trim()
 
 /** 同一时段：星期与起止节次都一样。 */
