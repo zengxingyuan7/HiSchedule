@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -47,6 +48,8 @@ import com.kyant.backdrop.shadow.InnerShadow
  * @param surfaceColor 胶囊表面底色，默认走 [glassButtonFill]（有采样薄白 / 无采样厚白）——与底部贴底胶囊、
  *        顶栏圆钮同一层白玻璃，同屏时不会一颗白一颗透明。传 `null` 得到「只靠背景」
  *        的纯折射玻璃（目前没有调用点这么做）；主操作要黑块压场时传 [InteractionInk]。
+ * @param shape 按钮形状，默认正圆胶囊。整页主按钮（如登录卡）想要更饱满的圆角矩形时传
+ *        卡片圆角一档的 RoundedCornerShape；尺寸仍需调用方用 modifier 自己给。
  * @param contentAlignment 文字在胶囊里的位置。顶栏默认居中；贴屏幕边缘、右半截
  *        被裁掉的悬浮胶囊要传 CenterStart，否则文字会跟着胶囊中心跑出屏幕。
  * @param textStyle 默认 labelLarge；悬浮胶囊这种离手远的控件传 bodyLarge 更好读。
@@ -67,6 +70,7 @@ fun LiquidActionButton(
     enabled: Boolean = true,
     surfaceColor: Color? = Color.Unspecified,
     contentColor: Color = InteractionInk,
+    shape: Shape = RoundedCornerShape(percent = 50),
     contentAlignment: Alignment = Alignment.Center,
     textStyle: TextStyle = MaterialTheme.typography.labelLarge,
     textPadding: PaddingValues = PaddingValues(horizontal = PillStyle.PaddingH),
@@ -99,7 +103,7 @@ fun LiquidActionButton(
             .heightIn(min = PillStyle.Height)
             .drawBackdrop(
                 backdrop = backdrop,
-                shape = { RoundedCornerShape(percent = 50) },
+                shape = { shape },
                 effects = {
                     // 官方 demo 配方：vibrancy + blur(8dp) + lens(24dp, 24dp)。
                     // 空采样时这些效果没有内容可作用，只留库高光/阴影，所以那一支保持原样。

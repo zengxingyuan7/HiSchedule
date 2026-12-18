@@ -9,11 +9,10 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /**
- * 完整备份（换机迁移）的文件格式。
+ * 完整备份（换机迁移）的文件格式：全部学期 + 课程 + 作息 + 考试 + 成绩 + 设置，整库搬走用。
  *
- * 与 `ScheduleJson.kt`（单张课表互传）是两件不同的东西，别合并：
- * - 单张课表：`semester` + `courses`，给同学之间传一张课表用；
- * - 完整备份：全部学期 + 课程 + 作息 + 考试 + 成绩 + 设置，整库搬走用。
+ * 这是 App 唯一的 JSON 文件格式（单张课表互传入口已删除）；`kind` 用来拒收旧版
+ * 单张课表文件和其它不相关 JSON。
  *
  * 这里**不含任何凭据**：密码（`JwCredentialStore`）、CAS 票据（`JwTicketStore`）、
  * 账号簿（`JwAccountStore`）、会话与学期缓存都不进文件。恢复后重登一次教务即可，
@@ -38,7 +37,7 @@ const val BACKUP_MAX_BYTES = 8L * 1024 * 1024
 /**
  * 备份文件读不懂时抛的原因。**message 会原样显示给用户**，所以只能写人话。
  *
- * 继承 [IllegalArgumentException] 与 `ScheduleJsonException` 一致：解析层原本就用它
+ * 继承 [IllegalArgumentException]：解析层原本就用它
  * 表达「文件内容不合法」，调用方按类型取 `message` 显示。
  */
 class BackupJsonException(message: String) : IllegalArgumentException(message)
@@ -251,7 +250,7 @@ fun parseBackup(text: String): BackupData {
         // 单张课表的 JSON 是这里最容易撞上的误选：给它一条能照着走的提示，
         // 而不是笼统的「解析失败」。
         throw if (root.has("semester")) {
-            BackupJsonException("这是单张课表文件，不是完整备份；请在课表页「更多 → 导入为 JSON」里导入它")
+            BackupJsonException("这是单张课表文件，不是完整备份；请改用完整备份文件恢复")
         } else {
             BackupJsonException("这不是备份文件")
         }

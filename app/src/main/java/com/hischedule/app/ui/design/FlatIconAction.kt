@@ -21,9 +21,10 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.theme.TextSecondary
 
 /**
- * 页面正文里的扁平图标入口：图标在上、文字在下，没有底色、没有胶囊壳。
+ * 页面正文里的扁平图标入口：图标在上、文字在下，没有胶囊壳。
  * 整格可点，按下铺一层浅灰，和全 App 的可点行走同一套 [pressHighlight] 反馈。
  *
  * 为什么是竖排：这一行里并列三个入口，而三个名字的字数不一样（考试 / 成绩 / 空教室）。
@@ -42,6 +43,8 @@ import com.hischedule.app.ui.theme.TextPrimary
  *
  * 图标来自全 App 唯一的 `AppIcons`；文字不另写 contentDescription，
  * 图标本身对读屏忽略，避免和文字念两遍。
+ *
+ * 图标是一枚裸描边图标（主文字色），不套底框、不按入口分色相。
  */
 @Composable
 fun FlatIconAction(
@@ -105,3 +108,4 @@ private val FlatActionHeight = 64.dp
  * 64dp 的高度里，图标 22 + 间距 4 + 文字 17 共 43dp，上下各留 10dp 左右。
  */
 private val FlatActionIconSize = 22.dp
+

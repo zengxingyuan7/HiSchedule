@@ -33,6 +33,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -83,6 +84,8 @@ import com.hischedule.app.ui.theme.WarningBg
 import com.hischedule.app.ui.theme.WarningInk
 import com.hischedule.app.ui.theme.courseToneMap
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -137,17 +140,23 @@ fun TodayScreen(
     // 冷启动只会有一次「空 → 课到齐」，不再来回跳。
     val courses = if (activeSemester != null) activeCourses else selectedCourses
 
-    val tabVisible = LocalTabVisible.current
+    // 只看状态对象、在副作用里收可见性：切走那一帧今日页不用重组（否则整个页面要
+    // 重算 buildSlots / todayCourses 这一套，都算在点 tab 的响应里）。
+    val tabVisibility = LocalTabVisible.current
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(tabVisible) {
-        if (!tabVisible) return@LaunchedEffect
-        while (true) {
-            val current = LocalDateTime.now()
-            now = current
-            // 对齐到下一分钟：倒计时是按分钟读的，整分跳字比每 30 秒抖一次稳。
-            val toNextMinute = 60_000L - (current.second * 1_000L + current.nano / 1_000_000L)
-            delay(toNextMinute.coerceAtLeast(1_000L))
-        }
+    LaunchedEffect(tabVisibility) {
+        snapshotFlow { tabVisibility.visible }
+            .distinctUntilChanged()
+            .collectLatest { visible ->
+                if (!visible) return@collectLatest
+                while (true) {
+                    val current = LocalDateTime.now()
+                    now = current
+                    // 对齐到下一分钟：倒计时是按分钟读的，整分跳字比每 30 秒抖一次稳。
+                    val toNextMinute = 60_000L - (current.second * 1_000L + current.nano / 1_000_000L)
+                    delay(toNextMinute.coerceAtLeast(1_000L))
+                }
+            }
     }
 
     val today = now.toLocalDate()
@@ -179,8 +188,6 @@ fun TodayScreen(
 
     val scrollState = rememberScrollState()
     ScrollPage(
-        // 只要自然上翻，不要顶部模糊（用户指定）。
-        topBlur = false,
         scrollState = scrollState,
         contentPadding = PaddingValues(
             // 顶部留白由页头自己带，这里不再重复垫一档。
@@ -260,16 +267,19 @@ fun TodayScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = if (slots.isEmpty()) EmptyCardMinHeight else DoneCardMinHeight),
+                        .heightIn(min = EmptyCardMinHeight),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (slots.isEmpty()) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EmptyScheduleHint(
-                                // 「有没有课表」和「今天有没有课」是两件事：一张表都没有时别急着说今天没课。
+                                // 「有没有课表」「这张表有没有课」「今天有没有课」是三件事：
+                                // 一张表都没有、或选中的表还是空的，都别急着替它下「今天没课」的结论——
+                                // 首启自动建的那张空表就会落在这一档，说「今天没有课」等于替一张没填的表说话。
                                 text = when {
                                     semester == null && semesters.orEmpty().isEmpty() -> "还没有课表"
                                     semester == null -> "还没有选择课表"
+                                    courses.isEmpty() -> "这张课表还没有课程"
                                     else -> "今天没有课"
                                 },
                                 modifier = Modifier.padding(AppSpacing.Xl),
@@ -360,7 +370,7 @@ private fun TodayHeaderModule(
 ) {
     // 一个入口 = 列表里的一项；顺序 = 屏幕上的顺序。加新功能只加一行，不碰下面的 Row。
     val shortcuts = listOf(
-        TodayShortcut(AppIcons.Building, "空教室", onOpenEmptyRooms),
+        TodayShortcut(AppIcons.DoorOpen, "空教室", onOpenEmptyRooms),
         TodayShortcut(AppIcons.ClipboardCheck, "考试", onOpenExams),
         TodayShortcut(AppIcons.ChartColumn, "成绩", onOpenGrades),
     )
@@ -1280,12 +1290,14 @@ private val RowBarRadius = 2.dp
 private val TodayTimeWidth = 36.dp
 
 /**
- * 没课时那张空态卡的最小高度：260dp 让卡片立住，又不至于像一块还没加载完的空白。
+ * 没课 / 课都上完那张空态卡的最小高度，和焦点卡同一基准。
+ *
+ * 焦点卡骨架算下来约 133–147dp（`AppSpacing.Lg` 上下 16×2 + 状态行 ~21 +
+ * 8 + 课名 `Hero` lineHeight 28 + 4 + 时间行 ~16 + 8 + 教室行 ~16，进行中再多
+ * 12 + 2 的进度条）。空态卡只放一句提示，用同一个高度，同一屏里才不会出现
+ * 「一张大一张小」的落差（用户反馈空卡面积太大）。不再按「没课 / 上完课」分两档。
  */
-private val EmptyCardMinHeight = 260.dp
-
-/** 「今天的课都上完了」那张卡：只有两行字，不需要空态那么大，200dp 够立住又不显得空。 */
-private val DoneCardMinHeight = 200.dp
+private val EmptyCardMinHeight = 148.dp
 
 private val TimeLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 /** 页头日期行用的星期几个字：只写「周六」，不写「星期六」。 */

@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
      * LocalConfiguration 来自本 Activity 的 resources —— 见下面 attachBaseContext，
      * 这里的 resources 是 `createConfigurationContext` 造出来的**独立一份**，
      * 系统更新全局配置时带不上它。声明了 `configChanges="uiMode"`（切暗色不重建 Activity，
-     * 才不会把导入页的 WebView、当前 tab、导航栈一起打回出生点）之后，
+     * 才不会把当前 tab、导航栈一起打回出生点）之后，
      * 那份 resources 里的 uiMode 就永远停在启动那一刻，Compose 也就永远看不到变化。
      * 所以深浅改由 [onConfigurationChanged] 从系统真实配置里接过来，再喂给 HiScheduleTheme。
      */

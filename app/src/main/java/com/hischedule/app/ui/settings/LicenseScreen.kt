@@ -46,7 +46,7 @@ enum class LicenseDoc(
     GPL_3_0("gpl-3.0", "GPL-3.0 许可证", "licenses/gpl-3.0.txt"),
     APACHE_2_0("apache-2.0", "Apache 许可证 2.0", "licenses/apache-2.0.txt"),
     MIT("mit", "MIT 许可证", "licenses/mit.txt"),
-    TABLER_MIT("tabler-mit", "Tabler Icons MIT 许可证", "licenses/tabler-mit.txt");
+    LUCIDE_ISC("lucide-isc", "Lucide Icons 许可证（ISC）", "licenses/lucide-isc.txt");
 
     companion object {
         /** 路由参数反查。参数被系统回收后可能为空，退回 GPL —— 那是本应用自己的许可，最不会出错。 */
@@ -140,10 +140,10 @@ fun LicenseScreen(
             )
             SettingsDivider()
             SettingsRow(
-                title = "Tabler Icons",
-                subtitle = "界面图标的线条几何",
-                value = "MIT",
-                onClick = { onOpenText(LicenseDoc.TABLER_MIT) },
+                title = "Lucide Icons",
+                subtitle = "界面图标（ISC，部分源自 Feather MIT）",
+                value = "ISC",
+                onClick = { onOpenText(LicenseDoc.LUCIDE_ISC) },
             )
         }
 

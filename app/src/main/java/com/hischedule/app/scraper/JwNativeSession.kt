@@ -121,6 +121,42 @@ class JwNativeSession(private val channel: JwNativeChannel) {
     /** 极简 Cookie 罐：只按 host 存键值，够 CAS + 教务用（不区分 Path，教务就一个根路径）。 */
     private val cookies = LinkedHashMap<String, LinkedHashMap<String, String>>()
 
+    /**
+     * 设备指纹：CAS 登录页的 common-header.js 会生成一个并上报 `/authserver/bfp/info?bfp=…`，
+     * 服务端据此下发 `MULTIFACTOR_BROWSER_FINGERPRINT` Cookie（二次认证要用）。
+     *
+     * 不报这个指纹的话：假账号仍能正常回「密码错误」（401），但**真实账号密码通过后**
+     * 服务端进二次认证时拿不到指纹，直接抛 HTTP 500 空响应——2026-12-17 那次
+     * 「登录失败（HTTP 500）」就是这么来的。这里按页面脚本的行为补上这一跳。
+     */
+    private val browserFingerprint: String by lazy {
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /** 本轮 Cookie 罐里是否已经绑过指纹。清 Cookie 时要一起复位。 */
+    private var fingerprintBound = false
+
+    /**
+     * 预准备的登录表单缓存（照抄参考实现 `preparedAtMs` 的 90 秒窗口）：
+     * 同一份 Cookie 罐下，盐 / execution / lt 在 90 秒内可复用，提交时不必重新 GET 登录页。
+     * 之前每次点登录（包括填完图片验证码后那次）都整页重拉，等于白多两个串行往返。
+     */
+    private var cachedForm: LoginForm? = null
+    private var cachedFormAt: Long = 0L
+
+    /** 上报设备指纹（等价于登录页脚本 load 时做的 `setBFP`）。成功一次后不再重复。 */
+    private fun bindFingerprint(force: Boolean = false) {
+        if (fingerprintBound && !force) return
+        val r = raw(
+            channel.casBase + "/bfp/info?bfp=" + browserFingerprint,
+            referer = channel.casLoginUrl,
+            extra = mapOf("Accept" to "application/json,*/*;q=0.8"),
+        )
+        if (r.code in 200..299) fingerprintBound = true
+    }
+
     private fun cookieHeader(url: String): String? {
         val host = runCatching { URL(url).host }.getOrNull() ?: return null
         val jar = cookies[host] ?: return null
@@ -172,6 +208,9 @@ class JwNativeSession(private val channel: JwNativeChannel) {
      */
     fun importCookies(json: String) {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return
+        // 换了 Cookie 罐来源，之前准备好的表单不一定还作数。
+        cachedForm = null
+        cachedFormAt = 0L
         root.keys().forEach { host ->
             val node = root.optJSONObject(host) ?: return@forEach
             val jar = cookies.getOrPut(host) { LinkedHashMap() }
@@ -182,7 +221,18 @@ class JwNativeSession(private val channel: JwNativeChannel) {
     }
 
     /** 换账号 / 退出时清干净：调用方保证这是同一份 [JwNativeSession]。 */
-    fun clearCookies() = cookies.clear()
+    fun clearCookies() {
+        cookies.clear()
+        fingerprintBound = false
+        cachedForm = null
+        cachedFormAt = 0L
+    }
+
+    /** 让预准备的表单作废（提交失败后下一次重新拉登录页），Cookie / 指纹保留。 */
+    fun invalidateLoginForm() {
+        cachedForm = null
+        cachedFormAt = 0L
+    }
 
     // ---------------------------------------------------------------- 网络
 
@@ -328,6 +378,12 @@ class JwNativeSession(private val channel: JwNativeChannel) {
 
     /** 拉登录页，解析账密表单（顺带把 Cookie 拿全：JSESSIONID / route / WFWSESSID）。 */
     fun openLoginForm(): LoginForm? {
+        // 90 秒内且指纹已绑：直接复用上次拉到的表单，提交时省掉「GET 登录页 + 上报指纹」。
+        cachedForm?.let { form ->
+            if (fingerprintBound && System.currentTimeMillis() - cachedFormAt < PREPARED_FORM_TTL_MS) {
+                return form
+            }
+        }
         val page = follow(channel.casLoginUrl)
         loginPageStatus = page.code
         loginPageAlreadyAuthed = looksLoggedIn(page.text)
@@ -362,8 +418,14 @@ class JwNativeSession(private val channel: JwNativeChannel) {
         //  1. action 是相对路径，Jsoup 不传 baseUri 时 `absUrl` 直接返回空；照它兜底拼出来
         //     的是 `/authserver/login/login`（校内 casBase 一度就是登录页地址），POST 回 405；
         //  2. `?service=` 丢了，CAS 发不出票据，会原地弹回登录页报「应用未注册」。
+        // 指纹要在拿到登录页 Cookie（JSESSIONID / route）之后、提交账密之前上报，
+        // 和页面脚本的时序一致；失败不拦登录，后面 login() 还会再试一次。
+        runCatching { bindFingerprint(force = true) }
         val action = loginAction()
-        return LoginForm(action, fields, salt)
+        return LoginForm(action, fields, salt).also {
+            cachedForm = it
+            cachedFormAt = System.currentTimeMillis()
+        }
     }
 
     /** `{casBase}/login?service={serviceUrl}`；校内校外两条通道 casBase 各自不同，这里只拼一次。 */
@@ -397,6 +459,8 @@ class JwNativeSession(private val channel: JwNativeChannel) {
      */
     fun login(form: LoginForm, user: String, password: String, captcha: String): LoginOutcome {
         if (form.salt.isBlank()) return LoginOutcome.Failed("登录页没有取到密码盐，请稍后重试")
+        // 兜底：表单不是刚由 openLoginForm() 现拉的（或上一跳上报失败）时，确保指纹 Cookie 在。
+        runCatching { bindFingerprint() }
         val fields = LinkedHashMap(form.fields)
         fields["username"] = user
         fields["password"] = encryptPassword(password, form.salt)
@@ -469,9 +533,11 @@ class JwNativeSession(private val channel: JwNativeChannel) {
             return parseReauth(r.text)?.let { LoginOutcome.NeedReauth(it) }
                 ?: LoginOutcome.Failed("账号或密码不正确")
         }
+        // 已经跟着 302 落到教务门户了：票据在跳转里已经换完，教务会话也已经建立。
+        // 再调 completeService() 等于额外再向 CAS 要一张票、再多走几跳——参考实现同样在这里短路。
+        if (looksLoggedIn(r.text)) return LoginOutcome.Ok
         return completeService()
     }
-
     /** 用现有的 TGT / 二次认证结果去换 service 票据，落到教务就说明能用了。 */
     fun completeService(): LoginOutcome {
         // 票据**必须**是为裸 `https://jw.gdou.edu.cn/sso/jziotlogin` 要的。
@@ -563,6 +629,9 @@ class JwNativeSession(private val channel: JwNativeChannel) {
         activeReauthType = type
         // 页面没渲染出 tab 结构时不能就此卡死：按「当前方式就是企业微信」给一条兜底，
         // 发码时直接试企业微信那几个枚举名（广海实测就是企业微信发码）。
+        // 二次认证页出来之后页面脚本还会再报一次指纹（参考实现同样在 MFA 挑战后重报），
+        // 这里跟着补一次，确保发码 / 提交验证码时服务端认得出这台设备。
+        runCatching { bindFingerprint(force = true) }
         val usable = if (methods.isEmpty()) {
             listOf(JwReauthMethod(type, "企业微信"))
         } else {
@@ -898,6 +967,9 @@ class JwNativeSession(private val channel: JwNativeChannel) {
     }
 
     private companion object {
+        /** 预准备登录表单的有效期，与参考实现一致（90 秒）。 */
+        const val PREPARED_FORM_TTL_MS = 90_000L
+
         const val UA =
             "Mozilla/5.0 (Linux; Android 14; PJX110) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/120.0 Mobile Safari/537.36"
@@ -1049,6 +1121,11 @@ object JwNativeSessions {
     }
 
     fun cachedTerm(key: String): String? = termJson[key]
+
+    /** 丢掉某一学期的课表缓存：「立刻刷新」要绕过扫描留下的旧结果，真的再问一次教务。 */
+    fun evictTerm(key: String) {
+        termJson.remove(key)
+    }
 
     fun clearCache() = termJson.clear()
 }

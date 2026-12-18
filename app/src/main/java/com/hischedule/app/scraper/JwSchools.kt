@@ -1,41 +1,21 @@
 package com.hischedule.app.scraper
 
 /**
- * 教务系统入口学校：学校选择页的卡片数据来源。
+ * 教务系统入口学校：学校名与原生通道的登记处。
  *
- * 这里只登记**入口地址**——真正用哪套解析器识别课表，仍由 [JwAdapters] 按进入后
- * 页面的 DOM 特征自动判断（同一所学校可能同时存在正方、金智两套课表页）。
- * 新增学校时在这里加一项，选择页会自动多一张卡；解析规则要另配适配器。
+ * 新增学校时在这里加一项；登录与导课只走原生 HTTP 通道（[JwNativeChannel]），
+ * 不再有手动网页登录 / 网页导入入口。
  */
 data class JwSchool(
     val id: String,
     val name: String,
     /** 卡片副标题：说明这套入口已适配哪些课表系统。 */
     val subtitle: String,
-    /** 打开导入页时 WebView 直接加载的登录地址。 */
-    val loginUrl: String,
     /** 学校名后面的小标签（如「本科生」「校园网」），只用于展示，不参与搜索。 */
     val tags: List<String> = emptyList(),
     /**
-     * 校外通道：入口不在教务域名上，而在公网可达的校外微门户（wfw）上。
-     * 导入页要为它注入 wfw 包裹路径修正（见 ImportScreen 的 WFW_PATCH_JS / fixWfwBarePath），
-     * 否则 CAS 登录完的票据重定向会落到裸教务地址上，校外根本连不到。
-     */
-    val offCampus: Boolean = false,
-    /**
-     * 手动网页导入那条后路在校外用的地址（微门户上那份登录页）。为 null 表示这所学校
-     * 只有校园网入口，网页页就没有第二条可切。
-     *
-     * 网页页把 [loginUrl] 与它并列成两个可切入口，默认走这一条（见 `ImportScreen`
-     * 的 `WebEntry`）——手动导入多在校外、协议又出问题时才用，而校园网地址出校门就连不上。
-     */
-    val altLoginUrl: String? = null,
-    /** [altLoginUrl] 是校外地址（要走微门户包裹路径修正）。 */
-    val altOffCampus: Boolean = false,
-    /**
      * 原生登录的候选通道，**顺序即默认优先级**（第一条是校内直连）。
-     * 进导课页后由 [JwNativeRouter] 自动选一条；用户也可以手选。
-     * 空表示这所学校没有原生通道，只能走手动网页导入（[loginUrl] 那条 WebView 通路）。
+     * 进登录 / 导课页后由 [JwNativeRouter] 自动选一条；用户也可以手选。
      */
     val routes: List<JwNativeChannel> = emptyList(),
 ) {
@@ -44,9 +24,6 @@ data class JwSchool(
 }
 
 object JwSchools {
-    /** 广东海洋大学教务登录页（校内直连）：进入后由用户自己导航到课表页，再点右上角「识别」。 */
-    const val GDOU_URL = "https://jw.gdou.edu.cn/xtgl/login_slogin.html"
-
     /**
      * 广东海洋大学校外一步直通入口（参考开源项目 GDOU-haida-schedule 的做法）：
      * 登录页放在公网可达的校外微门户上，service 直接指向教务系统的 CAS SSO 地址——
@@ -63,11 +40,7 @@ object JwSchools {
             id = "gdou",
             name = "广东海洋大学",
             subtitle = "正方 / 金智已适配 · 自动选通道",
-            loginUrl = GDOU_URL,
             tags = listOf("本科生"),
-            offCampus = false,
-            altLoginUrl = GDOU_WFW_URL,
-            altOffCampus = true,
             routes = listOf(
                 // 校内：CAS 在 authserver，票据直接落到 jw，接口也直接打 jw。
                 // 名字里不写「直连」：那是相对 WebVPN 的技术说法，两项并排时对比已经够了，

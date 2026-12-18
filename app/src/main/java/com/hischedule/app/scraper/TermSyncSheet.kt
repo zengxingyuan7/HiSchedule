@@ -47,26 +47,21 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.DialogType
-import com.hischedule.app.ui.components.GlassRecordingOverride
 import com.hischedule.app.ui.components.GlassSheetCard
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.TextActionButton
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.GlassSheetFadeFill
-import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.InteractionInk
 
 /**
  * 「选择要导入的学期」面板。
  *
  * 材质与其它选择面板同源（[GlassSheetCard]）：圆角、左右留缝、离底距离、表面填色、
  * 高光与投影全部一致，所以它看起来和「选择周次」「新建学期」是同一种板。
- *
- * 唯一的差别是**没有折射**：导课页为了 WebView 不撕裂退出了整屏玻璃采样
- * （见 `SuppressGlassRecording`），这一页拿不到采样源，卡片退化成 `emptyBackdrop`
- * ——高光、投影、半透明填色都在，只是背后不反射内容。这不是偷懒：那页背后要么是
- * 遮住网页的实色层，要么是不能被重录的 WebView，采自己所在的录制层会自引用崩溃。
  *
  * 玻璃里不再叠玻璃按钮：取消 / 导入退成 vibrant 文字标签（苹果的 glass on glass 规则）。
  *
@@ -77,7 +72,7 @@ internal fun TermSyncSheet(
     visible: Boolean,
     scanning: Boolean,
     progress: String?,
-    found: List<JwTermSync.Found>,
+    found: List<JwNativeSync.Found>,
     selected: Set<String>,
     canScanMore: Boolean,
     onToggle: (String) -> Unit,
@@ -252,7 +247,7 @@ private const val PANEL_ENTER_MS = 260
 private const val PANEL_EXIT_MS = 180
 
 /**
- * 一行可选学期：左标签、右课程数、最右勾选圈。 * 选中用 `InteractionInk` 实心 + 白勾，未选是一圈 `Divider` 描边 —— 不用主题 Accent：
+ * 一行可选学期：左标签、右课程数、最右勾选圈。 * 选中用唯一强调色 `Accent` 实心 + 白勾，未选是一圈 `Divider` 描边：
  * 那个蓝是全 App 唯一的强调色，专指「课表里被选中的周次」，别扩散到别处。
  */
 @Composable
@@ -285,7 +280,7 @@ private fun TermRow(
         Box(
             modifier = Modifier
                 .size(22.dp)
-                .background(if (checked) InteractionInk else Color.Transparent, CircleShape)
+                .background(if (checked) Accent else Color.Transparent, CircleShape)
                 .then(
                     if (checked) {
                         Modifier
@@ -308,17 +303,10 @@ private fun TermRow(
 }
 
 /**
- * 两个导课页共用的学期面板入口：统一从外层 [LocalGlassSheetHost] 弹，
- * 这样网页导课页和原生导课页画出来的是**同一块板、同一套真采样玻璃**。
+ * 导课页的学期面板入口：从外层 [LocalGlassSheetHost] 弹，面板画在录制层外面，
+ * 拿得到页面真实内容作采样源，和选择周次等其它面板材质一致。
  *
- * 原来网页页是在自己页面里直接调 [TermSyncSheet]（在录制层内部），拿不到采样源，
- * 只能退化成 `emptyBackdrop` + 0.96 实底；两边看起来就不一样。现在都走宿主，
- * 面板画在录制层外面，材质完全相同。
- *
- * [forceRecording] 只给网页页传 true：它的 WebView 平时退出采样（会撕裂闪屏），
- * 面板开着期间临时恢复一次，关掉立刻复原。
- *
- * @param onDismiss 面板「取消」的语义（原生页只关面板，网页页还要退出那一页）。
+ * @param onDismiss 面板「取消」的语义（关面板）。
  * @param onClosed  只把页面的「面板开着」状态复位；宿主返回键 / 被别的面板替换时走它。
  */
 @Composable
@@ -326,7 +314,7 @@ internal fun HostedTermSyncSheet(
     open: Boolean,
     scanning: Boolean,
     progress: String?,
-    found: List<JwTermSync.Found>,
+    found: List<JwNativeSync.Found>,
     selected: Set<String>,
     canScanMore: Boolean,
     onToggle: (String) -> Unit,
@@ -334,7 +322,6 @@ internal fun HostedTermSyncSheet(
     onDismiss: () -> Unit,
     onClosed: () -> Unit,
     onConfirm: () -> Unit,
-    forceRecording: Boolean = false,
 ) {
     val host = LocalGlassSheetHost.current
     // 宿主里的卡片只在面板打开那一刻被捕获一次；页面里的扫描进度、学期列表、勾选状态
@@ -350,17 +337,14 @@ internal fun HostedTermSyncSheet(
     val onConfirmNow = rememberUpdatedState(onConfirm)
     DisposableEffect(Unit) {
         onDispose {
-            if (forceRecording) GlassRecordingOverride.active = false
             host?.dismiss()
         }
     }
     LaunchedEffect(open) {
         if (!open) {
-            if (forceRecording) GlassRecordingOverride.active = false
             host?.dismiss()
             return@LaunchedEffect
         }
-        if (forceRecording) GlassRecordingOverride.active = true
         host?.show { close ->
             // 宿主自己按返回 / 点遮罩关掉面板时不会调调用方的 onDismiss，
             // 这里把页面状态同步回去；「取消」那条路还会另调 onDismiss。

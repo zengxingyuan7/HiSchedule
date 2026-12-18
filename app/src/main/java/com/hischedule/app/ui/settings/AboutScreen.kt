@@ -81,7 +81,7 @@ private val GROUP_GAP = 16.dp
  *
  * 顶部居中放图标和名字；下面第一张卡是「更新」四行——当前版本（版本号 + 检查更新 +
  * 状态，点整行真实请求 GitHub Releases，有新版弹卡片）、更新日志、自动检测更新、更新渠道。
- * 再往下是项目 / 问题反馈两条外链，以及「开源许可」——后者不再跳网页，
+ * 再往下是项目地址一条外链，以及「开源许可」——后者不再跳网页，
  * 而是进 App 内的许可页（三份许可证全文随包分发，见 [LicenseScreen]）。
  */
 @Composable
@@ -194,8 +194,8 @@ fun AboutScreen(
             )
         }
 
-        // 项目主页、问题反馈与开源许可合成一块三行：前两条是「点出去看一眼」的外链，
-        // 第三条进 App 内的许可页（见 [LicenseScreen]）。
+        // 项目主页与开源许可合成一块：前者是「点出去看一眼」的外链，
+        // 后者进 App 内的许可页（见 [LicenseScreen]）。
         SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
             // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
             // 行尾只写仓库名（课表的英文名），不挂 owner：那一串账号名是给开发者看的，
@@ -204,13 +204,6 @@ fun AboutScreen(
                 title = "项目地址",
                 value = Updater.REPO_NAME,
                 onClick = { openUrl(context, Updater.REPO_URL) },
-            )
-            SettingsDivider()
-            // 问题反馈：直达仓库 Issues，报错 / 提需求都在这里，不需要另开渠道。
-            SettingsRow(
-                title = "问题反馈",
-                value = "GitHub Issues",
-                onClick = { openUrl(context, "${Updater.REPO_URL}/issues") },
             )
             SettingsDivider()
             // 开源许可：点进 App 内的许可页，那里有 GPL-3.0 / Apache-2.0 / MIT 三份正文、
@@ -234,7 +227,7 @@ fun AboutScreen(
                         MessageCenter.post("没有崩溃记录")
                     } else {
                         clipboard.setPrimaryClip(ClipData.newPlainText("Hi 课表崩溃记录", report))
-                        MessageCenter.post("崩溃记录已复制，可贴到问题反馈里")
+                        MessageCenter.post("崩溃记录已复制，可贴到 GitHub Issues 里")
                     }
                 },
             )

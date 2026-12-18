@@ -11,14 +11,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 旧版「网页导课记住的账号密码」的清理入口 + 全局加密工具。
+ * 全局凭据加密工具（AES-256-GCM，密钥由 Android Keystore / TEE 托管）。
  *
- * 早期网页导课会记住学号密码、在后台静默代填提交；这条路已经废了（手动网页导入
- * 由用户在网页上自己填，不代填也不留存），所以读/写方法一并删掉，只剩 [clear]：
- * 把老版本可能写在本机的那些记录抹掉，别给升级上来的用户留残余密码。
- *
- * 现在本类的实际用途是给 [JwAccountStore] / [JwTicketStore] 提供同一把 AES 密钥的
- * 加解密（[encryptSecret] / [decryptSecret]），免得两处各生成一把、也免得实现漂移。
+ * 给 [JwAccountStore] / [JwTicketStore] 提供同一把密钥的加解密（[encryptSecret] /
+ * [decryptSecret]），免得两处各生成一把、也免得实现漂移。
  *
  * 密码不落明文：用 Android Keystore 托管的 AES-256-GCM 密钥加密后存盘。
  * 密钥生成在系统安全硬件（TEE）里、不导出，其他应用与 adb 备份都拿不到明文；

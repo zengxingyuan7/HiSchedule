@@ -29,9 +29,10 @@ import com.hischedule.app.domain.ExamPhase
 import com.hischedule.app.domain.countdown
 import com.hischedule.app.domain.shortExamType
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.FeatureBadge
+import com.hischedule.app.ui.components.LoginRequiredHint
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.SessionExpiredBanner
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.StateTransition
 import com.hischedule.app.ui.components.TermRailPicker
@@ -60,9 +61,14 @@ import java.time.format.DateTimeFormatter
  * 不按月份再切一层——一个人一学期也就几场考试，切多了反而每一组都只有一行。
  */
 @Composable
-fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
+fun ExamScreen(
+    vm: ScheduleViewModel,
+    onBack: () -> Unit,
+    onOpenLogin: () -> Unit,
+) {
     val exams by vm.exams.collectAsState()
     val syncing by vm.examsSyncing.collectAsState()
+    val sessionExpired by vm.examsSessionExpired.collectAsState()
     val context = LocalContext.current
     // 倒计时在一帧内算一次就够：这一页不是秒表，分钟级变化看得见的就是「还有几天」。
     val now = LocalDateTime.now()
@@ -105,7 +111,12 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             when (state) {
                 "loading" -> HintSlot { CenteredHint("正在获取考试安排…") }
                 "empty" -> HintSlot {
-                    EmptyHint(icon = AppIcons.ClipboardCheck, text = "还没有考试安排")
+                    // 缓存为空不等于「真没考试」：没登录 / 会话过期时说那句是谎报。
+                    LoginRequiredHint(
+                        icon = AppIcons.ClipboardCheck,
+                        verb = "查看考试安排",
+                        onLogin = onOpenLogin,
+                    )
                 }
                 else -> {
                     // 仓库已按「学期从新到旧、同学期开考时间从早到晚」排好，这里只管分组：
@@ -113,6 +124,11 @@ fun ExamScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                     val upcoming = termExams.filter { it.countdown(now).phase != ExamPhase.PAST }
                     val past = termExams.filter { it.countdown(now).phase == ExamPhase.PAST }.asReversed()
                     Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
+                        // 缓存照常显示；会话失效时在顶部挂一行安静的「登录已过期，去登录」，
+                        // 不发 Snackbar——那条一闪而过，用户点过刷新却没变化的困惑消不掉。
+                        if (sessionExpired) {
+                            SessionExpiredBanner(verb = "更新考试安排", onLogin = onOpenLogin)
+                        }
                         // 这一行只属于这页：成绩页是「绩点」，考试页是「几场」。
                         TermRailPicker(
                             currentKey = currentTermKey.orEmpty(),

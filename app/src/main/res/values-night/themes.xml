@@ -4,7 +4,7 @@
     <style name="Theme.HiSchedule" parent="android:Theme.Material.NoActionBar">
         <!-- 窗口底色跟 DarkAppColors 对齐，首帧之前就是深色。 -->
         <item name="android:windowBackground">@color/app_background</item>
-        <!-- 深色 splash：黑字在 #111317 上看不见，换白色描边版（几何与浅色版一致）。 -->
+        <!-- 深色 splash：深底上看不见深色图标，换浅色描边版（几何与浅色版一致）。 -->
         <item name="android:windowSplashScreenBackground">@color/app_background</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_foreground_light</item>
     </style>

@@ -29,12 +29,11 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -128,39 +127,37 @@ fun GlassSheetOverlay(
     // 退场动画期间内容已经被置空，留一份快照把它画完，不然会「啪」地消失。
     var retained by remember { mutableStateOf<GlassSheetHost.Entry?>(null) }
     val progress = remember { Animatable(0f) }
-    // 面板实测高度：入场位移按它算（见下面 slidePx）。
-    var cardHeight by remember { mutableIntStateOf(0) }
+    // 面板实测高度：位移按它算（见下面 slidePx）。只给 graphicsLayer 读，
+    // 不摆在组合期：换面板清零、量到新高度都不该让整张面板跟着重组一次。
+    val cardHeightPx = remember { mutableFloatStateOf(0f) }
     val fallbackSlidePx = with(LocalDensity.current) { SHEET_SLIDE.toPx() }
+
+    // 点下去的这一帧就画 `sheet` 自己，不再等「先把 retained 写上、下一帧再组合内容」：
+    // 早先靠 `withFrameNanos {}` 空掉的那一帧，是拿「用户点下去没反应」换来的；
+    // 现在内容在状态落下的那一帧就组合、测量、画到屏幕下沿以外，动画的首次取值
+    // 自然落到下一帧，两件重活仍然不挤同一帧，却少等了一整帧。
+    val current = sheet ?: retained
 
     LaunchedEffect(sheet) {
         if (sheet != null) {
+            // 留快照给退场用。此刻画的就是 sheet 本身，这次写入不会换内容、也不会重组这一层
+            //（当前这轮组合是在 `sheet != null` 分支短路掉 retained 的，没订阅它）。
             retained = sheet
-            // 换一张面板就重新量：上一张是滚轮、这一张是周次网格，高度差得远，
-            // 留着旧值会让第一帧按错的高度摆位（或露半个头、或在屏幕外空走）。
-            // 清零后这一帧的测量会把真值写回来，绘制时读到的就是它。
-            cardHeight = 0
+            cardHeightPx.floatValue = 0f
             // 每次打开都从头播：上一张还没退完就点下一张时，不能从半空接上。
             progress.snapTo(0f)
-            // 先空出一帧再起动画：这一帧要把面板内容组合、测量完（周次面板是 20~30 颗圆，
-            // 每颗 4 条动画 + 一段文字），和动画的首帧挤在同一帧里就会顿一下。
-            // 面板此刻整个在屏幕下沿以外，这一帧花在它身上没有人看得见。
-            withFrameNanos { }
-            if (retained === sheet) {
-                progress.animateTo(1f, tween(SHEET_ENTER_MS, easing = FastOutSlowInEasing))
-            }
+            progress.animateTo(1f, tween(SHEET_ENTER_MS, easing = FastOutSlowInEasing))
         } else if (retained != null) {
             progress.animateTo(0f, tween(SHEET_EXIT_MS, easing = FastOutSlowInEasing))
             retained = null
         }
     }
 
-    val current = retained ?: return
+    if (current == null) return
     // 位移按**实测高度**，不再用固定的 520dp：固定值总比面板本身高一截，面板得先在屏幕外
-    // 空走那一段才露头 —— 260ms 的动画里前 60ms 屏幕上什么都不会发生，点下去就成了一记「卡」；
-    // 面板比 520dp 更高时又会反过来，进度 0 就已经露出半个脑袋。按实测高度，位移恰好等于
-    // 「整块板躲在屏幕下沿之外」（卡片自己的底部 padding 里含导航栏与 8dp 缝隙），
-    // 第一帧就开始往上走；首帧还没测量时仍用固定值兜底。
-    val slidePx = if (cardHeight > 0) cardHeight.toFloat() else fallbackSlidePx
+    // 空走那一段才露头；面板比 520dp 更高时又会反过来，进度 0 就已经露出半个脑袋。
+    // 按实测高度，位移恰好等于「整块板躲在屏幕下沿之外」（卡片自己的底部 padding 里含
+    // 导航栏与 8dp 缝隙），第一帧就开始往上走；首帧还没测量时仍用固定值兜底。
     // 与弹窗同理：面板打开时重新注册，保证手势返回先关面板而不是退页面。
     key(sheet != null) {
         BackHandler(enabled = sheet != null) { host.dismiss() }
@@ -182,8 +179,16 @@ fun GlassSheetOverlay(
             CompositionLocalProvider(LocalSheetBackdrop provides backdrop) {
                 Box(
                     Modifier
-                        .onSizeChanged { cardHeight = it.height }
-                        .graphicsLayer { translationY = (1f - progress.value) * slidePx }
+                        .onSizeChanged { cardHeightPx.floatValue = it.height.toFloat() }
+                        // 高度与进度都在图层块里读：位移只改图层属性，整个入场不触发一次重组。
+                        .graphicsLayer {
+                            val slidePx = if (cardHeightPx.floatValue > 0f) {
+                                cardHeightPx.floatValue
+                            } else {
+                                fallbackSlidePx
+                            }
+                            translationY = (1f - progress.value) * slidePx
+                        }
                         // 卡片自己吃掉点击：否则点在面板空白处会穿透到遮罩上，面板当场关掉。
                         .clickable(interactionSource = null, indication = null) {},
                 ) {
@@ -198,11 +203,8 @@ fun GlassSheetOverlay(
  * 玻璃面板的**卡片本体**：只有材质、圆角和外边距，不含标题与按钮。
  *
  * 拆出来是为了给「不是从玻璃宿主里弹出来」的面板复用同一块玻璃 —— 比如导课页的
- * 「选择要导入的学期」（`scraper/TermSyncSheet`）。那一页为了 WebView 不撕裂退出了整屏
- * 采样（`SuppressGlassRecording`），拿不到 `LocalSheetBackdrop`，于是这里退化成
- * `emptyBackdrop`：**保留库自带的高光、投影和表面填色，只是不折射内容**。
- * 这不是妥协而是唯一可行解——那页背后要么是实色遮罩层、要么是不能被重录的 WebView，
- * 采样「自己所在的录制层」会自引用（见 RoundIconButton 的注释，RenderThread 会 native 崩）。
+ * 「选择要导入的学期」（`scraper/TermSyncSheet`）。脱离宿主拿不到 `LocalSheetBackdrop`，
+ * 这里退化成 `emptyBackdrop`：**保留库自带的高光、投影和表面填色，只是不折射内容**。
  *
  * 圆角、左右留缝、离底距离与 [GlassSheet] 完全同源，所以两种调用画出来是同一块板。
  */
@@ -352,5 +354,5 @@ private val SHEET_BLUR = 16.dp
 private const val SHEET_ENTER_MS = 260
 private const val SHEET_EXIT_MS = 180
 
-/** 入场位移用固定值而不是实测高度：卡片首帧还没测量完，读 size 会从 0 起跳闪一下。 */
+/** 首帧还没量到实测高度时的兜底位移（量到后立刻按实测高度算）。 */
 private val SHEET_SLIDE = 520.dp

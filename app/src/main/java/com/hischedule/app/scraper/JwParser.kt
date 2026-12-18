@@ -22,21 +22,6 @@ import java.time.LocalDate
  */
 object JwParser {
 
-    /** 注入页面：取 DOM HTML，并尽量把同源 iframe 的 HTML 一并取回。 */
-    const val CAPTURE_JS = """
-        (function(){
-          var out = document.documentElement.outerHTML;
-          var frames = document.querySelectorAll('iframe');
-          for (var i=0;i<frames.length;i++) {
-            try {
-              var d = frames[i].contentDocument;
-              if (d && d.documentElement) out += '<!--IFRAME-->' + d.documentElement.outerHTML;
-            } catch(e) {}
-          }
-          return out;
-        })()
-    """
-
     private val WEEK_RE = Regex("""\d{1,2}\s*[-~—到至]\s*\d{1,2}\s*周|\d{1,2}\s*周|单周|双周""")
     private val WEEK_PARITY_TAIL = Regex("""^(?:\((?:单|双)\)|单|双)""")
     // 兼容「1-2节」「第1,2节」「1 2」（大节两行写法）
@@ -188,7 +173,7 @@ object JwParser {
         if (endYear != startYear + 1 || startYear !in 2000..2100) return null
         // 开学日这里**不猜**：课表页和课表接口都不给日期。以前按 9 月 1 日 / 2 月 1 日
         // 塞了个占位值，同一个学期走不同导课入口能差出几周。真正的开学日只来自校历
-        // （JwTermSync / JwNativeSync 的 weekOne）；拿不到就留 null，界面不显示「第 X 周」。
+        // （JwNativeSync 的 weekOne）；拿不到就留 null，界面不显示「第 X 周」。
         val name = "$startYear-$endYear 第${term}学期"
         // id 不再拼开学日（还没有日期可拼）：学期名本身就唯一。
         return Semester(id = name, name = name, startDate = null)

@@ -156,6 +156,8 @@ private fun ReleaseCard(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 // 页内只剩这一版，标签仍然留着：它回答「这是我正在用的那版，还是最新发布的那版」。
                 Spacer(Modifier.width(8.dp))
@@ -164,11 +166,19 @@ private fun ReleaseCard(
                     Spacer(Modifier.width(6.dp))
                     AppTag(text = "预发布")
                 }
-                Spacer(Modifier.weight(1f))
-                val date = releaseDateLabel(release.publishedAt)
-                if (date.isNotEmpty()) {
-                    Text(text = date, fontSize = 12.sp, color = TextSecondary)
-                }
+            }
+            // 日期单独一行：版本号 + 两个标签（beta 版多一枚「预发布」）已经占满整行，
+            // 再和日期挤在同一行会把「2026年12月16日」折成两行。日期固定单行、跟在标题行下方。
+            val date = releaseDateLabel(release.publishedAt)
+            if (date.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = date,
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
             if (release.notes.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
