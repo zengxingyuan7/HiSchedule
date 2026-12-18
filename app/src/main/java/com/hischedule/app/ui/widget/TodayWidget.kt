@@ -8,7 +8,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
-import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
@@ -84,27 +83,24 @@ private val HeaderHeight = 20.dp
 private val BlockGap = 6.dp
 
 /**
- * 挂件圆角——**外框和课块共用同一个值**，不再各读一套 token。
+ * 挂件圆角，两档常量：外框 20dp、课块 12dp。
  *
- * 之前外框读 `system_app_widget_background_radius`（本机 24dp）、课块读
- * `system_app_widget_inner_radius`（本机 16dp→clamp 12），两套圆角不一致、看着别扭。
- * 现在统一读 inner_radius、统一 clamp 到 [WidgetRadiusMin, WidgetRadiusMax] = 4~8dp：
- * 本机落到 8dp（外框 24→8、课块 12→8，整体再缩小一档），外框内框一个圆角。
- * ColorOS 对第三方挂件不套官方那套系统裁剪，外框得自己画（同源值不会出现双重边缘）。
- * 读失败（ROM 没这个 dimen 或为 0）退回下限 4dp。
+ * 2026-12-18 用户要求「桌面组件也要用大圆角」。此前统一读系统的
+ * `system_app_widget_inner_radius` 再 clamp 到 4~8dp（本机落 8dp），内外一个值；
+ * 现在**外框对齐 App 设置卡同一档 20dp**，课块降一档 12dp。
+ *
+ * 为什么课块不能同值：块高只有 40~56dp，20dp 半径在 40dp 高的块上就是药丸，
+ * 三层（外框 / 块 / 色带）会读成一堆圆球。12dp 在块高里仍是「圆润的矩形」。
+ *
+ * 为什么不继续读系统值：各 ROM 的 inner_radius 从 12 到 16dp 不等，
+ * 挂件圆角会随机器变；用户要的是和 App 一致的大圆角观感，固定值才稳定。
+ * ColorOS 不替第三方挂件裁剪，外框仍是自己画 `.cornerRadius()`。
+ *
+ * 外框 20dp 与 `CardPadding` 10dp 不冲突：内容区角点距外框角 10√2≈14dp，
+ * 圆弧内切余量约 6dp，不会被圆角切到。
  */
-private val WidgetRadiusMin = 4.dp
-private val WidgetRadiusMax = 8.dp
-
-@Composable
-private fun widgetRadius(): Dp {
-    val context = LocalContext.current
-    val px = runCatching {
-        context.resources.getDimensionPixelSize(android.R.dimen.system_app_widget_inner_radius)
-    }.getOrDefault(0)
-    // getDimensionPixelSize 返回 px，除 density 换回 dp。
-    return (px / context.resources.displayMetrics.density).dp.coerceIn(WidgetRadiusMin, WidgetRadiusMax)
-}
+private val WidgetOuterRadius = 20.dp
+private val WidgetBlockRadius = 12.dp
 
 /** 色带自身圆角：比卡片小一档，不做抢眼的圆头。 */
 private val BarRadius = 2.dp
@@ -185,12 +181,12 @@ private fun gridFor(size: DpSize): GridMetrics {
 private fun TodayWidgetContent(state: WidgetState) {
     val palette = WidgetPalette.of()
     val size: DpSize = LocalSize.current
-    val outerRadius = widgetRadius()
+    val outerRadius = WidgetOuterRadius
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
             .background(palette.surface)
-            // 外框圆角和课块圆角用同一个值 widgetRadius()（本机 8dp），内外统一。
+            // 外框圆角 20dp（与 App 设置卡同档），课块 12dp 见 WidgetBlockRadius。
             // 自己画：ColorOS 对第三方挂件不套官方那套系统裁剪，指靠它就成了方角。
             //
             // 挂件本身不可交互，点一下进 App 是它唯一能做的事。
@@ -260,7 +256,7 @@ private fun CourseBlock(
     val fill = palette.blockFills[slot.toneIndex % palette.blockFills.size]
     val bar = palette.blockBars[slot.toneIndex % palette.blockBars.size]
     val emphasized = status != null
-    val radius = widgetRadius()
+    val radius = WidgetBlockRadius
     val label = buildString {
         if (status != null) append(status).append(' ')
         append(slot.name).append(' ').append(slot.timeLabel)

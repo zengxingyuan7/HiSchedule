@@ -4,7 +4,7 @@ import com.hischedule.app.domain.Semester
 import java.time.LocalDate
 
 /**
- * 两个导课页（原生 / 网页）共用的「最多往前扫几个学年」上限。
+ * 导课流程共用的「最多往前扫几个学年」上限。
  *
  * 放在这里而不是各页一份，是因为上限直接决定面板上「继续向前查找更早的学期」出不出现
  * （`canScanMore = 年数 < 上限`）：两份常量一旦不一致，同一个账号走两条登录路径就会
@@ -20,7 +20,7 @@ internal const val MAX_SCAN_YEARS = 5
  *
  * 关键在于：这两个值**不依赖页面上当前选中的是哪一学期**——同一个接口
  * （`xskbcxMobile_cxXsKb.html`）换两个参数就能取到任意学期的课表。
- * 「一键同步多个学期」就是建立在这上面（见 [JwTermSync]）。
+ * 「一键同步多个学期」就是建立在这上面（见 [JwNativeSync]）。
  */
 data class JwTerm(val xnm: String, val xqm: String) {
 
@@ -48,7 +48,7 @@ data class JwTerm(val xnm: String, val xqm: String) {
 
     /**
      * 转成 App 内部的学期。开学日这里**留空**（null = 未知）：课表接口不给日期，
-     * 真实开学日只由校历提供（见 JwTermSync.Bundle.weekOne）。
+     * 真实开学日只由校历提供（见 JwNativeSync.Bundle.weekOne）。
      */
     fun toSemester(): Semester? = JwParser.mobileSemester(xnm, xqm)
 

@@ -1,14 +1,17 @@
 package com.hischedule.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -20,8 +23,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,26 +40,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.theme.Accent
-import com.hischedule.app.ui.theme.InteractionPale
+import com.hischedule.app.ui.theme.MenuHighlight
 import com.hischedule.app.ui.theme.MenuOverlayFill
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
+import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.catalog.utils.DampedDragAnimation
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
@@ -89,9 +100,8 @@ private const val SHADOW_OFFSET = 4f
 private const val SHADOW_ALPHA = 0.12f
 
 /**
- * Popup 是独立窗口、尺寸贴合内容，阴影向菜单外扩散时会被窗口边界裁成硬边。
- * 内容外留一圈透明绘制空间把阴影接住，再把 Popup 的 offset 反向补偿，
- * 菜单的视觉位置不变。32dp 足够覆盖 24dp 半径 + 4dp 偏移的可见扩散。
+ * 菜单玻璃本体外留一圈透明绘制空间，把向外的投影接住（阴影画在玻璃盒外，
+ * 不会被菜单本体裁成硬边）。32dp 足够覆盖 24dp 半径 + 4dp 偏移的可见扩散。
  */
 private val POPUP_SHADOW_SPACE = 32.dp
 
@@ -126,12 +136,52 @@ private const val FADE_OUT_MS = 100
 private const val PILL_PRESSED_SCALE = 1.06f
 
 /**
+ * 弹出菜单宿主：菜单必须画在 AppRoot 的录制层**外面**，才能把页面内容当 backdrop
+ * 真采样（vibrancy + blur + lens 才有效果）。页面只登记「在哪展开、开什么项」，
+ * 由 [PopupMenuOverlay] 统一画；不再用独立 Popup 窗口——跨窗口拿不到页面图层，
+ * 只能 `emptyBackdrop`，模糊 / 折射空转，只剩一层 0.97 实底。
+ */
+@Stable
+class PopupMenuHost {
+
+    internal var entry by mutableStateOf<Entry?>(null)
+        private set
+
+    internal fun show(entry: Entry) {
+        this.entry = entry
+    }
+
+    internal fun dismiss(token: Any? = null) {
+        if (token == null || entry?.token === token) entry = null
+    }
+
+    internal class Entry(
+        val token: Any,
+        val anchorBounds: Rect,
+        val items: List<PopupMenuItem>,
+        val width: Dp,
+        val offsetX: Dp,
+        val offsetY: Dp,
+        val expandUp: Boolean,
+        val rowHeight: Dp,
+        val onDismiss: () -> Unit,
+    )
+}
+
+/** 没有宿主时（预览）取到 null，调用点直接不展开。 */
+val LocalPopupMenuHost = compositionLocalOf<PopupMenuHost?> { null }
+
+/**
  * 通用弹出菜单：液态玻璃圆角浮层 + 从触发点缩放扩散的进出动画 + 拖动跟随的高亮胶囊。
  *
- * 材质配方来自仓库 demo 的 DialogContent：vibrancy + blur(16dp) + lens(24dp, 48dp)
- * + Highlight.Plain + #FAFAFA@0.5。backdrop 由 LocalGlassBackdrop 提供。
+ * **本函数只登记参数**，真正的面板由 AppRoot 在录制层外的 [PopupMenuOverlay] 画，
+ * 所以用的是页面那份 `glassBackdrop`（真采样）。材质配方仍对齐官方 DialogContent
+ * （vibrancy + blur(16dp) + lens(24dp, 48dp, depthEffect = true) + Highlight.Plain），
+ * 但表面色 [MenuOverlayFill] 已基本不透明（0.98 / 0.96）：菜单底下就是彩色课表格，
+ * 透出来既花又虚（用户 2026-12-18 明确否掉）。采样留着只为边缘高光和那 2% 的极轻色散，
+ * **不要为了「更像玻璃」把 alpha 调回去**。
  *
- * - 动画：从右上角（触发按钮处）缩放 0→1 + 淡入，退出反向收拢。
+ * - 动画：从锚点右上角（向上展开时右下角）缩放 0→1 + 淡入，退出反向收拢。
  *   缩放走仓库那一档低刚度弹簧（见 GROW_X_SPEC），落定前会过冲几个百分点，
  *   横竖阻尼略有差异，于是落定时「弹」一下而不是硬停。
  *   阴影固定为展开态的浓度，靠这一层的缩放跟着放大——「展开时阴影变深」由缩放完成，
@@ -139,12 +189,12 @@ private const val PILL_PRESSED_SCALE = 1.06f
  * - 长按拖动：形变只发生在整块面板上（`InteractiveHighlight` 的 spring(0.5, 300) 驱动，
  *   公式见 `applyLiquidPress`）——位移压到约 1/3、拉伸基准提到 10dp，让面板成为主角；
  *   高亮胶囊只由 DampedDragAnimation 在行间滑行，不再挤扁拉长，避免整块一起晃。
- * - 关闭：点外部或点条目都先播收起动画，动画真正收敛到 0 才移除 Popup 并执行动作。
+ * - 关闭：点外部或点条目都先播收起动画，动画真正收敛到 0 才通知收起并执行动作。
  * - 触摸反馈：按下/拖动由列表容器统一处理，高亮胶囊用弹簧在行间滑行，
  *   跟得上一根手指快速划过；每行不再各自 clickable，避免「涟漪 + 背景色」双反馈闪两下。
  *
- * @param offsetY Popup 相对锚点向下的偏移（一般 = 触发按钮高度 40dp + 间隙）。
- * @param offsetX Popup 相对锚点的水平偏移，负值向左（默认 0，贴锚点右边缘）。
+ * @param offsetY 相对锚点向下的偏移（一般 = 触发按钮高度 + 间隙）。
+ * @param offsetX 相对锚点的水平偏移，负值向左（默认 0，贴锚点右边缘）。
  */
 @Composable
 fun AnimatedPopupMenu(
@@ -154,12 +204,88 @@ fun AnimatedPopupMenu(
     offsetY: Dp = 44.dp,
     offsetX: Dp = 0.dp,
     // 展开方向：顶栏那种「按钮在上、菜单往下」用默认值；
-    // dock 右侧的「+」在菜单下方，要翻成「底边贴按钮上沿、往上长」。
+    // 触发按钮在下方时翻成「底边贴按钮上沿、往上长」。
     expandUp: Boolean = false,
     // 行高可调：课表那种「图标 + 四字」的行用 38dp 正合适，
     // 只有两个「三字 + 勾」的渠道菜单 38dp 显得很扁，可以单独给大一点。
     rowHeight: Dp = POPUP_MENU_ROW_HEIGHT,
 ) {
+    val host = LocalPopupMenuHost.current ?: return
+    val token = remember { Any() }
+    // 0 尺寸占位节点：取父 Box 的边界作锚，和原先 Popup 的 alignment 同口径
+    // （相对触发控件所在的 Box，而不是屏幕或占位节点自己）。
+    var anchorBounds by remember { mutableStateOf<Rect?>(null) }
+    Box(
+        Modifier.onGloballyPositioned { coordinates ->
+            val bounds = coordinates.parentLayoutCoordinates?.boundsInRoot()
+                ?: coordinates.boundsInRoot()
+            if (bounds != anchorBounds) anchorBounds = bounds
+        },
+    )
+    val anchor = anchorBounds
+    if (anchor != null) {
+        SideEffect {
+            host.show(
+                PopupMenuHost.Entry(
+                    token = token,
+                    anchorBounds = anchor,
+                    items = items,
+                    width = width,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    expandUp = expandUp,
+                    rowHeight = rowHeight,
+                    onDismiss = onDismiss,
+                ),
+            )
+        }
+    }
+    DisposableEffect(host, token) {
+        onDispose { host.dismiss(token) }
+    }
+}
+
+/**
+ * 画出宿主里当前那张菜单：全屏点空白收起层 + 按锚点定位的玻璃面板。
+ *
+ * 必须和页面在同一个 Window、且位于录制层之后（与 [GlassSheetOverlay] /
+ * [AppDialogOverlay] 同层）：这样 [backdrop] 才是真实页面内容。
+ */
+@Composable
+fun PopupMenuOverlay(
+    host: PopupMenuHost,
+    backdrop: Backdrop,
+    modifier: Modifier = Modifier,
+) {
+    val entry = host.entry ?: return
+    // 覆盖层根坐标实测一次：目前就是 0,0，将来外层加 padding / inset 也自动跟。
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { origin = it.positionInRoot() },
+    ) {
+        key(entry.token) {
+            PopupMenuPanel(
+                entry = entry,
+                backdrop = backdrop,
+                hostOrigin = origin,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PopupMenuPanel(
+    entry: PopupMenuHost.Entry,
+    backdrop: Backdrop,
+    hostOrigin: Offset,
+) {
+    val items = entry.items
+    val width = entry.width
+    val rowHeight = entry.rowHeight
+    val expandUp = entry.expandUp
+
     var shown by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<() -> Unit>({}) }
@@ -208,60 +334,68 @@ fun AnimatedPopupMenu(
         }
     }
     LaunchedEffect(Unit) { shown = true }
-    // 等退出动画真正收敛到 0 再移除 Popup、执行点击动作（切界面等）。
+    // 等退出动画真正收敛到 0 再通知调用点移除菜单、执行点击动作（切界面等）。
     // 用 X 轴判收敛：它阻尼更低、先穿过 0；此时面板已缩到 1% 以下，肉眼不可见。
     LaunchedEffect(closing) {
         if (closing) {
             snapshotFlow { growX }.first { it <= 0.002f }
-            onDismiss()
+            entry.onDismiss()
             pendingAction()
         }
     }
+    // 菜单开着时返回键先收菜单（替代 Popup focusable 的 onDismissRequest）。
+    BackHandler { requestClose({}) }
 
-    Popup(
-        // 按钮在上方时：菜单从按钮下沿往下长，锚点右上角；
-        // 按钮在下方时（dock 的「+」）：菜单底边贴按钮上沿往上长，锚点右下角。
-        alignment = if (expandUp) Alignment.BottomEnd else Alignment.TopEnd,
-        offset = IntOffset(
-            // 内容外多留了一圈 POPUP_SHADOW_SPACE 给阴影：盒子整体变大且向右下扩，
-            // 这里把 offset 反向补偿，菜单的视觉位置和包围盒与改动前一致。
-            // 向上展开时留白在上方，补偿方向跟着翻。
-            with(LocalDensity.current) { (offsetX + POPUP_SHADOW_SPACE).roundToPx() },
-            with(LocalDensity.current) {
-                val space = POPUP_SHADOW_SPACE.roundToPx()
-                if (expandUp) space - offsetY.roundToPx() else offsetY.roundToPx() - space
-            },
-        ),
-        onDismissRequest = { requestClose({}) },
-        properties = PopupProperties(focusable = true),
-    ) {
-        val menuFill = MenuOverlayFill
-        // 阴影 lambda 用 remember 钉住引用：equals 比的是 lambda 身份，
-        // 每帧新建一个就等于每帧通知 ShadowNode 重录阴影。固定之后整段动画只录一次。
-        val shadow: () -> Shadow = remember {
-            {
-                Shadow(
-                    radius = SHADOW_RADIUS.dp,
-                    offset = DpOffset(0.dp, SHADOW_OFFSET.dp),
-                    color = Color.Black.copy(alpha = SHADOW_ALPHA),
-                )
-            }
+    val density = LocalDensity.current
+    val menuWidthPx = with(density) { width.toPx() }
+    val rowHeightPx = with(density) { rowHeight.toPx() }
+    // 面板高度 = 每行固定高 × 行数 + 列表上下各 6dp（PopupMenuList 的 Column padding）。
+    val menuHeightPx = rowHeightPx * items.size + with(density) { 12.dp.toPx() }
+    val offsetXPx = with(density) { entry.offsetX.toPx() }
+    val offsetYPx = with(density) { entry.offsetY.toPx() }
+    val spacePx = with(density) { POPUP_SHADOW_SPACE.toPx() }
+
+    val anchorTop = entry.anchorBounds.top - hostOrigin.y
+    val anchorRight = entry.anchorBounds.right - hostOrigin.x
+    val anchorBottom = entry.anchorBounds.bottom - hostOrigin.y
+    // 和原 Popup 的 TopEnd / BottomEnd + offset 等价：菜单右缘贴锚点右缘 + offsetX；
+    // 向下时顶缘在锚点顶 + offsetY，向上时底缘在锚点底 - offsetY。
+    val menuLeft = anchorRight + offsetXPx - menuWidthPx
+    val menuTop = if (expandUp) anchorBottom - offsetYPx - menuHeightPx else anchorTop + offsetYPx
+    val outerLeft = menuLeft - spacePx
+    val outerTop = menuTop - spacePx
+
+    val menuFill = MenuOverlayFill
+    // 阴影 lambda 用 remember 钉住引用：equals 比的是 lambda 身份，
+    // 每帧新建一个就等于每帧通知 ShadowNode 重录阴影。固定之后整段动画只录一次。
+    val shadow: () -> Shadow = remember {
+        {
+            Shadow(
+                radius = SHADOW_RADIUS.dp,
+                offset = DpOffset(0.dp, SHADOW_OFFSET.dp),
+                color = Color.Black.copy(alpha = SHADOW_ALPHA),
+            )
         }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // 模态层：菜单开着时点空白任意处只收起菜单（替代 Popup 独立窗口的 onDismissRequest）。
         Box(
-            // 透明留白：让阴影有地方画，不被 Popup 窗口裁成硬边。
-            // pointerInput 要放在 padding 之前，才能覆盖到留白那一圈；
-            // 点留白等同于点菜单外部，直接收起。菜单行自己会先消费点击，
-            // 这里的 requestClose 因 closing 守卫不会重复执行。
-            modifier = Modifier
-                .pointerInput(Unit) {
+            Modifier
+                .fillMaxSize()
+                .pointerInput(entry.token) {
                     detectTapGestures { requestClose({}) }
-                }
+                },
+        )
+        Box(
+            Modifier
+                .offset { IntOffset(outerLeft.roundToInt(), outerTop.roundToInt()) }
                 .padding(POPUP_SHADOW_SPACE),
         ) {
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        // 从触发按钮那个角「一个点展开」：锚点钉在右上角。
+                        // 从触发按钮那个角「一个点展开」：锚点钉在右上角（向上展开时右下角）。
                         // 两个轴各走一条弹簧，落定时有极轻的横竖不同步（弹一下）；
                         // 下限夹在 0.02，避免过冲穿到负值把面板翻面。
                         // 按压形变不在这里——那层交给 drawBackdrop 的 layerBlock，
@@ -272,10 +406,8 @@ fun AnimatedPopupMenu(
                         transformOrigin = if (expandUp) TransformOrigin(1f, 1f) else TransformOrigin(1f, 0f)
                     }
                     .drawBackdrop(
-                        // Popup 是独立窗口，不能复用主窗口的 LayerBackdrop：跨窗口 drawLayer 会让
-                        // RenderThread native 崩溃、应用被系统踢回桌面。菜单用空 backdrop，
-                        // 只保留高光 + 半透明表面色，vibrancy/blur/lens 作用为空内容，不产生折射。
-                        backdrop = com.kyant.backdrop.backdrops.emptyBackdrop(),
+                        // 与页面共用 AppRoot 的 glassBackdrop：真采样 + vibrancy + blur + lens。
+                        backdrop = backdrop,
                         shape = { RoundedRectangle(22.dp) },
                         shadow = shadow,
                         // 面板形变只来自拖动方向：位移压到约 1/3（留一点跟手感，但不"被拖着走"），
@@ -317,7 +449,10 @@ fun AnimatedPopupMenu(
                         },
                         highlight = { Highlight.Plain },
                         onDrawSurface = { drawRect(menuFill) },
-                    ),
+                    )
+                    // 面板自己吃掉边缘 / 空白点击：否则点到圆角外或列表上下 6dp padding 上
+                    // 会穿透到后面的全屏收起层，菜单当场关掉（同 GlassSheetCard 的遮罩坑）。
+                    .clickable(interactionSource = null, indication = null) {},
             ) {
                 PopupMenuList(
                     items = items,
@@ -373,6 +508,8 @@ private fun PopupMenuList(
 
     Box(Modifier.width(width)) {
         // 高亮胶囊画在行背后：行本身不再各铺一层底色，改由这一颗胶囊在行间滑。
+        // 颜色必须走 MenuHighlight（半透明暗化 / 提亮），不能拿标签用的 InteractionPale：
+        // 那是不透明实灰，压在 60% 的玻璃上等于贴一块灰塑料，blur / lens 的色散全被盖掉。
         // 位置 = DampedDragAnimation.value × 行高，和 dock 的
         // `translationX = value * tabWidth` 是同一个式子，只是换成纵轴。
         Box(
@@ -389,7 +526,7 @@ private fun PopupMenuList(
                     alpha = pillAlpha
                 }
                 .clip(RoundedCornerShape(50))
-                .background(InteractionPale),
+                .background(MenuHighlight),
         )
         Column(
             modifier = Modifier

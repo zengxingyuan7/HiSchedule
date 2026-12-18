@@ -23,7 +23,7 @@ import com.hischedule.app.ui.theme.LocalAppColors
  * 以前「箭头」散在五处各写各的：设置行和表单行 30dp、添加课程的下拉 24dp、
  * 课表周次用的是实心三角 22dp、教务导入的返回还是带尾巴的完整箭头。
  * 同一个意思（可以过去 / 可以展开）长成四种样子，放一起就知道不是一套。
- * 现在只有这一个入口、一套几何 —— 几何直接取 [AppIcons] 里的 Tabler `chevron-*`。
+ * 现在只有这一个入口、一套几何 —— 几何直接取 [AppIcons] 里的 Lucide `chevron-*`。
  *
  * 例外只有一个：顶栏的**返回键**是带杆的 [AppIcons.ArrowLeft]（用户指定），
  * 不走本组件，也不跟行尾折角一起变细 —— 它是主操作图标，用 [ChevronStyle.GlyphSize]
@@ -42,7 +42,7 @@ object ChevronStyle {
     /**
      * 行尾折角的绘制尺寸：20dp。
      *
-     * 折角只是提示符号，不该和正文抢重量。24dp 下 Tabler 折角约 12dp 高、
+     * 折角只是提示符号，不该和正文抢重量。24dp 下 Lucide 折角约 12dp 高、
      * 描边占高度 1/6；收到 20dp 后约 10dp 高，再叠加 [AppIcons] 里单独的
      * 1.5dp 线宽，笔画占比降到 1/8，和 14sp 正文、发丝分割线摆一起才协调。
      *

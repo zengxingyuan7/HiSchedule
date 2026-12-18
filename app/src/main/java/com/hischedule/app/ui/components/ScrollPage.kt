@@ -38,10 +38,10 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.ui.theme.AppBackground
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.hischedule.app.ui.theme.AppBackground
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import kotlinx.coroutines.delay
@@ -70,8 +70,8 @@ import kotlinx.coroutines.flow.collectLatest
  *        底栏是浮层，内容底部留白要自己把底栏高度算进去。
  * @param spacing 相邻两块内容之间的固定间距，等价于 `Arrangement.spacedBy`。
  * @param bottomBar 钉在屏幕底部的行动区（如 [GlassDockSlot] 包一颗 [GlassDock]），浮在内容之上。
- * @param topBlur 顶栏模糊带开关：默认 true，滚起来时把滑到状态栏 / 顶栏下的内容糊开。
- *        传 false 表示这页只要自然上翻、不要顶部模糊（今日页、我的页用）。
+ * @param topBlur 顶栏模糊带开关：默认 true，滚起来时把滑到状态栏 / 顶栏下的内容糊开；
+ *        传 false 表示这页只要自然上翻、不要顶部模糊。
  * @param scrollState 这一页的滚动状态。默认在内部新建，只有「顶栏要读滚动位置」的页面
  *        才需要从外面传进来（例如顶栏要跟着滚动位置变色，见 [PageTopScrim]）。
  */
@@ -98,36 +98,50 @@ fun ScrollPage(
 
     // 录制层里必须垫一层不透明底色：页面底色是 AppRoot / SubPage 画的，不在录制范围里，
     // 只录内容的话糊出来是一层「透明底的虚影」，叠在清晰原文上几乎看不出来。
-    val pageSurface = AppBackground
+    // 垫的就是页面底色本身（AppBackground 纯色），和 AppRoot / SubPage 同源，
+    // 滚动时模糊带里的底色才和静止时严丝合缝（不再铺环境柔光）。
+    val pageBackground = AppBackground
     val topBlurBackdrop = rememberLayerBackdrop {
-        drawRect(pageSurface)
+        drawRect(pageBackground)
         drawContent()
     }
-    // 这层录制每帧都要把整页内容多画一遍，只在真的滚动时才挂上：
-    // 滚起来立刻挂，回顶后延迟 220ms 再摘——等模糊带 140ms 的淡出走完。
-    var blurAttached by remember { mutableStateOf(false) }
+    // 顶部模糊带是否出现：滚离顶部立刻出，回顶后延迟 220ms 再收——等模糊带 140ms 的淡出走完。
+    // 它现在**只管模糊带的显隐**，不再顺带决定录制层挂不挂（见下面的 [backdropMounted]）。
+    var topBlurVisible by remember { mutableStateOf(false) }
     LaunchedEffect(scrollState, topBlur) {
         if (!topBlur) {
-            blurAttached = false
+            topBlurVisible = false
             return@LaunchedEffect
         }
         snapshotFlow { scrollState.value > 0 }
             .collectLatest { scrolled ->
                 if (scrolled) {
-                    blurAttached = true
+                    topBlurVisible = true
                 } else {
                     delay(220)
-                    blurAttached = false
+                    topBlurVisible = false
                 }
             }
     }
+
+    // 录制层（= 玻璃按钮的采样源）和上面的模糊带分开管：只要这页有玻璃控件
+    // （顶栏圆钮 / 动作胶囊 / 贴底胶囊），录制层就一直挂着。
+    //
+    // 原来它跟着「有没有滚动」走，滚动时挂、回顶 220ms 后摘。对顶部模糊带没问题，
+    // 但对玻璃按钮是错的：摘掉之后采样源变 null，按钮立刻从「0.45 薄白 + 8dp 真模糊」
+    // 掉回「0.72 厚白 + 空采样」，两个状态是两套材质，回顶时会看到一次材质硬切
+    // （2026-12-18 用户反馈：课程详情页的「删除课程」拉到顶部变透、下拉时是模糊的）。
+    //
+    // 代价可控：静止时内容不变，LayerBackdrop 只留一份缓存帧，不会逐帧重录。
+    val backdropMounted = topBar != null || bottomBar != null
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (blurAttached) Modifier.layerBackdrop(topBlurBackdrop) else Modifier,
+                    // 页面有玻璃控件就常挂：玻璃按钮的材质不能随滚动状态换档。
+                    if (backdropMounted) Modifier.layerBackdrop(topBlurBackdrop) else Modifier,
                 ),
         ) {
             Column(
@@ -154,7 +168,8 @@ fun ScrollPage(
         }
 
         // 先糊、再画顶栏：顶栏文字和按钮必须压在模糊带上面，才始终是清楚的。
-        if (blurAttached) {
+        // 模糊带仍只跟着滚动状态出现（[topBlurVisible]），和录制层是否挂着无关。
+        if (topBlurVisible) {
             PageTopBlur(
                 backdrop = topBlurBackdrop,
                 scrollState = scrollState,
@@ -163,9 +178,9 @@ fun ScrollPage(
             )
         }
         // 顶栏 / 底栏里的玻璃按钮真采样「滚动区」这一层：它们在录制层外面（是兄弟节点），
-        // 采自己不会形成自引用。只在这一层真的录着的时候下发——没滚起来时它是空的，
-        // 采了也画不出东西，不如退回空采样（那种情况下顶栏背后本来也只有页面底色）。
-        val glassSource = if (blurAttached) topBlurBackdrop else null
+        // 采自己不会形成自引用。只要录制层挂着就一直下发——
+        // 别再跟着滚动状态开关，否则回顶那一刻按钮的材质会换档（见 [backdropMounted]）。
+        val glassSource = if (backdropMounted) topBlurBackdrop else null
         if (topBar != null) {
             CompositionLocalProvider(LocalGlassSamplingBackdrop provides glassSource) {
                 Box(modifier = Modifier.align(Alignment.TopCenter)) { topBar() }

@@ -11,8 +11,8 @@ import org.json.JSONObject
  * 一次完整扫描（含自动往前扩年）要十几秒。每次进导课页都让用户对着「正在获取学期列表…」
  * 等十几秒是不能接受的，而且中途页面一跳转（CAS 302、教务自己的跳转）就会白等一场。
  *
- * 所以：进来先用上次的结果把面板弹出来，用户立刻能勾、能导入；页面在下面慢慢加载，
- * 加载完再静默刷新一遍，把新数据补上（见 ImportScreen 的 `startSync(refresh = true)`）。
+ * 门数和学期名都取上次的结果，在下次扫描完成前先顶住面板；扫描完成后再写最新的一份
+ * （见 JwImportFlow 的 `scanTerms`）。
  *
  * 只缓存「哪个学期有课」和门数，不缓存课表本身 —— 课表照旧在导入时现取，
  * 免得用户勾了旧数据却不知道。
@@ -27,7 +27,7 @@ object JwTermCache {
     /** 缓存内容的「保鲜期」：过了就当作没有，免得学期都过完了还在推旧列表。 */
     private const val FRESH_MS = 12 * 60 * 60 * 1000L
 
-    data class Entry(val found: List<JwTermSync.Found>, val years: Int, val at: Long) {
+    data class Entry(val found: List<JwNativeSync.Found>, val years: Int, val at: Long) {
         val fresh: Boolean get() = System.currentTimeMillis() - at < FRESH_MS
     }
 
@@ -41,7 +41,7 @@ object JwTermCache {
                 val xnm = item.optString("xnm")
                 val xqm = item.optString("xqm")
                 if (xnm.isBlank() || xqm.isBlank()) continue
-                add(JwTermSync.Found(JwTerm(xnm, xqm), item.optInt("count", 0)))
+                add(JwNativeSync.Found(JwTerm(xnm, xqm), item.optInt("count", 0)))
             }
         }
         if (found.isEmpty()) return null
@@ -52,7 +52,7 @@ object JwTermCache {
         )
     }
 
-    fun save(context: Context, found: List<JwTermSync.Found>, years: Int) {
+    fun save(context: Context, found: List<JwNativeSync.Found>, years: Int) {
         if (found.isEmpty()) return
         val array = JSONArray()
         found.forEach {

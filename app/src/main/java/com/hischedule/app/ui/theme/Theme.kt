@@ -50,13 +50,13 @@ private fun colorScheme(colors: AppColors, dark: Boolean): ColorScheme = if (dar
         outline = colors.outline,
         outlineVariant = colors.divider,
 
-        error = Color(0xFFF2B8B5),
-        onError = Color(0xFF410E0B),
-        errorContainer = Color(0xFF4A1D1A),
-        onErrorContainer = Color(0xFFFFDAD4),
+        error = colors.dangerInk,
+        onError = Color.White,
+        errorContainer = Color(0xFF3B1512),
+        onErrorContainer = Color(0xFFFFDAD6),
 
-        inverseSurface = Color(0xFFECEEF1),
-        inverseOnSurface = Color(0xFF111317),
+        inverseSurface = colors.ink,
+        inverseOnSurface = colors.onInk,
         inversePrimary = colors.accent,
         scrim = colors.scrim,
     )
@@ -94,14 +94,14 @@ private fun colorScheme(colors: AppColors, dark: Boolean): ColorScheme = if (dar
         outline = colors.outline,
         outlineVariant = colors.divider,
 
-        error = Color(0xFFB3261E),
+        error = colors.dangerInk,
         onError = Color.White,
-        errorContainer = Color(0xFFF9DEDC),
-        onErrorContainer = Color(0xFF410E0B),
+        errorContainer = Color(0xFFFFE5E3),
+        onErrorContainer = Color(0xFF7A0F0A),
 
-        inverseSurface = Color(0xFF2B3036),
-        inverseOnSurface = Color(0xFFF2F4F7),
-        inversePrimary = Color(0xFF9FA4AC),
+        inverseSurface = colors.ink,
+        inverseOnSurface = colors.onInk,
+        inversePrimary = colors.accent,
         scrim = colors.scrim,
     )
 }
@@ -161,6 +161,7 @@ fun HiScheduleTheme(
     CompositionLocalProvider(
         LocalAppColors provides colors,
         LocalDarkTheme provides dark,
+        LocalWelcomeColors provides if (dark) DarkWelcomeColors else LightWelcomeColors,
     ) {
         MaterialTheme(
             colorScheme = if (dark) DarkColorScheme else LightColorScheme,

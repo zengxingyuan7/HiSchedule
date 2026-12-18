@@ -20,18 +20,15 @@ import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.filterEmptyRoomsByCampus
-import com.hischedule.app.domain.ScheduleJsonException
-import com.hischedule.app.domain.parseScheduleJson
 import com.hischedule.app.domain.parseBackup
 import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.activeSemesterFor
-import com.hischedule.app.domain.scheduleToJson
 import com.hischedule.app.domain.semesterCoveringToday
 import com.hischedule.app.scraper.JwEmptyRoomSync
 import com.hischedule.app.scraper.JwExamGradeSync
 import com.hischedule.app.scraper.JwSessionExpiredException
 import com.hischedule.app.scraper.JwTerm
-import com.hischedule.app.scraper.JwTermSync
+import com.hischedule.app.scraper.JwNativeSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,19 +77,30 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         private set
 
     init {
-        // 首次打开什么都不建：没有学期就停在空态，由用户自己导课或新建课表。
-        //
-        // 以前这里会按当前日期推断学年、用 9/1 或 3/1 占位建一个学期并切过去。
-        // 后果是首屏有一张「像真的」的空课表：周次是猜的、和教务差几周，而用户
-        // 完全看不出来哪来的，也分不清「还没导入」和「导入失败」。
+        // 首次打开自动建一张默认课表：按当前日期推断学年学期（见 [inferDefaultSemester]），
+        // 开学日先按 9/1 或 3/1 占位，建完直接设为当前——跳过欢迎页也能马上看到表、添课。
+        // 只建这一次（落盘标记 [UserSettings.defaultSemesterCreated]）：之后用户自己把课表
+        // 删光了就停在空态，不再替他重建；已有课表的用户（升级 / 恢复备份）只补写标记。
+        // 导课进来时按 [sameTerm] 认领这张，把占位开学日换成校历里的真值，不会多出一张。
         viewModelScope.launch {
             try {
                 val list = repo.semesters.first()
+                val userSettings = repo.userSettings.first()
                 // 旧版把「正在看」和「当前」分开存，先迁移成一个「当前」，再恢复它。
                 // 迁移在设置流首次发射之前完成，界面不会先画一张再跳过去。
                 val migrated = repo.migrateSelection(list.map { it.id }.toSet())
-                val saved = migrated ?: repo.userSettings.first().selectedSemesterId
-                val valid = saved?.takeIf { id -> list.any { it.id == id } }
+                val saved = migrated ?: userSettings.selectedSemesterId
+                var valid = saved?.takeIf { id -> list.any { it.id == id } }
+                if (!userSettings.defaultSemesterCreated) {
+                    if (list.isEmpty()) {
+                        val (name, startDate) = inferDefaultSemester(LocalDate.now())
+                        val id = "$startDate-$name"
+                        repo.ensureSemester(Semester(id, name, startDate))
+                        repo.setSelectedSemester(id)
+                        valid = id
+                    }
+                    repo.setDefaultSemesterCreated()
+                }
                 if (saved != null && valid == null) {
                     // 那张已经被删了：清掉记录，停在空态等用户重新选。
                     repo.setSelectedSemester(null)
@@ -141,8 +149,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 用户选中的「当前课表」id：课表页、「我的」页、加课都按它走，没有别的口径。
      *
      * 只存在内存里的这一份负责让「点一下立刻换」，同时落盘（`current_semester_id`），
-     * 退出软件再打开还是这张。null 表示还没选过、或者把选中的那张删了——这时页面停在
-     * 空态，等用户自己选一张，不替他按日期猜一张。
+     * 退出软件再打开还是这张。null 表示一张课表都没有（首次打开建的默认课表已被删光，
+     * 或恢复的空备份）——这时页面停在空态，等用户自己建一张，不再替他按日期猜。
      */
     private val selectedSemesterId = MutableStateFlow<String?>(null)
 
@@ -305,7 +313,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      *
      * 和单学期 [importFromJw] 的区别只有两处：
      * 1. 每个学期各写各的，互不覆盖（同名学期仍然只覆盖它自己）；
-     * 2. 开学日以**校历**为准（[JwTermSync.Bundle.weekOne]），拿不到就留空（未知），
+     * 2. 开学日以**校历**为准（[JwNativeSync.Bundle.weekOne]），拿不到就留空（未知），
      *    不再拿「9 月 1 日 / 次年 2 月 1 日」的占位值顶上。
      *
      * 导入完切到其中「今天正在上」的那张；都不在今天范围内就切到最后导入的一张。
@@ -314,7 +322,12 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 2025-2026 第 2 学期第 1 周是 2026-03-02，占位值整整差一个月，历史学期的
      * 「第 X 周」会全部错位。校历给的是第 1 周周一，直接采信。
      */
-    fun importFromJwBatch(items: List<JwTermSync.Bundle>, onDone: (Boolean) -> Unit) {
+    fun importFromJwBatch(
+        items: List<JwNativeSync.Bundle>,
+        /** true = 「立刻刷新当前学期」：不切换选中的课表，提示写成「已刷新当前课表…」。 */
+        refreshed: Boolean = false,
+        onDone: (Boolean) -> Unit,
+    ) {
         if (items.isEmpty()) {
             onDone(false)
             return
@@ -352,14 +365,17 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     targets += target
                 }
                 // 批量导入落完，切到其中「今天正在上」的那张；都不在今天范围内就切到最后导入的一张。
-                targets.let { list ->
-                    (list.semesterCoveringToday() ?: list.lastOrNull())?.let {
-                        selectSemester(it.id)
+                // 立刻刷新固定落在用户当前那张课表上，不该把选中态挪去别的学期。
+                if (!refreshed) {
+                    targets.let { list ->
+                        (list.semesterCoveringToday() ?: list.lastOrNull())?.let {
+                            selectSemester(it.id)
+                        }
                     }
                 }
                 val warningCount = items.sumOf { it.warnings.size }
                 buildString {
-                    append("${items.size} 个学期")
+                    if (refreshed) append("已刷新当前课表") else append("${items.size} 个学期")
                     append(" · ")
                     append(mergeSummary(added = added, updated = updated, removed = removed) ?: "已是最新")
                     if (warningCount > 0) {
@@ -405,73 +421,6 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             // 它本来也不该出现在这里（导课解析已跳过并给警告）。
             .mapNotNull { WeekExpression.parseExplicit(it.weeksExpr, MAX_SEMESTER_WEEKS)?.maxOrNull() }
             .maxOrNull() ?: 0
-
-    /**
-     * 把**当前课表**连同全部课程序列化成 JSON（分享/导出用）。
-     * 返回 (学期名, JSON 文本)；还没有课表时返回 null，由调用方提示。
-     *
-     * 导的是用户选中的那张：他正看着哪张课表，导出的就是哪张。
-     */
-    suspend fun exportSelectedJson(): Pair<String, String>? {
-        val semester = selectedSemester.value ?: return null
-        val courses = repo.courses(semester.id).first()
-        return semester.name to scheduleToJson(semester, courses)
-    }
-
-    /**
-     * 导入课表 JSON：按学期身份找已有学期（找到就覆盖它的课程），找不到就新建。
-     * 开学日以文件为准（文件里没有就留未知），教学周数取「现有与文件中较大者」，
-     * 再按课程排到的最晚周撑开，避免导入漏课。
-     *
-     * 导入的这张直接设为当前：用户刚导完，想看的就是它。今日页是否换过来另算——
-     * 只有它今天还在学期范围内才按它看今天的课（见 [activeSemesterFor]）。
-     *
-     * 身份判定和教务导入共用 [sameTerm]：教务侧有 `jwTermKey` 时按它认，没有才退回
-     * 规范化的学期名。两条导入通路各写一套规则，同一个学期迟早会在库里变成两条。
-     */
-    fun importScheduleJson(text: String) {
-        viewModelScope.launch {
-            runCatching { parseScheduleJson(text) }
-                .mapCatching { imported ->
-                    val fileSemester = imported.semester
-                    val existing = repo.semesters.first().firstOrNull { sameTerm(it, fileSemester) }
-                    // 新学期的 id 不再拼开学日：文件里可能根本没有这个日期。
-                    val id = existing?.id ?: "${fileSemester.startDate ?: "unknown"}-${fileSemester.name}"
-                    val weeks = maxOf(
-                        existing?.totalWeeks ?: fileSemester.totalWeeks,
-                        fileSemester.totalWeeks,
-                        weeksCovering(imported.courses),
-                    ).coerceIn(1, MAX_SEMESTER_WEEKS)
-                    val target = (existing ?: fileSemester).copy(
-                        id = id,
-                        // 文件里没写开学日时保留库里已有的真日期，别把它清成未知。
-                        startDate = fileSemester.startDate ?: existing?.startDate,
-                        totalWeeks = weeks,
-                    )
-                    repo.ensureSemester(target)
-                    repo.replaceCourses(id, imported.courses.map { it.copy(semesterId = id) })
-                    // 导入的这张设为当前：用户刚导完，想看的就是它。
-                    selectSemester(target.id)
-                    // 按课名去重再数：库里的行是「时段」，12 门课可能排 28 段，
-                    // 直接数行数会报成「已导入 28 门」。
-                    target.name to imported.courses.distinctBy { it.name }.size
-                }
-                .onSuccess { (_, count) ->
-                    MessageCenter.post("已导入 $count 门")
-                }
-                .onFailure { error ->
-                    // 解析层抛的 [ScheduleJsonException] 已经带了一句给用户看的话；
-                    // 其它异常（写库失败等）不把技术消息透出去 —— 用户既看不懂，
-                    // 也不是他能修的，给一句可重试的话就够了。
-                    val reason = if (error is ScheduleJsonException) {
-                        error.message ?: "这不是课表文件"
-                    } else {
-                        "文件没能导入，请再试一次"
-                    }
-                    MessageCenter.post("导入失败：$reason")
-                }
-        }
-    }
 
     /** 页面自产的提示（如导出成功/失败）也走同一个 Snackbar 通道。 */
     fun postMessage(text: String) {
@@ -681,9 +630,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      *
      * （用户看着哪张课表就在哪张里加课；没选课表时页面也不会走到这里。）
      *
-     * 一个学期都没有时**不再自动建**：宁可提示用户先建一张课表，也不要替他猜
-     * 一个学年、猜一个开学日——那种学期看着像真的，周次却是错的，而且用户
-     * 无从判断它从哪来。建学期只发生在用户建课表、导课（有校历）这两个口子。
+     * 一个学期都没有时**不在这里自动建**：只提示用户先建一张课表。自动建只发生在
+     * 首次打开那一次（VM init 的默认课表），其余时候建学期只走用户建课表、导课两个口子。
      */
     private suspend fun resolveTargetSemester(): Semester? {
         val id = selectedSemesterId.value ?: return null
@@ -835,8 +783,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 subScoreAttempted += grade.id
                 if (list.isNotEmpty()) repo.saveGradeSubScores(grade.id, list)
             }.onFailure { error ->
+                // 会话失效由成绩页顶部的行内横条承载，不发 Snackbar；
+                // 展开某条成绩时才会触发这里，页面本来就有缓存，横条正好挂在那儿。
                 if (error is JwSessionExpiredException) {
-                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
+                    _gradesSessionExpired.value = true
                 } else {
                     MessageCenter.post("获取分项成绩失败：${error.message ?: "未知错误"}")
                 }
@@ -849,6 +799,20 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
 
     private val _gradesSyncing = MutableStateFlow(false)
     val gradesSyncing: StateFlow<Boolean> = _gradesSyncing.asStateFlow()
+
+    /**
+     * 考试 / 成绩刷新时会话失效的标记。
+     *
+     * 这两页和空教室不同：刷新失败时**本地缓存还在**，所以不能像空教室那样只在空态里
+     * 给引导——缓存照常显示，页面读这个标记在列表顶部挂一条「登录已过期，去登录」。
+     * 不发全局 Snackbar：那种一闪而过的提示不跟列表走，点过刷新却没变化的困惑消不掉。
+     * 其它失败（网络 / 解析）保持 Snackbar 报具体原因，不写这个标记。
+     */
+    private val _examsSessionExpired = MutableStateFlow(false)
+    val examsSessionExpired: StateFlow<Boolean> = _examsSessionExpired.asStateFlow()
+
+    private val _gradesSessionExpired = MutableStateFlow(false)
+    val gradesSessionExpired: StateFlow<Boolean> = _gradesSessionExpired.asStateFlow()
 
     /**
      * 这次刷新要抓哪些学期。
@@ -899,12 +863,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             _examsSyncing.value = false
             result.onSuccess { list ->
                 repo.replaceExams(list)
+                _examsSessionExpired.value = false
                 MessageCenter.post(if (list.isEmpty()) "没有查到考试安排" else "已更新 ${list.size} 场考试")
             }.onFailure { error ->
-                // 会话失效给一条带「去登录」动作的提示：点了直达教务系统页，回来还会自动补刷。
+                // 会话失效写标记，页面在缓存列表顶部挂「登录已过期，去登录」，不发 Snackbar。
                 // 其它失败（网络、解析）保持纯文字，别让用户为一次抖动重新登录。
                 if (error is JwSessionExpiredException) {
-                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
+                    _examsSessionExpired.value = true
                 } else {
                     MessageCenter.post("获取考试失败：${error.message ?: "未知错误"}")
                 }
@@ -985,11 +950,12 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 // 否则刷新完再展开会一直误报「教务没有给出分项明细」。
                 subScoreAttempted.clear()
                 repo.replaceGrades(list)
+                _gradesSessionExpired.value = false
                 MessageCenter.post(if (list.isEmpty()) "没有查到成绩" else "已更新 ${list.size} 条成绩")
             }.onFailure { error ->
-                // 同考试页：会话失效挂「去登录」，其它失败保持纯文字。
+                // 同考试页：会话失效写标记由页面挂横条，其它失败保持纯文字 Snackbar。
                 if (error is JwSessionExpiredException) {
-                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
+                    _gradesSessionExpired.value = true
                 } else {
                     MessageCenter.post("获取成绩失败：${error.message ?: "未知错误"}")
                 }
@@ -1040,6 +1006,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         val optionsLoading: Boolean = false,
         /** 可显示的错误（会话失效也是这一条，提示里另挂了「去登录」）。 */
         val error: String? = null,
+        /**
+         * 最近一次失败是不是会话失效（没登录 / 过期）。
+         *
+         * 空教室不走全局 Snackbar：会话问题由页面内的登录引导空态承载，避免和引导重复打扰。
+         * 网络 / 解析失败保持 false，页面照旧显示「点刷新重试」，不把人赶去登录页。
+         */
+        val sessionExpired: Boolean = false,
     )
 
     private val _emptyRoomState = MutableStateFlow(EmptyRoomState())
@@ -1096,17 +1069,18 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // 会话失效要和成绩 / 考试页一样挂「去登录」：这页没有登录入口，
-                // 只写一句「没读到校区」的话，用户不知道该去哪儿补票。
-                if (e is JwSessionExpiredException) {
-                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
-                }
+                // 会话失效由页面内的登录引导空态承载，不再发全局 Snackbar——
+                // 空态里已经有「去登录」入口，进页面再弹一条是重复打扰。
+                _emptyRoomState.value = _emptyRoomState.value.copy(
+                    sessionExpired = e is JwSessionExpiredException,
+                )
                 null
             }
             if (options != null) {
                 _emptyRoomState.value = _emptyRoomState.value.copy(
                     campuses = options.campuses,
                     optionsLoading = false,
+                    sessionExpired = false,
                 )
             } else {
                 _emptyRoomState.value = _emptyRoomState.value.copy(optionsLoading = false)
@@ -1192,10 +1166,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     throw e
                 } catch (e: Exception) {
                     if (isCurrent) {
-                        if (e is JwSessionExpiredException) {
-                            MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
-                        }
-                        _emptyRoomState.value = _emptyRoomState.value.copy(buildingsLoading = false)
+                        // 会话失效记进状态让页面给登录引导，不发 Snackbar（同上）。
+                        _emptyRoomState.value = _emptyRoomState.value.copy(
+                            buildingsLoading = false,
+                            sessionExpired = e is JwSessionExpiredException,
+                        )
                         // 正在等的校区都读不出来，多半是会话或网络整体有问题，别再挨个试。
                         break
                     }
@@ -1310,14 +1285,14 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     resultsBuildingId = building,
                     queriedAt = LocalDateTime.now(),
                     error = null,
+                    sessionExpired = false,
                 )
             }.onFailure { error ->
                 // 取消不算失败：用户只是又改了一次条件，新的一轮已经在路上。
                 if (error is CancellationException) return@onFailure
                 val expired = error is JwSessionExpiredException
-                if (expired) {
-                    MessageCenter.post("登录状态已失效，请重新登录教务", UiMessageAction.ReLogin)
-                }
+                // 会话失效不弹 Snackbar：页面读 sessionExpired 显示带「去登录」的引导空态，
+                // 比一条一闪而过的提示更稳，也不会和空态重复。
                 _emptyRoomState.value = _emptyRoomState.value.copy(
                     loading = false,
                     queried = true,
@@ -1325,6 +1300,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     resultsCampusId = campus,
                     resultsBuildingId = building,
                     queriedAt = null,
+                    sessionExpired = expired,
                     error = if (expired) {
                         "登录状态已失效，请重新登录教务"
                     } else {

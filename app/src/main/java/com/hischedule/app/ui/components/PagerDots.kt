@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionInk
 
 /** 未选中点是正圆、选中点拉成短胶囊：宽度差本身就是「当前在这页」的指示。 */
@@ -37,7 +38,8 @@ private const val InactiveDotAlpha = 0.22f
  * 只是状态指示，不负责点击切页：切页入口留在页面自己的标签或手势上，
  * 这样点不会做成 6dp 的极小触控目标。只有一页时不渲染。
  *
- * 颜色走语义色：选中 [InteractionInk]，未选中是同色的淡灰（保证纯中性灰，不带蓝）。
+ * 颜色走语义色：选中用品牌互动色 [Accent]（晴空蓝，和 dock 选中态同一颗蓝），
+ * 未选中是主墨色压淡的纯中性灰（不用偏蓝的 Outline）。
  * @param currentPage 当前页下标，越界时按最近的一端钳住。
  */
 @Composable
@@ -66,7 +68,7 @@ fun PagerDots(
                     .width(width)
                     .height(DotSize)
                     .clip(AppRadius.Capsule)
-                    .background(if (selected) InteractionInk else inactiveColor),
+                    .background(if (selected) Accent else inactiveColor),
             )
         }
     }

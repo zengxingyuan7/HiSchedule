@@ -45,7 +45,11 @@ adb -s <序列号> install -r app/build/outputs/apk/debug/app-debug.apk
    **不要传 `null`、不要自己写 `copy(alpha = …)`**。
 2. **不写数值**：间距 / 圆角取 `AppSpacing` / `AppRadius`，字号取 `AppType`，时长取 `AppMotion`。
 3. **不写色值**：颜色只取 `ui/theme` 的语义色（`TextPrimary`、`TextSecondary`、`Divider`、`AppSurface`、`Accent`…）。
-   `Accent` 只表示「课表里选中的周次」，别用到别处。
+   **色彩分三层**（2026-12-17 主题重做，Apple 设计语言口径，详见 `docs/UI_STYLE.md`）：
+   ① 基底 = 中性系统灰阶（`background` 浅 `#F2F2F7` / 深 `#000`，数据页不铺柔光；只 `AppBackground` 纯色）；
+   ② 强调色 = `Accent`（systemBlue）是全 App 唯一交互色（选中 / 开关 / 动作字 / 主 CTA 都跟它，正文不染蓝）；
+   ③ 内容与语义色 = 课程 12 色三件套（`CourseTone(header, body, ink)`；课表页 2026-12-17 晚已还原旧画法：body 底 + 顶部 header 色带 + ink 彩字）、
+   成绩五档与红 / 橙 / 绿语义色；`SoftTone` 与图标底框已删，设置行、入口、账号头像一律用裸描边图标（不套框）。
 4. **不用 Material 交互组件**：`Button` / `TextButton` / `AlertDialog` / `DropdownMenu` /
    `ModalBottomSheet` / `TopAppBar` / `FAB` —— 全仓 0 处，别引回来。
 5. **弹窗只有一条路**：`AppDialog` / `AppConfirmDialog`，以及玻璃宿主上的 `confirm()`（由 `AppRoot`

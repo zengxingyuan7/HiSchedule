@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.AppSwitch
 import com.hischedule.app.ui.components.Chevron
@@ -41,7 +42,8 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 版式尺寸全部来自 [SettingsStyle]，所以所有设置页的行天然对齐；
  * 行与行之间的线由调用方插 [SettingsDivider]（卡片知道该缩进多少）。
  *
- * @param icon 传 null 表示这一组没有图标（关于页那种纯文字列表）。
+ * @param icon 传 null 表示这一组没有图标（关于页那种纯文字列表）。传了就是一枚裸描边图标
+ *   （与标题同色），不套任何底框——框会先把一列图标读成装饰，描边本身已经够指路了。
  * @param titlePrefix 标题前的一段**次级色同字号**文字（考试页的日期 `12-10`）。
  *   它和标题同一行、同一字号，只有深浅不同，读起来是「什么时候 → 是什么」；
  *   因为前缀长度固定（MM-dd 都是 5 个字符），一列下来天然对齐，不需要定宽列。
@@ -61,6 +63,7 @@ fun SettingsRow(
     subtitle: String? = null,
     value: String? = null,
     valueColor: Color? = null,
+    valueMaxWidth: Dp = 170.dp,
     badge: String? = null,
     tags: List<String> = emptyList(),
     showChevron: Boolean = true,
@@ -87,9 +90,11 @@ fun SettingsRow(
             )
             .then(
                 if (twoLine) {
+                    // 双行同步放宽（2026-12-18 与单行的 58dp 配套）：76/14 → 82/16，
+                    // 副行标题与说明之间仍是 5dp，变化全在上下留白。
                     Modifier
-                        .heightIn(min = 76.dp)
-                        .padding(vertical = 14.dp)
+                        .heightIn(min = 82.dp)
+                        .padding(vertical = 16.dp)
                 } else {
                     Modifier.height(SettingsStyle.RowHeight)
                 }
@@ -101,11 +106,11 @@ fun SettingsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
+            // 裸描边图标：不套圆角底块，图标和标题同一个颜色（都取行内的 LocalContentColor）。
+            // 之前那档 0.82 透明度的灰会让图标比文字轻，行首看起来发灰。
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                // 图标和标题同一个颜色（都取行内的 LocalContentColor），
-                // 之前那档 0.82 透明度的灰会让图标比文字轻，行首看起来发灰。
                 tint = LocalContentColor.current,
                 modifier = Modifier.size(SettingsStyle.IconSize),
             )
@@ -162,8 +167,8 @@ fun SettingsRow(
                 color = valueColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                // 学期名可能很长，给个上限，别把标题挤没。
-                modifier = Modifier.widthIn(max = 170.dp),
+                // 学期名可能很长，给个上限，别把标题挤没；学籍卡的长学院名可放宽。
+                modifier = Modifier.widthIn(max = valueMaxWidth),
             )
             Spacer(Modifier.width(6.dp))
         }
@@ -214,6 +219,7 @@ fun SettingsNavRow(
     icon: ImageVector? = null,
     value: String? = null,
     valueColor: Color? = null,
+    valueMaxWidth: Dp = 170.dp,
     badge: String? = null,
 ) {
     SettingsRow(

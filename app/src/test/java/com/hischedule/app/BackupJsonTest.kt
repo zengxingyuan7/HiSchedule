@@ -15,8 +15,6 @@ import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.UpdateChannel
 import com.hischedule.app.domain.backupToJson
 import com.hischedule.app.domain.parseBackup
-import com.hischedule.app.domain.parseScheduleJson
-import com.hischedule.app.domain.scheduleToJson
 import com.hischedule.app.domain.toBackupSettings
 import com.hischedule.app.domain.toUserSettings
 import com.hischedule.app.domain.UserSettings
@@ -232,16 +230,15 @@ class BackupJsonTest {
     }
 
     @Test
-    fun `单张课表的文件给出可照做的提示，而不是解析失败`() {
-        val single = scheduleToJson(
-            autumn,
-            listOf(Course(semesterId = autumn.id, name = "计算机网络", dayOfWeek = 1, startPeriod = 1, endPeriod = 2)),
-        )
+    fun `误选旧版单张课表文件时给出可照做的提示`() {
+        // 单张课表 JSON 互传入口已删除，但用户手里可能还有旧版导出的这种文件。
+        // 它没有 kind 字段、只有 semester，恢复时仍要给出明确指引而非笼统的解析失败。
+        val single = """
+            {"app":"Hi课表","version":1,"semester":{"name":"2026-2027 第1学期"},"courses":[]}
+        """.trimIndent()
         val error = runCatching { parseBackup(single) }.exceptionOrNull()
         assertTrue(error is BackupJsonException)
         assertTrue(error!!.message!!.contains("单张课表"))
-        // 反向也要成立：备份文件不能被「导入为 JSON」当成单张课表读进去。
-        assertTrue(runCatching { parseScheduleJson(backupToJson(richBackup())) }.isFailure)
     }
 
     @Test

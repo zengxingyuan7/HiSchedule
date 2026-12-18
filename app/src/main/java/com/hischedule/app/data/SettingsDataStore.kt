@@ -33,6 +33,8 @@ class SettingsDataStore(private val context: Context) {
         val DEFAULT_SEMESTER_CREATED = booleanPreferencesKey("default_semester_created")
         /** 最近一次导出完整备份的日期（`2026-12-14`），只用于「数据」卡右侧那行灰字。 */
         val LAST_BACKUP_AT = stringPreferencesKey("last_backup_at")
+        /** 首启引导是否已完成。独立于 UserSettings：不进备份、不在设置页露出。 */
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -110,6 +112,15 @@ class SettingsDataStore(private val context: Context) {
         prefs[Keys.PERIODS] = encodePeriods(
             current.map { if (it.period == period) PeriodTime(period, start, end) else it }
         )
+    }
+
+    /** 首启引导是否已完成（冷启动读一次即可）。默认 false = 要给新用户看引导。 */
+    val onboardingDone: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.ONBOARDING_DONE] == true
+    }
+
+    suspend fun setOnboardingDone() = context.dataStore.edit {
+        it[Keys.ONBOARDING_DONE] = true
     }
 
     /** 最近一次完整备份的日期（`2026-12-14`）；没导过就是 null。 */

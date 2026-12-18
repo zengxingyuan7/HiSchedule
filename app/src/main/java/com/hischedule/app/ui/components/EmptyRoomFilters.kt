@@ -54,13 +54,14 @@ import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.Outline
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
 import kotlin.math.roundToInt
+import com.hischedule.app.ui.theme.OnAccent
+import com.hischedule.app.ui.theme.Accent
 
 /**
  * 空教室查询条件：周历、节次、地点三段始终可见的查询栏。
@@ -474,12 +475,12 @@ private fun SectionRail(
             blocks.forEach { block ->
                 val selected = block.first in selectedBlocks
                 val fill by animateColorAsState(
-                    targetValue = if (selected) InteractionInk else Color.Transparent,
+                    targetValue = if (selected) Accent else Color.Transparent,
                     animationSpec = tween(AppMotion.Fade),
                     label = "sectionFill",
                 )
                 val ink by animateColorAsState(
-                    targetValue = if (selected) OnInteractionInk else TextSecondary,
+                    targetValue = if (selected) OnAccent else TextSecondary,
                     animationSpec = tween(AppMotion.Fade),
                     label = "sectionInk",
                 )

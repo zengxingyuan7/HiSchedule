@@ -28,7 +28,7 @@ import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.theme.AppSurface
-import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.theme.CardDivider
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -43,7 +43,13 @@ object SettingsStyle {
     /** 卡片左右留白：卡片不贴屏幕边，露出页面浅灰底，一块一块分开。 */
     val ScreenPadding = 16.dp
 
-    /** 卡片圆角，与首页大卡的 22dp 同属一档。 */
+    /**
+     * 卡片圆角：**20dp 是用户选定的档位，别再按「对齐 WorkBuddy」之类的理由改小**。
+     *
+     * 2026-12-18 曾试过 16dp（当时对照 WorkBuddy 实测约 15dp），装真机后用户否掉：
+     * 「还是大圆角好看」。同日放宽的行高 / 内边距 / 图标尺寸都保留，只有圆角回滚。
+     * 与 `AppRadius.Panel`（22dp 弹窗 / 大玻璃面板）相邻一档，整机的大圆角语言靠这两档连起来。
+     */
     val CardCorner = 20.dp
 
     /** 卡片之间的竖向间距。 */
@@ -67,23 +73,32 @@ object SettingsStyle {
      */
     val CardPaddingV = 0.dp
 
-    /** 单行（无副标题）的行高，沿用旧版数值，视觉密度不变。 */
-    val RowHeight = 54.dp
+    /**
+     * 单行（无副标题）的行高。
+     *
+     * 54dp → 58dp（2026-12-18）：同样四行卡，WorkBuddy 比我们高约 8%，行与行之间呼吸更足；
+     * 54dp 配 bodyLarge 16sp 读起来是「挤在一起的一列」，不是「一列可以点的项」。
+     */
+    val RowHeight = 58.dp
 
-    val RowPaddingStart = 16.dp
-    val RowPaddingEnd = 16.dp
+    val RowPaddingStart = 18.dp
+    val RowPaddingEnd = 18.dp
 
-    /** 行首图标尺寸与它到标题的间距。 */
-    val IconSize = 21.dp
+    /**
+     * 行首图标尺寸。
+     *
+     * 21dp → 20dp（2026-12-18）：与 16sp 标题的比例更接近 WorkBuddy 实测（约 20dp 图标 / 17pt 字）。
+     */
+    val IconSize = 20.dp
 
     /**
      * 图标到标题的空隙。
      *
-     * 图标是一整格方框，图形本身四周还留了 2~3dp 内边距，所以这里写 14dp 时
-     * 肉眼看到的空隙接近 18dp，图标像是浮在左边、和文字断开了。收到 8dp 之后
-     * 实际视觉空隙约 10dp，图标和标题读起来是一组。
+     * 图标是一整格方框，图形本身四周还留了 2dp 内边距，所以这里写 8dp 时
+     * 肉眼看到的空隙接近 12dp，图标和标题读作一组的两个部分、但又不会挤在一起。
+     * （6dp 的旧值视觉约 10dp，配 20dp 图标偏紧。）
      */
-    val IconGap = 6.dp
+    val IconGap = 8.dp
 
     /**
      * 行尾箭头。图标是一整块方框，里面的折角本身只占中间一竖条——
@@ -204,21 +219,27 @@ fun SettingsCard(
 }
 
 /**
- * 组内分割线：一发丝线、浅，两端都不到卡片边缘。位置由所在卡片的
- * [LocalSettingsDividerInsets] 决定。
+ * 组内分割线：`CardDivider` 色（比全局 `Divider` 淡一档——白卡上这条线是提示不是切口），
+ * 两端都不到卡片边缘。位置由所在卡片的 [LocalSettingsDividerInsets] 决定。
  *
- * 线宽按「一个物理像素」算而不是写死 1dp：这台机器密度 3.x，1dp 会被画成 3 个像素，
- * 看起来是一条实线，把卡片割成一块一块。除以 density 之后不管什么屏幕都是发丝细。
+ * 线宽按「2 个物理像素」算而不是写死 1dp：这台机器密度 3.x，1dp 会被画成 3 个像素，
+ * 看起来是一条实线，把卡片割成一块一块；1 个物理像素又太细几乎看不见，1.5 仍偏细，
+ * 所以取 2 物理像素（2026-12-17 用户反馈「太细，加粗一点点 → 再加粗一点」）。
+ * 除以 density 之后不管什么屏幕都保持细线观感。
+ *
+ * **粗细是对的，颜色曾经是错的**：2026-12-18 与 WorkBuddy 截图逐像素对比，
+ * 对方同样是 2 物理像素但色值约 `#EBEBEB`，我们沿用 `#DCDCE0` 深了 15 阶，
+ * 于是「线在、但读成了刀口」。现在颜色走 [CardDivider]，厚度别动。
  */
 @Composable
 fun SettingsDivider(
     start: Dp = LocalSettingsDividerInsets.current.start,
     end: Dp = LocalSettingsDividerInsets.current.end,
 ) {
-    val hairline = with(LocalDensity.current) { (1f / density).dp }
+    val line = with(LocalDensity.current) { (2f / density).dp }
     HorizontalDivider(
-        thickness = hairline,
-        color = Divider,
+        thickness = line,
+        color = CardDivider,
         modifier = Modifier.padding(start = start, end = end),
     )
 }

@@ -1,25 +1,43 @@
 package com.hischedule.app.scraper
 
 import com.hischedule.app.domain.Course
+import com.hischedule.app.domain.Semester
 import org.json.JSONArray
 import java.time.LocalDate
 
 /**
- * 原生版「一键同步」：不再借已登录的 WebView 跑 JS，而是直接用 [JwNativeSession]
- * POST 正方那两个移动端接口。
+ * 原生「一键同步」：直接用 [JwNativeSession] POST 正方那两个移动端接口。
  *
- * 接口和参数与 [JwTermSync] 完全一致（那边是 WebView 版，这里是 HTTP 版）：
+ * 接口与参数：
  *  - 课表：`POST /kbcx/xskbcxMobile_cxXsKb.html?sf_request_type=ajax`，body `xnm&xqm&kzlx=ck`；
  *  - 校历：`POST /kbcx/xskbcxMobile_cxZc.html`，同一个 body，返回每周一段日期。
  *
  * 判定「地址对了」的标准仍然是**返回合法 JSON**（空学期也返回 `{"kbList":[]}`），
  * 不是「有没有课」。解析直接复用 [JwParser.parseMobileKbList]，字段映射不重写。
  *
- * 为什么不再需要那套前缀猜测：原生请求的 base 是我们自己定的
+ * 原生请求的 base 是我们自己定的
  * （校内 `https://jw.gdou.edu.cn`、校外 `https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn`），
- * 不会出现「页面被反代改写、`_path` 跟当前目录不一致」的情况。
+ * 不会出现页面被反代改写、`_path` 跟当前目录不一致的情况。
  */
 object JwNativeSync {
+
+    /** 探测到的学期：只留有课的（空学期不列进面板，免得用户勾一个空壳）。 */
+    data class Found(val term: JwTerm, val courseCount: Int)
+
+    /**
+     * 一个学期的完整数据。
+     *
+     * [weekOne] 是从校历取到的真实开学日（第 1 周周一）；取不到时为 null，
+     * 此时 [semester] 的开学日也是 null（未知），入库时不要拿它覆盖用户已经存过的
+     * 真日期，界面也不会显示「第 X 周」。
+     */
+    data class Bundle(
+        val semester: Semester,
+        val courses: List<Course>,
+        val weekOne: LocalDate? = null,
+        /** 导入时被跳过的课程记录（星期 / 节次 / 周次解析失败），确认卡会逐条展示。 */
+        val warnings: List<String> = emptyList(),
+    )
 
     private const val TERM_PATH = "/kbcx/xskbcxMobile_cxXsKb.html?sf_request_type=ajax"
     private const val CAL_PATH = "/kbcx/xskbcxMobile_cxZc.html"
@@ -34,8 +52,8 @@ object JwNativeSync {
         session: JwNativeSession,
         terms: List<JwTerm>,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): List<JwTermSync.Found> {
-        val found = mutableListOf<JwTermSync.Found>()
+    ): List<JwNativeSync.Found> {
+        val found = mutableListOf<JwNativeSync.Found>()
         var lastError: String? = null
         var failed = 0
         terms.forEachIndexed { index, term ->
@@ -48,7 +66,7 @@ object JwNativeSync {
             if (body != null) {
                 JwNativeSessions.cacheTerm(term.key, body)
                 val count = distinctNames(body)
-                if (count > 0) found += JwTermSync.Found(term, count)
+                if (count > 0) found += JwNativeSync.Found(term, count)
             }
             onProgress(index + 1, terms.size)
         }
@@ -60,17 +78,30 @@ object JwNativeSync {
         return found
     }
 
+    fun take(session: JwNativeSession, term: JwTerm): JwNativeSync.Bundle? =
+        runCatching { load(session, term, fresh = false) }.getOrNull()
+
+    /**
+     * 「立刻刷新」用：无视本进程扫描留下的课表缓存，强制向教务重新要一次这个学期。
+     *
+     * 和 [take] 不同，失败原因原样抛出（会话过期 / 网络 / 教务没给课表），
+     * 调用方才能区分「该请用户重新登录」还是「只是这一次没成功」。
+     */
+    fun takeFresh(session: JwNativeSession, term: JwTerm): JwNativeSync.Bundle =
+        load(session, term, fresh = true)
+
     /**
      * 取一个学期：先要课表，再要校历（真实开学日 + 学期周数）。
      *
      * 校历失败不影响导入，但开学日留空（未知），界面不显示「第 X 周」——
      * 不再像以前那样退回 9 月 1 日 / 2 月 1 日的占位日期（与 WebView 版同一套取舍）。
      */
-    fun take(session: JwNativeSession, term: JwTerm): JwTermSync.Bundle? {
-        val base = term.toSemester() ?: return null
+    private fun load(session: JwNativeSession, term: JwTerm, fresh: Boolean): JwNativeSync.Bundle {
+        val base = term.toSemester() ?: throw java.io.IOException("这个学期暂时无法刷新")
+        // fresh：把扫描缓存先丢掉，下面的 fetchTermJson 才会真的发请求。
+        if (fresh) JwNativeSessions.evictTerm(term.key)
         val body = JwNativeSessions.cachedTerm(term.key)
-            ?: runCatching { fetchTermJson(session, term) }.getOrNull()
-            ?: return null
+            ?: fetchTermJson(session, term)
         JwNativeSessions.cacheTerm(term.key, body)
         val warnings = mutableListOf<String>()
         val courses: List<Course> = JwParser.parseMobileKbList(body, base, warnings)
@@ -85,7 +116,7 @@ object JwNativeSync {
         } else {
             base
         }
-        return JwTermSync.Bundle(
+        return JwNativeSync.Bundle(
             semester = semester,
             courses = courses,
             weekOne = weekOne,

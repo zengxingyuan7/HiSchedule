@@ -1,5 +1,6 @@
 package com.hischedule.app.ui
 
+import androidx.activity.compose.BackHandler
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,16 +44,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -83,12 +88,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
-import com.kyant.backdrop.catalog.components.LocalLiquidBottomTabDropLayer
 import com.hischedule.app.data.NavStateStore
-import com.hischedule.app.scraper.ImportScreen
+import com.hischedule.app.data.SettingsDataStore
+import com.hischedule.app.scraper.JwAccountLogout
+import com.hischedule.app.scraper.JwAutoImportFlow
+import com.hischedule.app.scraper.JwImportFlow
+import com.hischedule.app.scraper.JwLoginScreen
+import com.hischedule.app.scraper.JwRefreshFlow
 import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.JwSchools
-import com.hischedule.app.scraper.NativeImportScreen
 import com.hischedule.app.ui.components.CreateSemesterSheet
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.components.GlassSheetHost
@@ -96,8 +104,9 @@ import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.AppDialogOverlay
 import com.hischedule.app.ui.components.GlassSheetOverlay
 import com.hischedule.app.ui.components.LocalGlassSheetHost
-import com.hischedule.app.ui.components.LocalGlassRecordingSuppressed
-import com.hischedule.app.ui.components.GlassRecordingOverride
+import com.hischedule.app.ui.components.LocalPopupMenuHost
+import com.hischedule.app.ui.components.PopupMenuHost
+import com.hischedule.app.ui.components.PopupMenuOverlay
 import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.course.CourseManageScreen
@@ -106,12 +115,15 @@ import com.hischedule.app.ui.exam.ExamScreen
 import com.hischedule.app.ui.grade.GradeScreen
 import com.hischedule.app.ui.semester.SemesterScreen
 import com.hischedule.app.ui.settings.AboutScreen
+import com.hischedule.app.ui.settings.BackupScreen
 import com.hischedule.app.ui.settings.ChangelogScreen
+import com.hischedule.app.ui.settings.JwAccountStateCache
 import com.hischedule.app.ui.settings.LicenseDoc
 import com.hischedule.app.ui.settings.LicenseScreen
 import com.hischedule.app.ui.settings.LicenseTextScreen
 import com.hischedule.app.ui.settings.TimetableSettingsScreen
 import com.hischedule.app.ui.settings.MineScreen
+import com.hischedule.app.ui.settings.StudentAccountScreen
 import com.hischedule.app.ui.settings.SemesterWeeksSheet
 import com.hischedule.app.ui.settings.StartDateSheet
 import com.hischedule.app.ui.theme.Accent
@@ -124,14 +136,16 @@ import com.hischedule.app.ui.design.DialogNote
 import com.hischedule.app.domain.BACKUP_MAX_BYTES
 import com.hischedule.app.ui.today.TodayScreen
 import com.hischedule.app.ui.week.WeekScreen
+import com.hischedule.app.ui.welcome.WelcomeScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 /** 二级页导航栈的根：本身不画任何东西，tab 页面由常驻容器负责。 */
 private const val ROUTE_TABS = "tabs"
-private const val ROUTE_IMPORT = "import"
-/** 旧网页登录页：已适配学校走原生登录，这里只当「协议变天」时的兼容入口。 */
-private const val ROUTE_IMPORT_WEB = "importWeb"
+/** 教务登录页：App 级独立页面，认证成功后按来源回跳；不导课。 */
+private const val ROUTE_LOGIN = "login"
+/** 学生账号页：已登录（在线 / 离线）时点「我的」第一张卡进入。 */
+private const val ROUTE_ACCOUNT = "account"
 private const val ROUTE_SEMESTERS = "semesters"
 private const val ROUTE_TIMETABLE = "timetableSettings"
 private const val ROUTE_ADD_COURSE = "addCourse"
@@ -139,6 +153,7 @@ private const val ROUTE_COURSE_MANAGE = "courseManage"
 /** 课程管理进来的编辑页：整门课的全部时段都铺开（课程卡片只读，不再有「只看一段」的入口）。 */
 private const val ROUTE_COURSE_EDITOR_ALL = "courseEditorAll/{courseId}"
 private const val ROUTE_ABOUT = "about"
+private const val ROUTE_BACKUP = "backup"
 /** 今日页右上角的两颗按钮：考试 / 成绩，都是只读的教务数据页。 */
 private const val ROUTE_EXAMS = "exams"
 private const val ROUTE_GRADES = "grades"
@@ -153,9 +168,8 @@ private const val ROUTE_LICENSE_TEXT = "license/{doc}"
 /**
  * 冷启动可以照原样恢复的二级页。
  *
- * 只留「回到这一页还有意义」的只读页。导入 / 加课 / 课程编辑这些半路表单
- * 不恢复：隔了几小时再打开，落在半填的表单上比落在 tab 上更没有道理；其中导入页还
- * 依赖 `importSchool` 那份 remember 状态，冷启动时它一定是空的，恢复回来只会闪退回去。
+ * 只留「回到这一页还有意义」的只读页。加课 / 课程编辑这些半路表单不恢复：
+ * 隔了几小时再打开，落在半填的表单上比落在 tab 上更没有道理。
  */
 private val RESTORABLE_ROUTES = setOf(
     ROUTE_ABOUT,
@@ -183,15 +197,34 @@ private const val TAB_MINE = 2
 private const val TAB_COUNT = 3
 
 /**
- * 当前 tab 是否在前台。两个 tab 常驻组合树，后台页照样会收到 settings 等流的变化；
- * 课表页用它把这类变化冻到「切回来」那一刻，避免用户在我的页点开关时，
- * 后台那张常驻课表当场把三页网格全量重算一遍（卡顿就出在这）。
- * 默认值 true：脱离 TabHost 单独显示时（预览等）按正常可见处理。
+ * 某个 tab 槽位当前是否在前台（含启动预热）。
+ *
+ * 下发的是**稳定对象**而不是 Boolean：compositionLocal 值一变，读它的整页组合作用域
+ * 当场标脏——从今日页切走的那一帧，今日页就得把 buildSlots 这一套重算一遍再往下传，
+ * 点 tab 的响应就这么被拖慢。改成对象后，切 tab 只改对象里的 [visible]：
+ * 需要停表的副作用用 snapshotFlow 监听它即可，页面组合本身不失效。
  */
-val LocalTabVisible = compositionLocalOf { true }
+@Stable
+class TabVisibleState(initialVisible: Boolean) {
+    var visible: Boolean by mutableStateOf(initialVisible)
+}
+/**
+ * 页面读 [LocalTabVisible] 拿到自己的 [TabVisibleState]。默认 true：脱离 TabHost
+ * 单独显示时（预览等）按正常可见处理。
+ */
+val LocalTabVisible = compositionLocalOf { TabVisibleState(true) }
 
 /** 二级页进出的统一时长：子页滑入/滑出、tab 层让位/归位共用，两段动画才咬得准。 */
 private const val SUB_PAGE_DURATION = 320
+
+/** 首启欢迎页退场衔接：欢迎页淡出后，底层 App 淡入上浮接上的时长。 */
+private const val OPEN_REVEAL_DURATION = 300
+
+/** 从登录页返回欢迎页：登录页整层淡出下沉、欢迎页整页淡入的时长（对称于进入衔接）。 */
+private const val BACK_TO_WELCOME_DURATION = 240
+
+/** 页面入场时的上浮距离（dp）：一小段就够，只做「轻轻落位」而不是整屏位移。 */
+private const val OPEN_REVEAL_RISE_DP = 14f
 
 /**
  * 子页盖上来时 tab 内容让出的屏宽比例。
@@ -200,15 +233,6 @@ private const val SUB_PAGE_DURATION = 320
  * 让得太多会变成两页并排，反而像翻页器。
  */
 private const val TAB_PARALLAX = 0.22f
-
-/**
- * JSON 导入允许读进内存的最大字节数：4 MB。
- *
- * 课表备份是几十 KB 的文本。文件选择器的筛选条件是 `application/octet-stream`（有些
- * 文件管理器会把 .json 标成它），用户完全可能选到一个视频或安装包；`readBytes()`
- * 会把它整个吞进堆里，几十 MB 足够让低端机上直接 OOM。先看大小，超了就不读。
- */
-private const val MAX_SCHEDULE_JSON_BYTES = 4L * 1024 * 1024
 
 /**
  * 读到上限就停：返回 `null` 表示超限（调用方按「不是课表备份」提示）。
@@ -300,14 +324,10 @@ private fun NavGraphBuilder.subPage(route: String, content: @Composable () -> Un
     }
 }
 
-/** 二级页的不透明底：颜色和窗口底色一致，滑入时不会先闪一帧白。 */
+/** 二级页的不透明底：页面底色（中性系统灰），滑入时不会先闪一帧白。 */
 @Composable
 private fun SubPage(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppBackground),
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
         content()
     }
 }
@@ -402,12 +422,19 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 传的是 Compose 手里的 context 而不是 applicationContext：要顺着它找到 Activity
     // 才能取到当前任务 id（任务被划掉重开时 id 会变，见 NavStateStore）。
     val persistedRoute = remember(subRoute) { subRoute?.let(::persistedRouteOf) }
-    LaunchedEffect(tabIndex, persistedRoute) {
-        NavStateStore.save(context, tabIndex, persistedRoute)
+    // 用 snapshotFlow 收 tabIndex，而不是把它放成 effect key：key 在组合期求值，
+    // 会让整个 AppRoot（Scaffold、NavHost、dock、全部浮层）跟着每次切 tab 重组一遍。
+    // 路由变化时这个 effect 重启一次，把当时的 tab 和新路由一起落盘。
+    LaunchedEffect(persistedRoute) {
+        snapshotFlow { tabIndex }.collect { tab ->
+            NavStateStore.save(context, tab, persistedRoute)
+        }
     }
     // 选择面板的宿主：面板必须从录制层外面画出来（否则玻璃会采到自己，见 GlassSheet.kt），
     // 各页面只负责 show 一段内容进来。
     val glassSheet = remember { GlassSheetHost() }
+    // 弹出菜单的宿主：同面板一样画在录制层外，页面只登记锚点（见 AnimatedPopupMenu.kt）。
+    val popupMenu = remember { PopupMenuHost() }
     // 已经进入过组合的 tab。放进快照状态：切 tab 时和 tabIndex 一起写，同一帧生效。
     //
     // 首帧只组合当前页，**不在数据就绪那一帧预热本周页**。原先这里初值写死
@@ -423,12 +450,15 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 恢复成「我的」而集合只剩默认。两者错开一步就是：选中的那页压根没进组合
     // （TabSlot 第一行 `if (!composed) return`）→ 整屏空白，只剩 dock 还亮着「我的」。
     var composedTabs by remember { mutableStateOf(setOf(tabIndex)) }
-    // 预热页同理：初值跟着 tabIndex（= 首帧可见页，不为 -1，避免可见页反被当成预热层压底），
-    // 但首帧不真预热——真正要预热的 TAB_WEEK 由下面的 effect 在空闲帧补进来。
-    var warmingTab by remember { mutableIntStateOf(tabIndex) }
+    // 预热页集合：空集起步（不把当前可见页当预热层），由下面的 effect 在空闲帧把
+    // 本周页、我的页先后补进来。
+    var warmingTabs by remember { mutableStateOf(emptySet<Int>()) }
 
-    // 首帧画完之后再预热本周页。本周页是整张课表网格，组合 + 首次布局 + 首次画文字是最重的
-    // 一笔冷启动开销；挪到这里付，首屏 TodayScreen 不被它拖住。
+    // 首帧画完之后再预热其它 tab 页。本周页是整张课表网格，组合 + 首次布局 + 首次画文字
+    // 是最重的一笔冷启动开销；「我的」页没预热时第一次切过去要在点下去那一帧现组合
+    // 整页（滚动骨架 + 四张设置卡 + 九行 + 图标首次建 ImageVector），比预热好的本周页
+    // 明显慢一截——用户点「我的」就是「延迟很大」。都挪到这里提前付，首屏 TodayScreen
+    // 不被拖着，点到哪页都是轻切换。
     // 用 withFrameNanos 空两帧：第一帧让首屏（今日页 + dock）真正画出来，第二帧才开始预热，
     // 免得预热和首屏挤在同一帧、卡感只是从「第一帧」挪到「第二帧」而不是消失。
     // dataReady 门控：库还没读完时 semester 不确定，此时建 Pager 会先落在第 1 周、
@@ -438,24 +468,88 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         if (!dataReady) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
-        // 用户可能在这两帧里就点了 tab（selectTab 会把 warmingTab 置 -1 并纳入该页）：
-        // 那时别再抢占、也别把已经可见的页压成 alpha=0，直接放弃本次预热。
-        if (warmingTab == -1) return@LaunchedEffect
-        if (TAB_WEEK in composedTabs) return@LaunchedEffect
         // 恢复进来时当前页可能不是今日页：只预热「当前页旁边那一页」，别把用户正在看的
         // 页当预热层。当前是今日页就预热本周；否则不预热（那页本就在 composedTabs 里可见）。
-        if (tabIndex == TAB_TODAY) {
-            warmingTab = TAB_WEEK
+        // 用户可能在这两帧里就点了 tab（selectTab 会清空预热集合并把目标页纳入组合）：
+        // 那时 tabIndex 已经变了，别再抢占。
+        if (tabIndex != TAB_TODAY) return@LaunchedEffect
+        if (TAB_WEEK !in composedTabs) {
+            warmingTabs = warmingTabs + TAB_WEEK
             composedTabs = composedTabs + TAB_WEEK
+            // 本周页先画一帧再预热「我的」：两页别挤进同一帧。
+            withFrameNanos { }
+            withFrameNanos { }
+            if (tabIndex != TAB_TODAY) return@LaunchedEffect
+        }
+        if (TAB_MINE !in composedTabs) {
+            warmingTabs = warmingTabs + TAB_MINE
+            composedTabs = composedTabs + TAB_MINE
         }
     }
 
-    // 导课用的学校：入口进去时定死为唯一那所已适配学校；「⋯ → 手动网页导入」会换成
-    // 原始 school（网页页自己切校园网 / WEBVPN）。null 只会在进程回收恢复时出现。
+    // 登录页用的学校：入口进去时定死为唯一那所已适配学校。null 只会在进程回收恢复时出现。
     var importSchool by remember { mutableStateOf<JwSchool?>(null) }
-    // 从考试 / 成绩页的「去登录」提示跳来导课时，记下来源路由：导完（或仅登录就返回）
-    // 要回这一页并补刷一次。null 表示常规导课入口，照旧回周课表、不动来源页。
-    var importReturnRoute by remember { mutableStateOf<String?>(null) }
+    // 「教务导课」弹窗流程：非 null 时在 tab 页之上挂一份流程，每次触发用 key 重新起一份。
+    var importSheetSchool by remember { mutableStateOf<JwSchool?>(null) }
+    var importSheetKey by remember { mutableIntStateOf(0) }
+
+    // 登录后的静默全量导入（无面板、无确认卡），与上面的手动导课面板互不干扰。
+    var autoImportSchool by remember { mutableStateOf<JwSchool?>(null) }
+    var autoImportKey by remember { mutableIntStateOf(0) }
+    // 「立刻刷新」流程：非 null 时在周课表上跑一轮直接刷新当前学期（不弹面板），每次用 key 重起。
+    var refreshFlowSchool by remember { mutableStateOf<JwSchool?>(null) }
+    var refreshFlowKey by remember { mutableIntStateOf(0) }
+    // 登录页认证成功后的去向。取值：
+    //  - ROUTE_EXAMS / ROUTE_GRADES / ROUTE_EMPTY_ROOMS：对应功能页「去登录」，回来源并补刷；
+    //  - LOGIN_ORIGIN_IMPORT：导课弹窗要求先登录，登录成功后直接弹学期面板；
+    //  - LOGIN_ORIGIN_REFRESH：立刻刷新要求先登录，登录成功后回周课表并再刷一次；
+    //  - LOGIN_ORIGIN_ONBOARDING：首启引导里「连接教务」，登录后落周课表并直接弹学期面板；
+    //  - LOGIN_ORIGIN_MINE：我的页未登录点账号卡，登录成功后落到学生账号页；
+    //  - ROUTE_ACCOUNT：学生账号页离线「重新登录」，成功后回学生账号页刷新；
+    //  - 其它（null）：回「我的」页。
+    var loginOrigin by remember { mutableStateOf<String?>(null) }
+    // 首启登录成功后的去向标记（不是导航路由）。
+    val LOGIN_ORIGIN_ONBOARDING = "onboarding"
+    // 我的页未登录点账号卡：登录成功后先压学生账号页。
+    val LOGIN_ORIGIN_MINE = "mine"
+    // 教务导课弹窗没会话时先去登录：成功后回周课表并自动重弹导课面板。
+    val LOGIN_ORIGIN_IMPORT = "import"
+    // 立刻刷新没会话时先去登录：成功后回周课表并自动再刷一轮。
+    val LOGIN_ORIGIN_REFRESH = "refresh"
+    // 账号 / 资料变化信号：登录成功、退出登录、从二级页返回时递增，我的页首卡据此重读姓名与在线状态。
+    var accountRefresh by remember { mutableIntStateOf(0) }
+
+    // 首启引导：只在冷启动、且没做过引导时显示。写在 DataStore，和账号 / 数据无关，不进备份。
+    val settingsStore = remember(context) { SettingsDataStore(context.applicationContext) }
+    var showOnboarding by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val firstTime = !settingsStore.onboardingDone.first()
+        if (firstTime) showOnboarding = true
+    }
+    // 我的页账号卡要解密 Keystore 里的密码与票据（首次初始化可能有几十到上百毫秒）。
+    // 冷启动就在后台预热并缓存，第一次切到「我的」时不再在主线程现场解密。
+    // 恢复进来直接落在「我的」时由该页自己的异步读取负责，这里不重复跑。
+    LaunchedEffect(Unit) {
+        if (tabIndex != TAB_MINE) JwAccountStateCache.warm(context.applicationContext)
+    }
+
+    // ---------------------------------------------------------------- 欢迎页退场衔接
+    // 冷启动开屏完全交给系统默认 splash（主题里的 windowSplashScreenBackground /
+    // windowSplashScreenAnimatedIcon，深浅色由 values-night 自动切换），首帧画好系统就
+    // 撤掉 splash、直接露出页面，不做任何人为的图标/页面交接动画。
+    // 这里只保留「首启欢迎页点按钮离开」时，底层 App 淡入上浮接上欢迎页淡出这一下。
+    val welcomeReveal = remember { Animatable(0f) }
+    val welcomeRevealActive = remember { mutableStateOf(false) }
+    // 欢迎页点「登录教务」时置位：让 NavHost 首次挂上就直接以登录页为起点，
+    // 欢迎页淡出后露出的是登录页本身，而不是先闪一下底层 tab 页再滑入登录页。
+    // 这个标志在 NavHost 存活期间保持稳定（startDestination 中途变会重建图、踢掉当前页），
+    // 只在欢迎页重新显示、NavHost 卸载后才复位（见下方 showOnboarding effect）。
+    var welcomeStartAtLogin by remember { mutableStateOf(false) }
+    // 从登录页返回欢迎页时置位：欢迎页这次不播 980ms 的完整入场（浮卡已在终态），
+    // 只做一次整页淡入，接上登录页的淡出。冷启动首次显示保持 false。
+    var welcomeBackFromLogin by remember { mutableStateOf(false) }
+    // 欢迎页外层整页淡入：冷启动保持 1（内部自有 980ms 入场），仅从登录页返回时 0→1 播一次。
+    val welcomeEnterFade = remember { Animatable(1f) }
     // 「我的」页那几项（开学日、周数）和加课入口都跟着当前课表走：
     // 用户选中哪张，这些就落在哪张上。
     val selectedSemester by vm.selectedSemester.collectAsState()
@@ -470,7 +564,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         // 会浮在另一页上面、内容还对不上，所以切页时顺手收掉。
         glassSheet.dismiss()
         tabIndex = index
-        warmingTab = -1
+        // 用户已经自己切页了：清空预热集合，预热中的页立刻退回 parked（或就被选中为可见页）。
+        if (warmingTabs.isNotEmpty()) warmingTabs = emptySet()
         if (index !in composedTabs) composedTabs = composedTabs + index
     }
 
@@ -516,13 +611,16 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                 if (result == SnackbarResult.ActionPerformed) {
                     when (message.action) {
                         UiMessageAction.ReLogin -> {
-                            // 记下当前二级页作为来源，导完回这里补刷。
-                            importReturnRoute = navController.currentBackStackEntry
+                            // 考试 / 成绩 / 空教室会话失效：跳独立登录页，成功后回来源页补刷。
+                            val from = navController.currentBackStackEntry
                                 ?.destination?.route
-                                ?.takeIf { it == ROUTE_EXAMS || it == ROUTE_GRADES }
+                                ?.takeIf {
+                                    it == ROUTE_EXAMS || it == ROUTE_GRADES || it == ROUTE_EMPTY_ROOMS
+                                }
+                            loginOrigin = from
                             importSchool = JwSchools.all.firstOrNull { it.native != null }
                                 ?: JwSchools.all.first()
-                            navigateSub(ROUTE_IMPORT)
+                            navigateSub(ROUTE_LOGIN)
                         }
                         else -> Unit
                     }
@@ -536,44 +634,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 打开二级页时 dock 若是淡出，那 100 多毫秒里新页面的文字全透出来；
     // 返回时同理，二级页还没退干净 dock 就开始淡入，透出来的还是它的字。
     // 所以：进二级页立刻收起（不放退场动画），返回则等二级页收完再淡入。
-    // JSON 导入：入口是课表顶栏右侧「+」的菜单，但导航栈与「导入前课表是否为空」
-    // 都记在 AppRoot，所以 launcher 和下面的动作都注册在这一层，回调交给课表页的按钮。
     val uiScope = rememberCoroutineScope()
-    val importJsonLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        uiScope.launch {
-            // 先看大小再读：选到视频 / 安装包时没必要把它整个吞进内存（见 MAX_SCHEDULE_JSON_BYTES）。
-            // 拿不到长度（部分 provider 返回 UNKNOWN_LENGTH 或直接抛）就跳过这一步，照常读。
-            val size = runCatching {
-                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-            }.getOrNull()
-            if (size != null && size > MAX_SCHEDULE_JSON_BYTES) {
-                vm.postMessage("导入失败：文件太大，不像课表备份")
-                return@launch
-            }
-            runCatching {
-                val stream = context.contentResolver.openInputStream(uri)
-                    ?: error("读不到文件内容")
-                // 边读边数：`length()` 只对付得了会报长度、且报得准的 provider
-                // （文件管理器、网盘常常给 UNKNOWN_LENGTH，甚至给个假的），
-                // 真正拦住 OOM 的必须是「读到上限就停」这一层。
-                stream.use { readCappedUtf8(it, MAX_SCHEDULE_JSON_BYTES) }
-            }.onSuccess { text ->
-                if (text == null) {
-                    vm.postMessage("导入失败：文件太大，不像课表备份")
-                } else {
-                    vm.importScheduleJson(text)
-                }
-            }.onFailure {
-                vm.postMessage("导入失败：读不到文件内容")
-            }
-        }
-    }
     // ── 完整备份 / 恢复 ──────────────────────────────────────────────────────
-    // 和上面「单张课表 JSON」是两条通路：那条导一张课表，这条导整库（含学期、作息、
-    // 考试、成绩、设置）。导出同样走系统「另存为」，恢复用 OpenDocument 读回来。
+    // 导出整库（含学期、作息、考试、成绩、设置）：导出走系统「另存为」，恢复用 OpenDocument 读回来。
     var pendingBackup by remember { mutableStateOf<Pair<String, String>?>(null) }
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -600,8 +663,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         uiScope.launch {
-            // 先看大小再读，和 JSON 导入同一套理由（见 MAX_SCHEDULE_JSON_BYTES）：
-            // 用户完全可能选到一个视频，几十 MB 全进堆里就直接 OOM。备份的门槛放宽到 8 MB。
+            // 先看大小再读：用户完全可能选到一个视频，几十 MB 全进堆里就直接 OOM。
+            // 长度不可信时下面还会「读到上限就停」；备份的门槛放宽到 8 MB。
             val size = runCatching {
                 context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
             }.getOrNull()
@@ -638,31 +701,147 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         }
     }
 
-    // 「教务导课」入口：已适配学校只有广东海洋大学一所，选学校是多余的一步，
-    // 直接落进教务系统页（ROUTE_IMPORT）。导入完再直接回到周课表——开学日不用再问：
+    // 「教务导课」入口：不跳页面，直接在周课表上把学期面板弹出来自动扫描。
+    // 已适配学校只有广东海洋大学一所，选学校是多余的一步；开学日也不用再问——
     // 课表是从校历取的（第 1 周周一就是真实开学日），已经有真数据了。
+    fun schoolForJw(): JwSchool =
+        JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
+
     val openSchoolImport: () -> Unit = {
-        // 常规入口不设来源页：导完照旧回周课表。
-        importReturnRoute = null
-        importSchool = JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
-        navigateSub(ROUTE_IMPORT)
+        importSheetSchool = schoolForJw()
+        importSheetKey += 1
     }
 
-    // 离开导课页（导完、或只登录就返回）时统一走这里。
-    // 有来源页（考试 / 成绩的「去登录」提示）就回那页并显式补刷一次——用户可能只是重登，
-    // 没走导入，静默补抓不一定跑过；没有来源页就照旧回周课表。原生页和网页页共用。
-    val finishImportReturn: () -> Unit = {
-        val back = importReturnRoute
-        importReturnRoute = null
-        if (back != null) {
-            navController.popBackStack(back, inclusive = false)
-            when (back) {
-                ROUTE_EXAMS -> vm.refreshExams(context)
-                ROUTE_GRADES -> vm.refreshGrades(context)
+    /**
+     * 登录成功后的静默全量导入（2026-12-18 用户要求：登录即导入所有学期、不需要确认）。
+     *
+     * 与 [openSchoolImport]（手动导课，弹学期面板 + 确认卡）是两条独立通路：
+     * 登录成功一律走这条，入口菜单仍走那条。
+     */
+    val startAutoImport: () -> Unit = {
+        autoImportSchool = schoolForJw()
+        autoImportKey += 1
+    }
+
+    // 「立刻刷新」入口：不弹学期面板、不出确认卡，直接从教务拉当前选中的这张课表并合并。
+    val refreshCurrentSemester: () -> Unit = {
+        refreshFlowSchool = schoolForJw()
+        refreshFlowKey += 1
+    }
+
+    // 打开独立登录页。origin 决定认证成功后的去向。
+    val openLogin: (String?) -> Unit = { origin ->
+        loginOrigin = origin
+        importSchool = schoolForJw()
+        navigateSub(ROUTE_LOGIN)
+    }
+
+    // 单独盯住「欢迎页开关」这一刻：
+    // - 显示（含从登录页返回）：退场进度复位，下次退场才能从头淡出；同时复位
+    //   welcomeStartAtLogin——此时 NavHost 已随欢迎页显示而卸载，改它不会重建导航图。
+    // - 关掉（按钮走了 leave() 才关）：用「淡入 + 上浮」接上欢迎页的淡出。去登录时
+    //   NavHost 首帧已直接落在登录页（见 welcomeStartAtLogin），不再额外 navigate。
+    LaunchedEffect(showOnboarding) {
+        if (showOnboarding) {
+            welcomeRevealActive.value = false
+            welcomeReveal.snapTo(0f)
+            welcomeStartAtLogin = false
+            // 从登录页返回：登录页已淡出，这里把欢迎页整页淡入接上（冷启动首次不播）。
+            if (welcomeBackFromLogin) {
+                welcomeBackFromLogin = false
+                welcomeEnterFade.snapTo(0f)
+                try {
+                    welcomeEnterFade.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(BACK_TO_WELCOME_DURATION, easing = FastOutSlowInEasing),
+                    )
+                } finally {
+                    welcomeEnterFade.snapTo(1f)
+                }
             }
-        } else {
-            navController.popBackStack(ROUTE_TABS, inclusive = false)
-            selectTab(TAB_WEEK)
+            return@LaunchedEffect
+        }
+        if (!welcomeRevealActive.value) return@LaunchedEffect
+        try {
+            welcomeReveal.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(OPEN_REVEAL_DURATION, easing = FastOutSlowInEasing),
+            )
+        } finally {
+            welcomeReveal.snapTo(1f)
+            welcomeRevealActive.value = false
+        }
+    }
+    // 登录成功后的回跳：按 loginOrigin 决定去哪。
+    //  - 考试 / 成绩 / 空教室：回来源页并补刷；
+    //  - 导课 / 首启引导：回周课表，**直接静默导入全部学期**（2026-12-18 起不再弹学期面板）；
+    //  - 我的页 / 学生账号页 / 其它：走各自目标页。
+    // 除「立即刷新」外，登录成功都顺带跑一次全量导入（`startAutoImport`）：
+    // 用户的要求是「登录账号就自动把所有学期导进来，不需要确认」。刷新那条已有自己明确的
+    // 单学期动作，再并发一次全量会互相打架，所以唯独它不触发。
+    val finishLogin: () -> Unit = {
+        when (val origin = loginOrigin) {
+            ROUTE_EXAMS, ROUTE_GRADES, ROUTE_EMPTY_ROOMS -> {
+                loginOrigin = null
+                navController.popBackStack(origin, inclusive = false)
+                when (origin) {
+                    ROUTE_EXAMS -> vm.refreshExams(context)
+                    ROUTE_GRADES -> vm.refreshGrades(context)
+                    ROUTE_EMPTY_ROOMS -> vm.loadEmptyRoomOptions(context)
+                }
+                startAutoImport()
+            }
+
+            LOGIN_ORIGIN_ONBOARDING -> {
+                // 首启点登录：登录页是 NavHost 的起点、栈底没有 TABS 可回，显式压 tab 根，
+                // 落到周课表后直接开静默全量导入。
+                loginOrigin = null
+                navController.navigate(ROUTE_TABS) { popUpTo(ROUTE_LOGIN) { inclusive = true } }
+                selectTab(TAB_WEEK)
+                startAutoImport()
+            }
+
+            LOGIN_ORIGIN_IMPORT -> {
+                // 教务导课要求先登录：登录页压在 tab 根之上，回周课表后直接导全部学期。
+                loginOrigin = null
+                navController.popBackStack(ROUTE_TABS, inclusive = false)
+                selectTab(TAB_WEEK)
+                startAutoImport()
+            }
+
+            LOGIN_ORIGIN_REFRESH -> {
+                // 立刻刷新要求先登录：回周课表并接着把这学期刷一遍。
+                loginOrigin = null
+                navController.popBackStack(ROUTE_TABS, inclusive = false)
+                selectTab(TAB_WEEK)
+                refreshCurrentSemester()
+            }
+
+            ROUTE_ACCOUNT -> {
+                // 学生账号页离线点「重新登录」：成功后回资料页并刷新状态与资料。
+                loginOrigin = null
+                navController.popBackStack(ROUTE_ACCOUNT, inclusive = false)
+                accountRefresh += 1
+                startAutoImport()
+            }
+
+            LOGIN_ORIGIN_MINE -> {
+                // 我的页未登录点账号卡：登录成功直接落到学生账号页（返回回「我的」）。
+                loginOrigin = null
+                accountRefresh += 1
+                navController.popBackStack(ROUTE_TABS, inclusive = false)
+                selectTab(TAB_MINE)
+                navigateSub(ROUTE_ACCOUNT)
+                startAutoImport()
+            }
+
+            else -> {
+                loginOrigin = null
+                accountRefresh += 1
+                navController.popBackStack(ROUTE_TABS, inclusive = false)
+                selectTab(TAB_MINE)
+                startAutoImport()
+            }
         }
     }
 
@@ -676,6 +855,10 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                 1f,
             )
         }.getOrDefault(1f).coerceIn(0f, 10f)
+    }
+    // 从二级页返回 tab 时重读我的页首卡（在账号页登录 / 退出 / 拉到姓名后回来当次就更新）。
+    LaunchedEffect(hasSubPage) {
+        if (!hasSubPage) accountRefresh += 1
     }
     var dockVisible by remember { mutableStateOf(!hasSubPage) }
     LaunchedEffect(hasSubPage) {
@@ -703,15 +886,16 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 没有内容可透，用户看到的是「移动过程中不透，落定那一刻突然变透」（用户反馈）。
     // 120ms ≈ 7 帧，足够覆盖页面替换 + 首帧重组抖动；恢复点落在水滴刚起步的时候，不明显。
     // 启动的第一帧不算：那会儿还没有切换可言，别把开屏的玻璃白白变哑。
-    val firstComposition = remember { mutableStateOf(true) }
-    LaunchedEffect(tabIndex) {
-        if (firstComposition.value) {
-            firstComposition.value = false
-            return@LaunchedEffect
-        }
-        glassSkipContent.value = true
-        kotlinx.coroutines.delay(120)
-        glassSkipContent.value = false
+    // 同理不能把 tabIndex 当 effect key（组合期读状态 = AppRoot 整棵跟着重组）。
+    // 用 snapshotFlow 从「第一次变更」开始收：启动首帧那次值不算切换，drop(1) 跳过。
+    LaunchedEffect(Unit) {
+        snapshotFlow { tabIndex }
+            .drop(1)
+            .collectLatest {
+                glassSkipContent.value = true
+                kotlinx.coroutines.delay(120)
+                glassSkipContent.value = false
+            }
     }
     // 二级页进出：tab 内容让位/归位，和子页的滑入滑出同一时长、同一条缓动曲线。
     // 这条 effect 必须放在 glassSkipContent 之后——它要在动画期间把 backdrop 摘掉。
@@ -728,37 +912,28 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         glassSkipContent.value = false
         tabParked = hasSubPage
     }
-    val glassBackdropColor = AppBackground
-    // 某一页要求「别录我」时（导课页里是 WebView，见 LocalGlassRecordingSuppressed），
-    // 录制层只留那层底色：dock 这时是收起的、那一页的玻璃控件都走空采样（emptyBackdrop），
-    // 看不出差别，但 WebView 不再被重录进 GraphicsLayer —— 部分机型上那正是「进网页就不停闪屏」的来源。
-    val glassRecordingSuppressed = remember { mutableStateOf(false) }
+    val pageBackground = AppBackground
     val glassBackdrop = rememberLayerBackdrop {
-        drawRect(glassBackdropColor)
-        // 网页导课页平时不录 WebView（会撕裂闪屏）；只有它的学期面板打开时才临时恢复，
-        // 让两页的面板共用同一套真采样玻璃（见 HostedTermSyncSheet）。
-        if (!glassSkipContent.value &&
-            (!glassRecordingSuppressed.value || GlassRecordingOverride.active)
-        ) drawContent()
+        // 垫页面底色（与 AppRoot 根、SubPage、ScrollPage 录制层同源：都是 AppBackground 纯色）。
+        drawRect(pageBackground)
+        if (!glassSkipContent.value) drawContent()
     }
 
     // 「点击空白退出输入」的两个执行者：焦点系统知道是谁在输入，键盘控制器负责收面板。
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // 整个 App 自己在最底下铺一层 AppBackground。
-    // 以前只有二级页（SubPage）铺这层色，tab 页面（课表/我的）是透明的，
-    // 露出来的是窗口默认底色 #FAFAFA —— 中性白、不带蓝调，
-    // 于是「我的页」和「从我的进子页」两张页面的灰看起来不一样。
-    // 现在统一由这里铺底，两边取的是同一个色值。
+    // 整个 App 自己在最底下铺一层页面底色（AppBackground 纯色，2026-12-17 主题重做后
+    // 不再铺环境柔光）。二级页（SubPage）、滚动页录制层（ScrollPage）与这里同源。
     Box(
         Modifier
             .fillMaxSize()
+            // 页面底：中性系统灰纯色（不再铺环境柔光）。
             .background(AppBackground)
             // 全 App 一条规矩：**输入状态下点任何空白处就退出输入**（收键盘 + 放焦点）。
             //
             // 放在这一层而不是各页自己写：输入框散在导课页（学号 / 密码 / 验证码）、
-            // 加课页（课程名 / 教室 / 教师）、网页登录卡里，页面各写一遍必漏；
+            // 加课页（课程名 / 教室 / 教师）、登录页里，页面各写一遍必漏；
             // 一处挂上，以后新加的页面和输入框天然具备。
             //
             // 用 detectTapGestures 而不是给根铺一层 clickable：后者会把整屏变成一个
@@ -774,11 +949,13 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                 })
             },
     ) {
+        // 首启欢迎页显示期间不组合底下的整棵 App：欢迎页是实心底盖住整屏的，底下这棵 App
+        // 本来也看不见；等欢迎页关掉再挂上，两边的首帧不在同一帧里挤主线程。
+        if (!showOnboarding) {
         // 面板宿主下发给所有页面：任何页面想弹选择面板，都从这一处取（见 GlassSheet.kt）。
-        // 同时下发「别录我」的开关：页面里有 WebView 时（导课页）自己打开它。
         CompositionLocalProvider(
             LocalGlassSheetHost provides glassSheet,
-            LocalGlassRecordingSuppressed provides glassRecordingSuppressed,
+            LocalPopupMenuHost provides popupMenu,
         ) {
             // 玻璃面板的录制层必须包住「整棵 Scaffold」：选择面板会从二级页（上课时间、
             // 课表管理等）里打开，玻璃背后要透出的就是那张页面，而不是被 park 掉的 tab 内容。
@@ -786,6 +963,20 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        // 首启欢迎页退场衔接：底层 App 淡入 + 上浮接上（欢迎页已先淡出），
+                        // 播完立刻摘掉图层，玻璃组件不与整层 alpha 长期共存。
+                        // dock / 面板在另一层（见下方），不受这个图层影响。
+                        if (welcomeRevealActive.value) {
+                            Modifier.graphicsLayer {
+                                val t = welcomeReveal.value
+                                alpha = t
+                                translationY = (1f - t) * OPEN_REVEAL_RISE_DP.dp.toPx()
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .layerBackdrop(glassBackdrop),
             ) {
                 Scaffold(
@@ -884,8 +1075,11 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                     ) {
                         TabHost(
                             tabIndex = { tabIndex },
-                            composedTabs = composedTabs,
-                            warmingTab = warmingTab,
+                            // 同样延迟读：直接在 AppRoot 组合体里读这两个状态，切 tab
+                            // （warmingTabs 首次切页要清空、首次访问新页还改 composedTabs）
+                            // 会连带把 AppRoot 整棵重组一遍。放进 TabHost 只重组这个小容器。
+                            composedTabs = { composedTabs },
+                            warmingTabs = { warmingTabs },
                             today = {
                                 TodayScreen(
                                     vm = vm,
@@ -899,9 +1093,10 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             week = {
                                 WeekScreen(
                                     vm = vm,
-                                    // 顶栏右侧「+」的三个入口：导航和导入起点状态留在 AppRoot，
+                                    // 顶栏右侧「+」的入口：导航与刷新动作留在 AppRoot，
                                     // 课表页只负责把菜单摆出来、把点击转回来。
                                     onOpenSchoolImport = openSchoolImport,
+                                    onRefreshSemester = refreshCurrentSemester,
                                     // 还没有选中课表时先解决「加进哪张」：有课表就带用户去
                                     // 课表管理挑一张，一张都没有才新建——手动添课必须有学期可落（外键），
                                     // 但不能替他猜一个学期。
@@ -923,11 +1118,6 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                             }
                                         }
                                     },
-                                    onImportJson = {
-                                        importJsonLauncher.launch(
-                                            arrayOf("application/json", "text/plain", "application/octet-stream"),
-                                        )
-                                    },
                                     onOpenCourseManage = { navigateSub(ROUTE_COURSE_MANAGE) },
                                     // 详情卡右上角的编辑：直达整门课详情，不再先绕到课程管理列表。
                                     onOpenCourseEditor = { id ->
@@ -938,6 +1128,10 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             mine = {
                                 MineScreen(
                                     vm = vm,
+                                    // 未登录点账号卡：去登录页，成功落学生账号页；已登录点卡：直接进学生账号页。
+                                    onOpenLogin = { openLogin(LOGIN_ORIGIN_MINE) },
+                                    onOpenAccount = { navigateSub(ROUTE_ACCOUNT) },
+                                    refreshSignal = accountRefresh,
                                     onOpenSemester = { navigateSub(ROUTE_SEMESTERS) },
                                     // 这两个值以前各占一张二级页，现在是底部玻璃面板：
                                     // 改一个值不该让用户走「进页 → 保存 → 返回」三步。
@@ -969,13 +1163,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     },
                                     onOpenTimetable = { navigateSub(ROUTE_TIMETABLE) },
                                     onOpenAbout = { navigateSub(ROUTE_ABOUT) },
-                                    // 备份：导出走「另存为」，恢复走系统选文件。
-                                    onExportBackup = exportBackup,
-                                    onRestoreBackup = {
-                                        restoreBackupLauncher.launch(
-                                            arrayOf("application/json", "text/plain", "application/octet-stream"),
-                                        )
-                                    },
+                                    // 备份的导出 / 恢复都在子页里（[BackupScreen]），我的页只负责进去。
+                                    onOpenBackup = { navigateSub(ROUTE_BACKUP) },
                                 )
                             },
                         )
@@ -984,7 +1173,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                     // 二级页仍然走导航栈，只是它的根是一张空页面，返回就回到常驻的 tab。
                     NavHost(
                         navController = navController,
-                        startDestination = ROUTE_TABS,
+                        // 首启点登录：欢迎页淡出后 NavHost 首帧直接落在登录页，不再经 tab 根
+                        // 闪一下再滑入。该值在 NavHost 存活期稳定；欢迎页重新显示时才复位。
+                        startDestination = if (welcomeStartAtLogin) ROUTE_LOGIN else ROUTE_TABS,
                         modifier = Modifier.fillMaxSize(),
                         // 二级页统一走水平 push/pop：
                         // 子页从右边整屏滑入、盖住我的页；我的页同时被挤到左边（tab 页用 tabShift，
@@ -1027,74 +1218,95 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                         },
                     ) {
                         composable(ROUTE_TABS) { /* 空根：tab 内容在 NavHost 外面常驻 */ }
-                        subPage(ROUTE_IMPORT) {
-                            // 导入完成直接落到周课表：清空二级页栈。tab 内容本来就常驻，
-                            // 不用再导航一次，也就不会出现导入页「复活」的问题。
-                            // 不再追问开学日期：校历已经给出第 1 周周一，落库的就是真值。
-                            val picked = importSchool
-                            when {
-                                // 兜底：importSchool 只是 remember 状态，进程被回收后可能为空。
-                                // 别拿空 school 去开网页——那一页没有「自定义网址」入口，
-                                // 打开只会是一片空白。直接退回；正常入口进来一定已设好学校。
-                                picked == null -> LaunchedEffect(Unit) {
-                                    importReturnRoute = null
-                                    navController.popBackStack()
-                                }
-                                picked.native != null -> {
-                                    // 已适配学校：原生登录（账密 + 企业微信动态码），页面上没有 WebView。
-                                    NativeImportScreen(
-                                        vm = vm,
-                                        school = picked,
-                                        // 重登进来后即便没点导入就返回，也回来源页补刷一次——
-                                        // 只重新登录、数据没换过的情况最常见。
-                                        onBack = finishImportReturn,
-                                        onImported = finishImportReturn,
-                                        // 手动网页导入：协议被学校改掉时的后路。
-                                        // 传原始 school，不在这里按原生通道换地址——网页页自己
-                                        // 有两个入口（校园网 / WEBVPN），默认 WEBVPN，顶栏可切。
-                                        onOpenWeb = { web ->
-                                            importSchool = web
-                                            navigateSub(ROUTE_IMPORT_WEB)
-                                        },
-                                    )
-                                }
-                                // 没登记原生通道的学校（现在没有这种学校，留着兜底）：
-                                // 只能走手动网页导入。
-                                else -> ImportScreen(
-                                    vm = vm,
-                                    school = picked,
-                                    onBack = finishImportReturn,
-                                    onImported = finishImportReturn,
-                                )
-                            }
-                        }
-                        subPage(ROUTE_IMPORT_WEB) {
-                            // 这条路由只有一个来源：「⋯ → 手动网页导入」。
-                            // 用户点了「网页」，就该看见真网页并在上面自己登录、自己翻到课表页；
-                            // 顶栏「导入」只认当前页（旧版那套），不按学期去调接口。
+                        subPage(ROUTE_LOGIN) {
+                            // 独立教务登录页：只认证、不导课。认证成功后按来源回跳。
                             val picked = importSchool
                             if (picked == null) {
                                 LaunchedEffect(Unit) {
-                                    importReturnRoute = null
+                                    loginOrigin = null
                                     navController.popBackStack()
                                 }
                             } else {
-                                ImportScreen(
-                                    vm = vm,
+                                // 顶栏返回与系统手势/返回键共用这一套回退。
+                                //
+                                // 为什么必须拦截系统返回：首启「欢迎页 → 登录」时登录页是 NavHost 的
+                                // startDestination（导航图起点、栈底），`popBackStack()` 无页可退，
+                                // 系统返回会直接把 Activity 结束掉——用户只能点顶栏那个圆钮才能回欢迎页
+                                // （2026-12-18 报的现象）。这里补一手，让手势返回和顶栏走同一条路。
+                                // 其它入口（我的页 / 成绩页等）登录页压在栈里，popBack() 正常。
+                                val backFromLogin: () -> Unit = {
+                                    // 首启从欢迎页进来：登录页是栈底、没得 pop，要自己接回欢迎页
+                                    // （不算完成引导）；欢迎页重新显示会复位起点为 tab 根。
+                                    val fromOnboarding = loginOrigin == LOGIN_ORIGIN_ONBOARDING
+                                    loginOrigin = null
+                                    if (fromOnboarding) {
+                                        // 对称于进入时的「欢迎页淡出 → 登录页淡入」：先把登录页
+                                        // 整层淡出下沉（复用 welcomeReveal 反向走一遍），播完再切
+                                        // 欢迎页；欢迎页这次只做整页淡入，不重播 980ms 完整入场。
+                                        welcomeBackFromLogin = true
+                                        welcomeRevealActive.value = true
+                                        uiScope.launch {
+                                            welcomeReveal.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = tween(
+                                                    BACK_TO_WELCOME_DURATION,
+                                                    easing = FastOutSlowInEasing,
+                                                ),
+                                            )
+                                            // 先归零再组合欢迎页：首帧就是透明的，随后 effect 淡入，不闪一下终态。
+                                            welcomeEnterFade.snapTo(0f)
+                                            showOnboarding = true
+                                            // welcomeBackFromLogin 在 onBack 顶上已置位；effect 见它后播淡入。
+                                        }
+                                    } else {
+                                        popBack()
+                                    }
+                                }
+                                BackHandler(onBack = backFromLogin)
+                                JwLoginScreen(
                                     school = picked,
-                                    // 常规来源（⋯ → 网页导入）只退一层回原生导课页，保住那条后路；
-                                    // 从考试 / 成绩的「去登录」转进来则直接回来源页并补刷。
-                                    onBack = {
-                                        if (importReturnRoute != null) finishImportReturn()
-                                        else popBack()
+                                    onBack = backFromLogin,
+                                    onSuccess = {
+                                        // 首启登录成功才算完成引导；写标记后沿用现有分支落进导课页。
+                                        if (loginOrigin == LOGIN_ORIGIN_ONBOARDING) {
+                                            uiScope.launch { settingsStore.setOnboardingDone() }
+                                        }
+                                        finishLogin()
                                     },
-                                    onImported = finishImportReturn,
                                 )
                             }
+                        }
+                        subPage(ROUTE_ACCOUNT) {
+                            // 学生账号页：身份头 + 学籍信息 + 退出登录。
+                            StudentAccountScreen(
+                                onBack = popBack,
+                                onOpenLogin = { openLogin(ROUTE_ACCOUNT) },
+                                onLogout = {
+                                    JwAccountLogout.perform(context, schoolForJw())
+                                    accountRefresh += 1
+                                    navController.popBackStack(ROUTE_TABS, inclusive = false)
+                                    selectTab(TAB_MINE)
+                                },
+                                refreshSignal = accountRefresh,
+                            )
                         }
                         subPage(ROUTE_SEMESTERS) {
                             // 新建课表只建空课表（学年 + 学期），课程稍后手动添加或从课表页导入。
                             SemesterScreen(vm = vm, onBack = popBack)
+                        }
+                        subPage(ROUTE_BACKUP) {
+                            // 备份与恢复：两个动作各占一行，都调起系统文件选择器。
+                            // 恢复选完文件后由 vm.prepareRestore 弹确认卡，确认前不动数据。
+                            BackupScreen(
+                                vm = vm,
+                                onBack = popBack,
+                                onExport = exportBackup,
+                                onRestore = {
+                                    restoreBackupLauncher.launch(
+                                        arrayOf("application/json", "text/plain", "application/octet-stream"),
+                                    )
+                                },
+                            )
                         }
                         subPage(ROUTE_TIMETABLE) {
                             // 全 App 只有一套作息，入口直接落在编辑页，没有再套一层列表。
@@ -1120,13 +1332,25 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             }
                         }
                         subPage(ROUTE_EXAMS) {
-                            ExamScreen(vm = vm, onBack = popBack)
+                            ExamScreen(
+                                vm = vm,
+                                onBack = popBack,
+                                onOpenLogin = { openLogin(ROUTE_EXAMS) },
+                            )
                         }
                         subPage(ROUTE_GRADES) {
-                            GradeScreen(vm = vm, onBack = popBack)
+                            GradeScreen(
+                                vm = vm,
+                                onBack = popBack,
+                                onOpenLogin = { openLogin(ROUTE_GRADES) },
+                            )
                         }
                         subPage(ROUTE_EMPTY_ROOMS) {
-                            EmptyRoomScreen(vm = vm, onBack = popBack)
+                            EmptyRoomScreen(
+                                vm = vm,
+                                onBack = popBack,
+                                onOpenLogin = { openLogin(ROUTE_EMPTY_ROOMS) },
+                            )
                         }
                         subPage(ROUTE_ABOUT) {
                             AboutScreen(
@@ -1158,6 +1382,47 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             }
                         }
                     }
+                }
+            }
+            refreshFlowSchool?.let { school ->
+                key(refreshFlowKey) {
+                    JwRefreshFlow(
+                        vm = vm,
+                        school = school,
+                        onNeedLogin = {
+                            // 先把本流程摘掉，再去登录页；登录成功后 finishLogin 会再触发一次刷新。
+                            refreshFlowSchool = null
+                            openLogin(LOGIN_ORIGIN_REFRESH)
+                        },
+                        onFinished = { refreshFlowSchool = null },
+                    )
+                }
+            }
+            // 教务导课弹窗流程：不跳页，从周课表「＋ → 教务导课」直接弹学期面板并自动扫描。
+            // 必须挂在 LocalGlassSheetHost 作用域内（面板宿主从这一层下发）。
+            importSheetSchool?.let { school ->
+                key(importSheetKey) {
+                    JwImportFlow(
+                        vm = vm,
+                        school = school,
+                        onNeedLogin = {
+                            // 先把本流程摘掉，再去登录页；登录成功后 finishLogin 会重新触发。
+                            importSheetSchool = null
+                            openLogin(LOGIN_ORIGIN_IMPORT)
+                        },
+                        onFinished = { importSheetSchool = null },
+                    )
+                }
+            }
+            // 登录成功后的静默全量导入：无面板无确认卡，进度与结果只走 Snackbar。
+            // 和手动导课面板并列存在，互斥由两个独立状态保证（同一时刻只可能有一个在跑）。
+            autoImportSchool?.let { school ->
+                key(autoImportKey) {
+                    JwAutoImportFlow(
+                        vm = vm,
+                        school = school,
+                        onFinished = { autoImportSchool = null },
+                    )
                 }
             }
         }
@@ -1202,7 +1467,13 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                 .padding(bottom = DOCK_BOTTOM_MARGIN)
                 // slide=1 时整条滑到屏幕下沿外；slide=0 就位。平移全程不建绘制层，
                 // 玻璃阴影的圆角不会因合成而闪一下。
-                .offset(y = DOCK_HIDDEN_SHIFT * dockSlide),
+                // 欢迎页退场衔接时 dock 跟着页面淡入一起从下沿滑上来；其余时候 0。
+                .offset(
+                    y = DOCK_HIDDEN_SHIFT * maxOf(
+                        dockSlide,
+                        if (welcomeRevealActive.value) 1f - welcomeReveal.value else 0f,
+                    ),
+                ),
         ) {
             LiquidBottomTabs(
                 selectedTabIndex = { tabIndex },
@@ -1214,14 +1485,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                     LiquidBottomTab(onClick = { selectTab(index) }) {
                         NavIcon(
                             icon = when (index) {
-                                TAB_TODAY -> AppIcons.CalendarEvent
-                                TAB_WEEK -> AppIcons.CalendarWeek
+                                TAB_TODAY -> AppIcons.CalendarCheck
+                                TAB_WEEK -> AppIcons.CalendarDays
                                 else -> AppIcons.User
-                            },
-                            filledIcon = when (index) {
-                                TAB_TODAY -> AppIcons.CalendarEventFilled
-                                TAB_WEEK -> AppIcons.CalendarWeekFilled
-                                else -> AppIcons.UserFilled
                             },
                             label = when (index) {
                                 TAB_TODAY -> "今日"
@@ -1278,6 +1544,10 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
             }
         }
 
+        // 下拉菜单 / 选择面板 / 确认弹窗共用同一份真 backdrop，都画在录制层**外面**。
+        // 下拉菜单压在最底一层：先菜单、再面板、再对话框，后开的盖住先开的。
+        PopupMenuOverlay(host = popupMenu, backdrop = glassBackdrop)
+
         // 选择面板画在最上层：dock 之后、对话框之前。没有面板时它什么都不组合，
         // 也不会挡住任何触摸。
         GlassSheetOverlay(host = glassSheet, backdrop = glassBackdrop)
@@ -1285,6 +1555,38 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         // 确认弹窗和选择面板共用同一份 backdrop，所以必须画在录制层**外面**的同一层。
         // 它不再是独立 Dialog 窗口——那样拿不到真实 backdrop，玻璃会比面板透得多。
         AppDialogOverlay(backdrop = glassBackdrop)
+        }
+
+        // 首启欢迎页画在最上层：实心底盖住 tab，只有新用户第一次进来才出现。
+        // 海报式欢迎页只管「欢迎」：登录去独立登录页（onboardingDone 在登录成功 / 跳过时写），
+        // 认证逻辑仍然只有 JwLoginScreen 那一份。
+        if (showOnboarding) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(AppBackground)
+                    // 从登录页返回时整页淡入；冷启动恒为 1（WelcomeScreen 内部自有入场）。
+                    .graphicsLayer { alpha = welcomeEnterFade.value },
+            ) {
+                WelcomeScreen(
+                    onLogin = {
+                        // 直接进入登录页：loginOrigin / importSchool 要在 NavHost 首帧组合登录页前设好，
+                        // welcomeStartAtLogin 让首帧就是登录页——欢迎页淡出后露出登录页，不闪 tab 页。
+                        // 登录成功后由 finishLogin 的 onboarding 分支落周课表并弹导课面板。
+                        loginOrigin = LOGIN_ORIGIN_ONBOARDING
+                        importSchool = schoolForJw()
+                        welcomeStartAtLogin = true
+                        welcomeRevealActive.value = true
+                        showOnboarding = false
+                    },
+                    onSkip = {
+                        welcomeRevealActive.value = true
+                        showOnboarding = false
+                        uiScope.launch { settingsStore.setOnboardingDone() }
+                    },
+                )
+            }
+        }
 
         // 这里原来还有一张「开学日期对一下」的提醒卡（教务导完、课表本来是空的就问一句）。
         // 已删除：现在导课的开学日取自校历第 1 周，落库的就是真值，再问一遍只是打扰。
@@ -1301,30 +1603,33 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
 @Composable
 private fun TabHost(
     tabIndex: () -> Int,
-    composedTabs: Set<Int>,
-    warmingTab: Int,
+    composedTabs: () -> Set<Int>,
+    warmingTabs: () -> Set<Int>,
     today: @Composable () -> Unit,
     week: @Composable () -> Unit,
     mine: @Composable () -> Unit,
 ) {
+    // 三个都在这里读：状态变化只让 TabHost（和对应 TabSlot）重组，AppRoot 不跟着动。
     val selected = tabIndex()
+    val composed = composedTabs()
+    val warming = warmingTabs()
     Box(Modifier.fillMaxSize()) {
         TabSlot(
-            composed = composedTabs.contains(TAB_TODAY),
+            composed = composed.contains(TAB_TODAY),
             visible = selected == TAB_TODAY,
-            warming = warmingTab == TAB_TODAY,
+            warming = warming.contains(TAB_TODAY),
             content = today,
         )
         TabSlot(
-            composed = composedTabs.contains(TAB_WEEK),
+            composed = composed.contains(TAB_WEEK),
             visible = selected == TAB_WEEK,
-            warming = warmingTab == TAB_WEEK,
+            warming = warming.contains(TAB_WEEK),
             content = week,
         )
         TabSlot(
-            composed = composedTabs.contains(TAB_MINE),
+            composed = composed.contains(TAB_MINE),
             visible = selected == TAB_MINE,
-            warming = warmingTab == TAB_MINE,
+            warming = warming.contains(TAB_MINE),
             content = mine,
         )
     }
@@ -1345,31 +1650,44 @@ private fun TabSlot(
     content: @Composable () -> Unit,
 ) {
     if (!composed) return
+    // 前台/后台用同一份稳定对象下发（不再在切 tab 时换 CompositionLocal 值），
+    // 切 tab 不会让读它的整页组合作用域失效；监听的副作用自己 snapshotFlow 收。
+    val visibility = remember { TabVisibleState(visible || warming) }
+    // 在内容之前同步写：课表页在组合期读 .visible（冻结开关 / 状态栏图标），
+    // 同帧就能读到新值，切回来不会先画一帧旧课表。今日页只在 snapshotFlow 里读，
+    // 写它不会标脏今日页的组合作用域。
+    visibility.visible = visible || warming
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // 预热页与可见页共用同一个图形层节点：预热帧把整页录进这一层，点亮时只把
+            // 图层 alpha 从 0 改成 1，显示列表原样复用，不再在点下去那一帧重录整页。
+            // 原来 warming→visible 会把 graphicsLayer 整节从修饰符链里拿掉，层连同
+            // 录好的显示列表一起销毁，预热等于白做，首次切 tab 仍要重新录一遍整页。
+            // graphicsLayer 放在最前：后面的 zIndex / 触摸拦截 / parked 增删只改动
+            // 它们自己的节点，不会把这一节顶掉重建。
+            .graphicsLayer { alpha = if (visible) 1f else 0f }
+            .zIndex(if (warming) -1f else 0f)
             .then(
-                when {
-                    visible -> Modifier
-                    warming -> Modifier
-                        .zIndex(-1f)
-                        .graphicsLayer { alpha = 0f }
-                        // 看不见的预热页必须拦掉所有触摸：它在最底层，当前页空白处
-                        // 没有可命中节点时事件会穿过来，用户等于隔空点了预热页。
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent().changes.forEach { it.consume() }
-                                }
+                if (warming) {
+                    // 看不见的预热页必须拦掉所有触摸：它在最底层，当前页空白处
+                    // 没有可命中节点时事件会穿过来，用户等于隔空点了预热页。
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
                             }
                         }
-                    else -> Modifier.parked()
+                    }
+                } else {
+                    Modifier
                 },
-            ),
+            )
+            .then(if (!visible && !warming) Modifier.parked() else Modifier),
     ) {
         // 把「是否在前台」传给页面内容：后台页可据此冻结重量级刷新，
         // 等用户切回来那一帧再一次性应用，避免我的页点开关时后台课表全量重算。
-        CompositionLocalProvider(LocalTabVisible provides (visible || warming)) {
+        CompositionLocalProvider(LocalTabVisible provides visibility) {
             content()
         }
     }
@@ -1398,25 +1716,22 @@ private val TAB_ITEM_GAP = 2.dp
 @Composable
 private fun NavIcon(
     icon: ImageVector,
-    filledIcon: ImageVector,
     label: String,
 ) {
     // 未选中的 icon 与文字都是次级灰（TextSecondary），退到glass后面不抢视线；
     // 「选中」不靠给整个 tab 换色：dock 的水滴采样层（LiquidBottomTabs）里那份
-    // alpha=0 的副本整层 tint 成 DockInk（黑），所以只有被水滴盖住的那一段变黑，
+    // alpha=0 的副本整层 tint 成 DockInk（浅黑 / 深白），所以只有被水滴盖住的那一段变黑，
     // 水滴滑走之后同一位置又回到灰。
-    // 这一层同时也是「水滴内显示实心图标」的开关：LiquidBottomTabs 在水滴层把
-    // LocalLiquidBottomTabDropLayer 置 true，这里据此换成 filled 几何——被水滴盖住的
-    // 图标同时变黑、变实心，滑走后回到描边。两层共用同一份 content，只有图标几何不同。
+    // 水滴内图标**保持常规描边、不加粗**（2026-12-17 用户要求）：两层共用同一份 content，
+    // 图标几何完全一致，只差水滴层的着色。
     // dock tab 的尺码与贴底胶囊的 DOCK_PILL_* **有意分开**：2026-12-10 用户要求
     // 「tab 不要改、还原」，改回 21dp + 9sp 之后不要再把这组并进 DockMetrics。
-    val inDropLayer = LocalLiquidBottomTabDropLayer.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(TAB_ITEM_GAP),
     ) {
         Icon(
-            imageVector = if (inDropLayer) filledIcon else icon,
+            imageVector = icon,
             contentDescription = label,
             modifier = Modifier.size(TAB_ITEM_ICON_SIZE),
             tint = TextSecondary,

@@ -25,11 +25,13 @@ import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.EmptyRoom
 import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.semesterWeekOneMonday
+import com.hischedule.app.scraper.JwAccountStore
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.EmptyRoomFilterBar
 import com.hischedule.app.ui.components.EmptyRoomLocationSheet
 import com.hischedule.app.ui.components.LocalGlassSheetHost
+import com.hischedule.app.ui.components.LoginRequiredHint
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.StateTransition
@@ -63,8 +65,15 @@ import kotlinx.coroutines.delay
  * 不需要在这页再登录；票过期时提示和成绩 / 考试两页一字不差。
  */
 @Composable
-fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
+fun EmptyRoomScreen(
+    vm: ScheduleViewModel,
+    onBack: () -> Unit,
+    onOpenLogin: () -> Unit,
+) {
     val context = LocalContext.current
+    // 只在「本机从没存过账号」时把读不到校区判成「要先登录」；存过账号但读不到，
+    // 可能是网络或教务临时抽风，保留原来的「点刷新重试」，别把人也赶去登录页。
+    val neverSignedIn = remember(context) { JwAccountStore.load(context) == null }
     val semester by vm.selectedSemester.collectAsState()
     val state by vm.emptyRoomState.collectAsState()
     val settings by vm.settings.collectAsState()
@@ -348,6 +357,12 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             // 这页有六七种提示态（等楼栋、等查询、没读到、没空教室）和结果列表：
             // 先把当前该显示哪一屏收敛成一个数据，再交给 StateTransition 统一淡入淡出。
             val pane: EmptyRoomPane = when {
+                // 会话失效（没登录 / 过期）统一走登录引导，页面里就有「去登录」，
+                // 不再靠全局 Snackbar 一闪而过；其它失败照旧显示具体错误。
+                state.error != null && state.sessionExpired &&
+                    state.resultsCampusId == campusId &&
+                    state.resultsBuildingId == buildingId ->
+                    EmptyRoomPane.LoginRequired
                 state.error != null &&
                     state.resultsCampusId == campusId &&
                     state.resultsBuildingId == buildingId ->
@@ -355,6 +370,9 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 // 校区一条都没读回来：以前这里会一直停在「正在准备查询…」——
                 // 那句话是假的，其实什么都没在跑（教务没登录、会话过期、网络不通都会走这里）。
                 // 说清事实并给出下一步，用户才知道是去登录还是点刷新。
+                campusId == null && !state.optionsLoading && state.campuses.isEmpty() &&
+                    (neverSignedIn || state.sessionExpired) ->
+                    EmptyRoomPane.LoginRequired
                 campusId == null && !state.optionsLoading && state.campuses.isEmpty() ->
                     EmptyRoomPane.Hint("没读到校区，点右上角刷新重试")
                 // 节次没选时查询会直接返回，先把这个前提说清楚。
@@ -386,10 +404,17 @@ fun EmptyRoomScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
                 when (currentPane) {
                     is EmptyRoomPane.Hint -> HintSlot {
                         if (currentPane.asEmpty) {
-                            EmptyHint(icon = AppIcons.Building, text = currentPane.text)
+                            EmptyHint(icon = AppIcons.DoorOpen, text = currentPane.text)
                         } else {
                             CenteredHint(currentPane.text)
                         }
+                    }
+                    EmptyRoomPane.LoginRequired -> HintSlot {
+                        LoginRequiredHint(
+                            icon = AppIcons.DoorOpen,
+                            verb = "查询空教室",
+                            onLogin = onOpenLogin,
+                        )
                     }
                     EmptyRoomPane.Results -> Column(
                         verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap),
@@ -539,5 +564,7 @@ private val TimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
  */
 private sealed interface EmptyRoomPane {
     data class Hint(val text: String, val asEmpty: Boolean = false) : EmptyRoomPane
+    // 从没登录过、连校区都读不到：这不是网络问题，是缺一份教务会话。
+    data object LoginRequired : EmptyRoomPane
     data object Results : EmptyRoomPane
 }

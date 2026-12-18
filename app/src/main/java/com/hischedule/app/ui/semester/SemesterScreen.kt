@@ -67,12 +67,13 @@ import com.hischedule.app.ui.design.DialogNote
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.Outline
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
+import com.hischedule.app.ui.theme.OnAccent
+import com.hischedule.app.ui.theme.Accent
 
 /**
  * 课表页（数据层仍是一「学期」一条）：按学年分组列出所有课表，点整行设为当前。
@@ -537,10 +538,10 @@ private fun RowAction(
         modifier = Modifier
             .size(CheckBoxSize)
             .clip(shape)
-            .background(if (isSelected) CardInk else AppSurface)
+            .background(if (isSelected) Accent else AppSurface)
             .border(
                 width = 1.25.dp,
-                color = if (isSelected) CardInk else Outline,
+                color = if (isSelected) Accent else Outline,
                 shape = shape,
             ),
         contentAlignment = Alignment.Center,
@@ -549,7 +550,7 @@ private fun RowAction(
             Icon(
                 imageVector = AppIcons.Check,
                 contentDescription = "已选择",
-                tint = OnInteractionInk,
+                tint = OnAccent,
                 modifier = Modifier.size(CheckIconSize),
             )
         }

@@ -258,7 +258,7 @@ interface ScheduleDao {
         if (inserts.isNotEmpty()) upsertCourses(inserts)
     }
 
-    /** 整学期覆盖（JSON 导入 / 重建课表）：清空与重写同一事务，不留空表。 */
+    /** 整学期覆盖（教务导课 / 重建课表）：清空与重写同一事务，不留空表。 */
     @Transaction
     suspend fun replaceCoursesFor(semesterId: String, courses: List<CourseEntity>) {
         clearCourses(semesterId)

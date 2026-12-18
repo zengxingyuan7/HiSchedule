@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,7 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -54,13 +58,14 @@ import com.hischedule.app.domain.ScoreDistribution
 import com.hischedule.app.domain.scoreDistribution
 import com.hischedule.app.domain.summarizeGrades
 import com.hischedule.app.ui.ScheduleViewModel
-import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.ExpandReveal
+import com.hischedule.app.ui.components.LoginRequiredHint
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.PagerDots
 import com.hischedule.app.ui.components.ScoreDistributionBar
 import com.hischedule.app.ui.components.ScoreDistributionSegment
 import com.hischedule.app.ui.components.ScrollPage
+import com.hischedule.app.ui.components.SessionExpiredBanner
 import com.hischedule.app.ui.components.StateTransition
 import com.hischedule.app.ui.components.TermRailPicker
 import com.hischedule.app.ui.components.pressHighlight
@@ -79,6 +84,7 @@ import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.design.PageNote
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionFill
@@ -108,9 +114,14 @@ import kotlinx.coroutines.launch
  * 只组合当前学期，切学期也恒定是一个学期的量。
  */
 @Composable
-fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
+fun GradeScreen(
+    vm: ScheduleViewModel,
+    onBack: () -> Unit,
+    onOpenLogin: () -> Unit,
+) {
     val grades by vm.grades.collectAsState()
     val syncing by vm.gradesSyncing.collectAsState()
+    val sessionExpired by vm.gradesSessionExpired.collectAsState()
     val subScoreLoading by vm.subScoreLoading.collectAsState()
     val context = LocalContext.current
     // 明细手风琴：一次只展开一门，切学期换到别的课后旧 key 自然落空。
@@ -154,9 +165,19 @@ fun GradeScreen(vm: ScheduleViewModel, onBack: () -> Unit) {
             when (state) {
                 "loading" -> HintSlot { CenteredHint("正在获取成绩…") }
                 "empty" -> HintSlot {
-                    EmptyHint(icon = AppIcons.ChartColumn, text = "还没有成绩")
+                    // 缓存为空不等于「真没成绩」：没登录 / 会话过期时说那句是谎报。
+                    LoginRequiredHint(
+                        icon = AppIcons.ChartColumn,
+                        verb = "查看成绩",
+                        onLogin = onOpenLogin,
+                    )
                 }
                 else -> Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
+                    // 缓存照常显示；会话失效时在顶部挂一行安静的「登录已过期，去登录」，
+                    // 不发 Snackbar——那条一闪而过，用户点过刷新却没变化的困惑消不掉。
+                    if (sessionExpired) {
+                        SessionExpiredBanner(verb = "更新成绩", onLogin = onOpenLogin)
+                    }
                     // 顶部只留一张卡：「汇总」和「成绩分布」同卡左右滑（也可以点卡上方的文字标签切），
                     // 原来两张独立的卡占掉两条卡片间距+两条组标题，把课程列表挤到了屏幕外。
                     GradeSummaryCard(summary = summary, distribution = distribution)
@@ -351,7 +372,7 @@ private fun GradeSummaryCard(
     }
 }
 
-/** 卡上方的文字标签：选中用主色 + 半粗，未选中退成组标题的灰。 */
+/** 卡上方的文字标签：选中用品牌互动色 `Accent` + 半粗，未选中退成组标题的灰。 */
 @Composable
 private fun SummaryTab(
     label: String,
@@ -363,7 +384,7 @@ private fun SummaryTab(
         text = label,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) TextPrimary else TextSecondary,
+        color = if (selected) Accent else TextSecondary,
         maxLines = 1,
         modifier = if (clickable) {
             Modifier.clickable(
@@ -387,27 +408,71 @@ private fun SummaryTab(
  */
 @Composable
 private fun SummaryPage(summary: GradeSummary) {
-    HeroMetricContent(
-        heroLabel = "加权绩点",
-        heroValue = gpaText(summary.weightedGpa),
-        // 注脚给「这个绩点是几门课算出来的」：一个 3.10 单独摆着，读者没法判断分量。
-        heroCaption = "共 ${summary.totalCourses} 门",
-        metrics = listOf(
-            HeroMetric("加权平均分", scoreText(summary.weightedAvgScore)),
-            // 没挂过科时「已获」和「尝试」本来就是同一个数，只写一个更省一眼；
-            // 挂过科才写成「已获 / 尝试」，两个数字的差就是被重复算进去的重修学分。
-            HeroMetric("已获学分", creditValue(summary.totalCreditsEarned, summary.totalCreditsAttempted)),
-            HeroMetric(
-                "挂科",
-                "${summary.failedCourses} 门",
-                valueColor = if (summary.failedCourses > 0) DangerInk else null,
+    // 汇总卡按绩点所处的档位染一层极淡的语义色（和成绩分布同一套五档系统色：
+    // 深绿 = 拔尖、绿 = 扎实、蓝 = 平稳、橙 = 刚够、红 = 有挂科）。
+    // 渐变是**铺满整页**的：顶部 16%，往下淡到透明，所以整张卡是「上深下浅」的一片淡色，
+    // 不是只在顶边画一条色带（注释以前写成「只染上沿」，与实现不符，2026-12-18 更正）。
+    // 数字仍是主文字色——颜色说的是「大概什么水平」，不替数字下结论。
+    val band = gpaBandColor(summary)
+    // 必须 fillMaxSize 而不是 fillMaxWidth：这张页和「成绩分布」页在同一个等高 Pager 里，
+    // 汇总页内容比分布页矮，wrap 高度的 Box 只到内容底边，卡顶会露出约 1dp 的白卡底
+    // （2026-12-18 用户报「汇总卡片上面有一条白边」，实测卡顶 3 个物理像素纯白才开始见绿）。
+    // 铺满整页后渐变从卡顶第一行起笔，上沿的白边消失。
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to band.copy(alpha = GpaBandTintAlpha),
+                        1f to Color.Transparent,
+                    ),
+                )
+            },
+    ) {
+        HeroMetricContent(
+            heroLabel = "加权绩点",
+            heroValue = gpaText(summary.weightedGpa),
+            // 注脚给「这个绩点是几门课算出来的」：一个 3.10 单独摆着，读者没法判断分量。
+            heroCaption = "共 ${summary.totalCourses} 门",
+            metrics = listOf(
+                HeroMetric("加权平均分", scoreText(summary.weightedAvgScore)),
+                // 没挂过科时「已获」和「尝试」本来就是同一个数，只写一个更省一眼；
+                // 挂过科才写成「已获 / 尝试」，两个数字的差就是被重复算进去的重修学分。
+                HeroMetric("已获学分", creditValue(summary.totalCreditsEarned, summary.totalCreditsAttempted)),
+                HeroMetric(
+                    "挂科",
+                    "${summary.failedCourses} 门",
+                    valueColor = if (summary.failedCourses > 0) DangerInk else null,
+                ),
             ),
-        ),
-    )
+        )
+    }
 }
 
 /**
- * 分布页：先写统计范围，再放分段条和逐档数量。
+ * 汇总卡底色档位：挂过科直接走警戒红；否则按加权绩点由高到低。
+ * 分数线取 3.5 / 2.5 / 1.5：4.0 与 5.0 两种绩点制下都能分出「拔尖 / 扎实 / 平稳 / 刚够」四档。
+ */
+@Composable
+private fun gpaBandColor(summary: GradeSummary): Color = when {
+    summary.failedCourses > 0 -> ScoreFail
+    summary.weightedGpa >= GpaBandExcellent -> ScoreExcellent
+    summary.weightedGpa >= GpaBandGood -> ScoreGood
+    summary.weightedGpa >= GpaBandAverage -> ScoreAverage
+    summary.weightedGpa >= GpaBandPass -> ScorePass
+    else -> ScoreFail
+}
+
+/** 汇总卡上沿那层底色的浓度：够看出色相，又不和 36sp 的主数字抢对比度。 */
+private const val GpaBandTintAlpha = 0.16f
+private const val GpaBandExcellent = 3.5
+private const val GpaBandGood = 2.5
+private const val GpaBandAverage = 1.5
+private const val GpaBandPass = 1.0
+
+/**
+ * 分布页：先写统计范围，再放竖柱分布图和逐档数量。
  *
  * 这张页只读 [ScoreDistribution]（累计、有效成绩口径），不跟下面的学期切换联动；
  * 课程列表仍只显示当前学期。两个范围在文案上写清楚，避免把「累计 65 门」
@@ -461,7 +526,7 @@ private fun DistributionPage(
         ScoreDistributionBar(
             active = active,
             segments = listOf(
-                // 只有色条带语义色；下方数量一律走默认的主文字色（黑色），
+                // 只有柱子带语义色（轨道是中性 `InteractionPale`）；数量一律走默认主文字色，
                 // 只有不及格那一档的数量用危险红标住——一眼能扫到的只有「挂了多少门」。
                 ScoreDistributionSegment("90–100", distribution.excellent, ScoreExcellent),
                 ScoreDistributionSegment("80–89", distribution.good, ScoreGood),
