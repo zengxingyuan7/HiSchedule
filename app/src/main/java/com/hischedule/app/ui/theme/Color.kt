@@ -61,15 +61,16 @@ data class AppColors(
     val overlayFill: Color,
     val overlayStroke: Color,
     /**
-     * 下拉菜单的表面色：**接近不透明**（浅 #FAFAFA@0.98 / 深 #121212@0.96）。
+     * 下拉菜单的表面色：**半透明玻璃**（浅 #FAFAFA@0.82 / 深 #121212@0.78），配合真采样
+     * 的 vibrancy + blur(16dp) + lens，让菜单看得出是浮在课表上的玻璃，而不是一块实白板。
      *
-     * 这条经过三轮反复，别再凭「越透越像玻璃」改回去：
+     * 沿革：
      * ① 独立 Popup 窗口时期是 0.97 实底（那时拿不到页面图层，采样是空的）；
-     * ② 改成 AppRoot 内的 `PopupMenuOverlay` 真采样后降到官方 DialogContent 档 0.6 / 0.4，
-     *    数学上确实透出了 blur + lens，但菜单底下就是彩色课表格，透出来花花绿绿、字也发虚
-     *    ——2026-12-18 用户明确要求「不要让玻璃板透过底下的内容」；
-     * ③ 现在固定在 0.98 / 0.96：留下的 2%~4% 只为让边缘高光、色散和下方明暗不显得「剪贴上去」，
-     *    肉眼读不出底下是什么内容。**菜单是要读字的浮层，不是装饰玻璃**。
+     * ② 改真采样后降到官方 DialogContent 档 0.6 / 0.4，透视过重、底下彩色课表格发花
+     *    ——2026-12-18 用户明确要求「不要让玻璃板透过底下的内容」，一度提到 0.98 / 0.96；
+     * ③ 2026-12-19 用户反馈菜单「透明度太低」，从近实底收回到 0.82 / 0.78：留出可见的
+     *    背景色散与明暗，但仍压得住彩色格子，正文可读。
+     *    **不要调到 0.6 以下**（会回到发花挡不住字那档）。
      */
     val menuOverlayFill: Color,
     /**
@@ -117,12 +118,24 @@ data class AppColors(
 
     val courseTones: List<CourseTone>,
     val dimmedCourseTone: CourseTone,
+    val avatarTones: List<AvatarTone>,
 )
 
 /** 课程色「三件套」：顶部色带、极浅底色、同色相文字色。 */
 data class CourseTone(
     val header: Color,
     val body: Color,
+    val ink: Color,
+)
+
+/**
+ * 账号头像色「两件套」：圆底 + 压在圆上的字 / 人形图标。
+ *
+ * 按姓名 hash 稳定取色（同一人永远同色），深浅各一套；没有姓名时用中性灰，
+ * 因为「还没身份」的时候不该凭空分到一个身份色。
+ */
+data class AvatarTone(
+    val background: Color,
     val ink: Color,
 )
 
@@ -176,6 +189,34 @@ private val DarkDimmedCourseTone = CourseTone(
     ink = Color(0xFF9BA4AF),
 )
 
+/**
+ * 头像八色，取 iOS 联系人 / Apple ID 默认头像的做法：中等饱和的彩底 + 反白字。
+ * 不用课程的十二色粉彩（那是课表的内容色，且太浅压不住白字），深浅各一套。
+ * 顺序固定，hash 取模稳定；改色值不会改「谁是哪个色」的映射。
+ */
+private val LightAvatarTones: List<AvatarTone> = listOf(
+    AvatarTone(Color(0xFF4A86C8), Color.White), // 蓝
+    AvatarTone(Color(0xFF9B72C9), Color.White), // 紫
+    AvatarTone(Color(0xFFD4709F), Color.White), // 玫粉
+    AvatarTone(Color(0xFFC77B36), Color.White), // 橙
+    AvatarTone(Color(0xFF3E9C8E), Color.White), // 青
+    AvatarTone(Color(0xFFC05555), Color.White), // 珊瑚红
+    AvatarTone(Color(0xFF6A9C42), Color.White), // 绿
+    AvatarTone(Color(0xFF5D86A8), Color.White), // 雾蓝
+)
+
+/** 深色模式同色相压暗一档，字仍用纯白（彩底上白字对比度够）。 */
+private val DarkAvatarTones: List<AvatarTone> = listOf(
+    AvatarTone(Color(0xFF2F5E91), Color.White),
+    AvatarTone(Color(0xFF6B4A95), Color.White),
+    AvatarTone(Color(0xFF9C4B73), Color.White),
+    AvatarTone(Color(0xFF945B28), Color.White),
+    AvatarTone(Color(0xFF28766B), Color.White),
+    AvatarTone(Color(0xFF8F3D3D), Color.White),
+    AvatarTone(Color(0xFF4D7830), Color.White),
+    AvatarTone(Color(0xFF3F617D), Color.White),
+)
+
 val LightAppColors = AppColors(
     // systemGroupedBackground：中性浅灰底。页面不带色相，白卡才显得白。
     background = Color(0xFFF2F2F7),
@@ -209,8 +250,8 @@ val LightAppColors = AppColors(
     dockIdleIcon = Color(0xFF8E8E93),
     overlayFill = Color.White.copy(alpha = 0.46f),
     overlayStroke = Color(0xFF8E8E93).copy(alpha = 0.5f),
-    // 菜单是读字的浮层：留 2% 透光只为不显「剪贴」，不能让人看出底下是课表格（见字段 KDoc）。
-    menuOverlayFill = Color(0xFFFAFAFA).copy(alpha = 0.98f),
+    // 菜单是读字的浮层：2026-12-19 用户嫌太实（透明度太低），收到 0.82 留出玻璃感，仍看得清字。
+    menuOverlayFill = Color(0xFFFAFAFA).copy(alpha = 0.82f),
     // 白玻璃上只压 7% 黑：白底降一档明度（#F8F8F8 → 约 #E7E7E7），下面的课表色相还在。
     menuHighlight = Color(0x12000000),
     glassContainer = Color(0xFFFAFAFA).copy(alpha = 0.4f),
@@ -235,6 +276,7 @@ val LightAppColors = AppColors(
 
     courseTones = LightCourseTones,
     dimmedCourseTone = LightDimmedCourseTone,
+    avatarTones = LightAvatarTones,
 )
 
 val DarkAppColors = AppColors(
@@ -269,8 +311,8 @@ val DarkAppColors = AppColors(
     dockIdleIcon = Color(0xFF98989D),
     overlayFill = Color.Black.copy(alpha = 0.45f),
     overlayStroke = Color.White.copy(alpha = 0.22f),
-    // 深色同理：0.96 让近黑面板不吞掉高光与边缘色散，但看不出底下的内容。
-    menuOverlayFill = Color(0xFF121212).copy(alpha = 0.96f),
+    // 深色同理：0.78 让近黑面板透出玻璃的明暗与边缘色散，同时压住底下亮色格子。
+    menuOverlayFill = Color(0xFF121212).copy(alpha = 0.78f),
     // 深玻璃上提亮 12% 白：实灰 #2C2C2E 在近黑玻璃上会亮成一块补丁，提亮才是「被按到的玻璃」。
     menuHighlight = Color(0x1FFFFFFF),
     glassContainer = Color(0xFF121212).copy(alpha = 0.4f),
@@ -293,6 +335,7 @@ val DarkAppColors = AppColors(
 
     courseTones = DarkCourseTones,
     dimmedCourseTone = DarkDimmedCourseTone,
+    avatarTones = DarkAvatarTones,
 )
 
 /**
@@ -420,24 +463,35 @@ val CourseTones: List<CourseTone>
 val DimmedCourseTone: CourseTone
     @Composable get() = LocalAppColors.current.dimmedCourseTone
 
+/** 账号头像色板（深浅各一套），按姓名 hash 稳定取其中一个。 */
+val AvatarTones: List<AvatarTone>
+    @Composable get() = LocalAppColors.current.avatarTones
+
 /**
- * 课名 → 配色表。不能用「课名哈希 % 色板长度」：八门课里撞两次很常见。
- * 传入的课名按「课程创建先后」排，已有课程的颜色不会被整体挪位。
+ * 课名 → 配色，与课表页 / 桌面挂件同一口径（见 [courseToneMap] 与 [assignCourseColorIndexes]）。
+ *
+ * 分配规则（冲突感知，2026-12-18）已经搬到 `CourseToneAssign.kt`：按创建顺序逐门挑
+ * 第一个不与「同一天 · 节次相交 · 周次相交」的已分配课程撞色的色号。
+ * 原来这里是「index % 色板长度」，第 13 门课起必与第 1 门同色。
  */
-fun courseToneMap(
-    namesInCreationOrder: Collection<String>,
-    tones: List<CourseTone> = LightCourseTones,
-): Map<String, CourseTone> {
-    val distinct = namesInCreationOrder.filter { it.isNotBlank() }.distinct()
-    return distinct.withIndex()
-        .associate { (index, name) -> name to tones[index % tones.size] }
-}
 
 /** 按课名取一组稳定的配色（没有 toneMap 时的兜底）。 */
 fun courseTone(name: String, tones: List<CourseTone> = LightCourseTones): CourseTone {
     if (name.isBlank()) return tones[0]
     val hash = name.fold(0) { acc, c -> acc * 31 + c.code }
     return tones[kotlin.math.abs(hash) % tones.size]
+}
+
+/**
+ * 按名字取一组稳定的头像配色：同一名字永远同一色，深浅各取自己那套。
+ * 先用 [AvatarTones] 取当前模式的色板再传进来；空名返回第一色（调用方通常给默认头像占位）。
+ *
+ * 取模前先取余再 abs：避免 `abs(Int.MIN_VALUE)` 仍是负数的边界，索引不会越界。
+ */
+fun avatarTone(name: String?, tones: List<AvatarTone>): AvatarTone {
+    if (name.isNullOrBlank() || tones.isEmpty()) return tones.first()
+    val hash = name.fold(0) { acc, c -> acc * 31 + c.code }
+    return tones[kotlin.math.abs(hash % tones.size)]
 }
 
 /**

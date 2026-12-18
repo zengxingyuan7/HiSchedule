@@ -78,12 +78,16 @@ import kotlin.math.roundToInt
 /**
  * 通用弹出菜单条目：可选图标 + 文案 + 可选勾选标记 + 点击动作。
  * 课表菜单用「图标 + 文字」，关于页渠道菜单用「文字 + 勾」，同一套组件覆盖。
+ *
+ * @param iconTint 图标颜色，默认 null 走 [TextSecondary]（与其余菜单一致）。
+ *        需要图标与正文同色时（如我的页「登出」要图标加黑）传 `TextPrimary`，别改公共默认值。
  */
 data class PopupMenuItem(
     val label: String,
     val icon: ImageVector? = null,
     val checked: Boolean = false,
     val showCheck: Boolean = false,
+    val iconTint: Color? = null,
     val onClick: () -> Unit,
 )
 
@@ -177,9 +181,9 @@ val LocalPopupMenuHost = compositionLocalOf<PopupMenuHost?> { null }
  * **本函数只登记参数**，真正的面板由 AppRoot 在录制层外的 [PopupMenuOverlay] 画，
  * 所以用的是页面那份 `glassBackdrop`（真采样）。材质配方仍对齐官方 DialogContent
  * （vibrancy + blur(16dp) + lens(24dp, 48dp, depthEffect = true) + Highlight.Plain），
- * 但表面色 [MenuOverlayFill] 已基本不透明（0.98 / 0.96）：菜单底下就是彩色课表格，
- * 透出来既花又虚（用户 2026-12-18 明确否掉）。采样留着只为边缘高光和那 2% 的极轻色散，
- * **不要为了「更像玻璃」把 alpha 调回去**。
+ * 但表面色 [MenuOverlayFill] 是半透明档（浅 0.82 / 深 0.78，2026-12-19 用户反馈
+ * 「透明度太低」调回）：底下彩色课表格透多少由它以 blur 后的柔和色晕给出，
+ * 既能看出玻璃浮在课表上，又不至于花到看不清字。**别调到 0.6 以下**（会回到发花那档）。
  *
  * - 动画：从锚点右上角（向上展开时右下角）缩放 0→1 + 淡入，退出反向收拢。
  *   缩放走仓库那一档低刚度弹簧（见 GROW_X_SPEC），落定前会过冲几个百分点，
@@ -597,7 +601,12 @@ private fun PopupMenuRow(item: PopupMenuItem, rowHeight: Dp) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (item.icon != null) {
-            Icon(item.icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = TextSecondary)
+            Icon(
+                item.icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = item.iconTint ?: TextSecondary,
+            )
             Spacer(Modifier.width(12.dp))
         }
         Text(

@@ -56,6 +56,20 @@
 
 **只有这八档。** 需要「差半号」的字号时，不要新开一档，改看是不是该用相邻那一档。
 
+### 等宽数字 `AppTabular` / `TabularDigits`
+
+`TextStyle(fontFeatureSettings = "tnum")`，只带数字特性、不带字号——和 `AppType` 组合用：
+
+```kotlin
+Text("08:00", style = AppTabular, fontSize = AppType.Footnote)
+```
+
+**什么时候用**：数字成列、或数字会原地改写的地方——课表时间轴起止时间、日期列、
+今日页倒计时与列表时间列、成绩页汇总卡的绩点与指标、统计数字。
+**什么时候别用**：正文、标题、带中文的整句。等宽只对阿拉伯数字生效，套在整段上会让字距发松。
+在已有 `TextStyle`（如 `MaterialTheme.typography.labelSmall`）里合并时用
+`.copy(fontFeatureSettings = TabularDigits)`。
+
 ### 动效 `AppMotion`
 
 `Press` 110 · `Fade` 180 · `Expand` 220 · `SheetIn` 160 · `SheetOut` 150 · `SubPage` 320（毫秒）
@@ -73,7 +87,8 @@
 `TextPrimary` / `TextSecondary` / `Divider` / `CardDivider`（设置卡内分割线，比 `Divider` 淡一档；**别拿 `Divider` 画卡内线**） / `TimetableLine`（课表网格虚线，沿用旧淡灰；全局 divider 已换系统灰，浅色 #DCDCE0 比系统灰再淡一档） / `Outline` / `RowPressed` ·
 `IdleCell` · `WarningBg` / `WarningInk` · `DangerInk` · `OnlineInk`（只给「在线」状态点与文字）·
 `ScoreExcellent` / `ScoreGood` / `ScoreAverage` / `ScorePass` / `ScoreFail` ·
-`TopScrim` · `CourseTones` / `DimmedCourseTone`（每门课 `header` 顶部色带 / `body` 淡底 / `ink` 同色相文字）
+`TopScrim` · `CourseTones` / `DimmedCourseTone`（每门课 `header` 顶部色带 / `body` 淡底 / `ink` 同色相文字）·
+`AvatarTones` / `avatarTone`（账号头像八色，按名字稳定取色，圆底 + 反白字；深浅各一套，**不碰 `Accent` 交互色**）
 
 **颜色分三层（2026-12-17 主题重做 · Apple 设计语言口径；同日晚按用户要求把课表页与课程色还原为旧画法，基底 / 强调色 / 去柔光 / SoftTone 退场保留）：**
 
@@ -84,10 +99,11 @@
    `AppRoot.glassBackdrop` 四处都只垫 `AppBackground` 纯色（仍须同源，否则模糊带错位）。
    欢迎页也用系统灰底 + 一团极淡 `Accent` 柔光（`WelcomePalette`，只属于首启），不再有暖纸底与三团彩光。
 2. **强调色 —— 全 App 唯一交互色**：`Accent` = systemBlue（浅 `#007AFF` / 深 `#0A84FF`），
-   只给可交互 / 选中 / 主操作：开关 `AppSwitch`、`PagerDots` 选中项、
-   成绩页选中标签、选周实心圆、空教室节次胶囊、学期 / 同步勾选、轻提示动作字、
-   主按钮（实心 CTA 用 `Accent` 填充 + `OnAccent` 字，欢迎页主按钮同）。
-   `InteractionInk` 退为正文墨色 / 黑白标记（不再做交互色）；正文文字不染蓝。
+   只给可交互 / 选中 / 主操作：开关 `AppSwitch`、选周实心圆、空教室节次胶囊、
+   学期 / 同步勾选、主按钮（实心 CTA 用 `Accent` 填充 + `OnAccent` 字，欢迎页主按钮同）。
+   **成绩页选中标签与分页点 2026-12-19 按用户要求换回墨色**：标签用 `TextPrimary`、
+   `PagerDots` 传 `activeColor = InteractionInk`，不再染蓝（组件默认值仍是 `Accent`）。
+   `InteractionInk` 为正文墨色 / 黑白标记（不再做交互色）；正文文字不染蓝。
    底部 dock tab 选中态用 `DockInk`（浅色黑 / 深色白），不染蓝（2026-12-17 用户要求还原）。
 3. **内容与语义色 —— 小面积**：课程 12 色三件套（下面单独说，已还原旧画法）、成绩五档
    （`Score*`：深绿 / 绿 / 蓝 / 橙 / 红 = 系统语义阶梯）、`OnlineInk`（绿）、`Warning*`（橙）、
@@ -113,7 +129,7 @@
 
 **周次的选中态分两种画法**（`WeekPickStyle`，别再统一成一种）：
 
-- 周次网格的单选档（`Solid`）：蓝色实心圆 + 反色数字，全场只有一颗落点；本周页的「选择周次」底部面板走这一档，正在看的那一周同样是唯一一颗 `Accent` 实心圆。
+- 周次网格的单选档（`Solid`）：蓝色实心圆 + 反色数字，全场只有一颗落点；本周页的「选择周次」底部面板走这一档，正在看的那一周同样是唯一一颗 `Accent` 实心圆。**未选中的圆保留 0.5dp 淡化灰边空心圆**（2026-12-19：用户嫌原先 1dp `Divider` 灰边脏、又嫌纯裸数字分不清边界，取中间值把线宽减半，既保住格子边界又降墨水）；已选实心圆与本周 1.5dp 蓝环走 `Accent`；点击热区仍是整格。
 - 多选「课程周期」→ `Ring`：2dp 空心环 + Accent 加粗数字，不铺色。多选经常一选十几周，
   实心圆排三行就是一堵色块；环只留轮廓，墨水量降下来但仍闭合可辨。
 - `Ring` 下的本周未选用 **1dp** 细环 + Accent 数字，靠线宽和字重与已选分开，**不另借颜色**。
@@ -131,7 +147,7 @@
 
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
-| `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊（`topBlur = false` 可关，默认开；今日页 / 我的页也已恢复）、系统拉伸过卷、边缘渐隐。录制层垫的是 `AppBackground` 纯色（与 `AppRoot` / `SubPage` 同源） |
+| `ScrollPage` | `components/ScrollPage.kt` | 所有可滚动页面。自带顶栏模糊（`topBlur = false` 可关，默认开；今日页 / 我的页也已恢复）、系统拉伸过卷、边缘渐隐。录制层垫的是 `AppBackground` 纯色（与 `AppRoot` / `SubPage` 同源）。**没有标题栏但要放悬浮圆钮**（如我的页右上角「更多」）：传 `topBar`（自己写 `statusBarsPadding` + 对齐）+ `topBarHeight = 0.dp`，内容不往下推、圆钮仍拿到玻璃采样源；位置与课表页「+」一致——状态栏下 64dp 高的行、右缘 16dp、垂直居中 |
 | `PageTopBar` | `components/PageTopBar.kt` | 二级页顶栏（返回 + 居中标题 + 可选右动作）。换字用 `TopBarContentFade` |
 | `RoundBackButton` | `components/RoundBackButton.kt` | 顶栏左侧圆玻璃返回键（`PageTopBar` 内部已用） |
 | `FadeAwayTitle` | `components/FadeAwayTitle.kt` | 随滚动淡出的大标题容器（今日页日期、我的页「我的」）：上划时按滚动进度慢慢缩小、变淡、往左上偏移，最后消失；不固定、不改布局，回顶原样回来 |
@@ -153,18 +169,18 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `SettingsCard` | `components/settings/SettingsCard.kt` | 唯一的分组卡片（白底 20dp 圆角 + 可选组标题）。标题要能切本组取值时传 `titleAction`（标题整行可点 + 右侧双尖角）与 `titlePopup`（菜单锚在标题行）；不传则标题仍是静态灰字。卡内分割线走 `CardDivider`（比全局 `Divider` 淡一档，2 物理像素不变） |
 | `SettingsStyle` | 同上 | 卡片 / 行 / 图标的全部尺寸常量 |
 | `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头）。图标是一枚**裸描边图标**（20dp、与标题同色，不套任何底框、不按行分色相）；行高 58dp / 双行 82dp（2026-12-18 与 WorkBuddy 对比后放宽）；`SettingsCard` 用默认 `dividerStart = SettingsStyle.DividerStart` 让分割线对齐标题。`titlePrefix` 是标题前同字号次级色的一段（考试页的 `12-10` 日期），**长度必须固定**才排得成一列，别拿它当第二段标题。值默认单行、最宽 170dp（防学期名挤掉标题）；学籍卡的长学院名传 `valueMaxWidth = 240.dp` |
-| `AccountHero` | `components/settings/AccountHero.kt` | **我的页顶部居中账号区**（2026-12-18 取代 `AccountStatusRow`）：72dp **白底**头像（`ProfileAvatar(backgroundColor = AppSurface)`，与账号页身份头同尺寸，**不套描边环**——环会压住右下角在线绿点）+ 姓名 22sp SemiBold + **一行副行** 13sp（状态位：在线 `@学号` / 离线 `WarningInk`「离线 · 需重新登录」/ 未登录「登录后可自动导入课表、查看成绩」；**不再显示学籍摘要，只有两行**）。**不套白卡**，直接坐页面灰底、占原「我的」标题位置；点击热区只包内容、不通栏（`BoxWithConstraints` + `widthIn` 收宽、居中）；**按下不给底色反馈**（`noRippleClick`，2026-12-18 用户去掉卡片式按压块——这块区域本来就不是卡片，浮出一块圆角灰块像凭空插了张卡），在线点进账号页、离线/未登录点进登录页；正常态不写「在线」（绿点唯一）、异常态不另放按钮 |
+| `AccountHero` | `components/settings/AccountHero.kt` | **我的页顶部居中账号区**（2026-12-18 取代 `AccountStatusRow`）：72dp 彩底字标头像（`ProfileAvatar`，按名字稳定取色，与账号页身份头同尺寸，不套描边环）+ 姓名 22sp SemiBold + **至多一行副行** 13sp（状态位：在线纯学号（不挂 @，2026-12-19 用户要求）/ 离线 `WarningInk`「离线 · 需重新登录」/ 未登录传 `null` 不渲染——2026-12-19 删掉引导语小字；**不显示学籍摘要**）。**不套白卡**，直接坐页面灰底、占原「我的」标题位置；点击热区只包内容、不通栏（`BoxWithConstraints` + `widthIn` 收宽、居中）；**按下不给底色反馈**（`noRippleClick`，2026-12-18 用户去掉卡片式按压块——这块区域本来就不是卡片，浮出一块圆角灰块像凭空插了张卡），在线点进账号页、离线/未登录点进登录页；正常态不写「在线」（绿点唯一）、异常态不另放按钮 |
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
 | `SettingsDivider` | 同上 | 组内细线，2 物理像素（比发丝线粗一点），缩进由卡片下发 |
 | `HeroMetricCard` | `components/settings/HeroMetricCard.kt` | **一个主数字 + 最多三枚并排指标**的汇总卡（成绩页加权绩点）。标题交给 `SettingsCard` 放在卡片外，避免撑高卡片；主数字和指标行之间只用留白分组；只在「好几个数字里只有一个是要先看到的那个」时用；数字没有主次就用 `SettingsCard` + `SettingsRow` 一行一个，只有一个数字也别套。内容也单独导出为 `HeroMetricContent`（不带卡片外壳），给已经把内容放进自己卡片的调用方（成绩页「汇总 / 成绩分布」同卡左右滑） |
 | `ScoreDistributionBar` | `components/ScoreDistributionBar.kt` | **一组有序区间 + 每段一个计数**的竖柱分布图（成绩页分数段）：每列自上而下是「数量 → 竖柱（浅色轨道兜底，柱高按最大档归一）→ 区间名」，三者同列居中；柱颜色由调用方传入，成绩页按 `ScoreExcellent → ScoreFail` 使用五档语义色；`active = true` 时柱子从 0 长到目标高度（360ms + 逐档错峰 28ms），切走再回来重播；只用于结构分布，不用于时间趋势或多系列对比 |
-| `PagerDots` | `components/PagerDots.kt` | **2–5 页的分页导航点**：未选中 6dp 中性灰圆点（`InteractionInk` 22% 透明度，不用偏蓝的 `Outline`），当前页拉成 18dp 胶囊（`Accent` 系统蓝），切换时宽度 180ms 过渡；只是状态指示不做点击（切页入口留给标签或手势），只有一页时不渲染。成绩页「汇总 / 成绩分布」卡下方居中 |
+| `PagerDots` | `components/PagerDots.kt` | **2–5 页的分页导航点**：未选中 6dp 中性灰圆点（`InteractionInk` 22% 透明度，不用偏蓝的 `Outline`），当前页拉成 18dp 胶囊（默认 `Accent` 系统蓝，可用 `activeColor` 覆盖），切换时宽度 180ms 过渡；只是状态指示不做点击（切页入口留给标签或手势），只有一页时不渲染。成绩页「汇总 / 成绩分布」卡下方居中，选中点传 `activeColor = InteractionInk` 换墨色（2026-12-19 用户要求） |
 | `TermRailPicker` | `components/TermRailPicker.kt` | **学年轨道 + 当前学年的学期并排**的二级选择器（成绩页 / 考试页）。学年点击落到该学年最新学期，学期点击精确切换；两级各共用一条 2dp 短线，宽度取选中文字实测宽度但封顶 18dp（居中短划，不通栏）、贴着文字下沿留 3dp，切换时滑动并同步变宽变窄；右侧可带一个结论数字（绩点 / 场次）；结论标签默认灰色小字，传 `trailingLabelEmphasized` 时与数字同色同字重（考试页「共 5 场」连成一句）。学期不是层级选择时不要用 |
 | `EmptyRoomFilterBar` | `components/EmptyRoomFilters.kt` | 空教室查询页的四行条件栏：① 周次行左右等宽对称（`‹ 第 N 周 ›`，无日期区间小字、无「今天」按钮）；② 星期条（7 列 + 滑动下划线，高 48dp、底部留 4dp 让日期不贴着线）；③ 节次行（`节次` 标签 + 独立文字胶囊，未选无底色、选中 `Accent` 实心反白（`OnAccent` 字），无整条灰轨道、无红字警告）；④ 地点行（`地点` 标签 + `校区 · 楼栋` Body/Medium + Selector 尖角，无灰底无建筑图标）。前两行间距 6dp，后组 8dp，组间 12dp，卡片内边距 16/12，不用分隔线 |
 | `EmptyRoomLocationSheet` | `components/EmptyRoomFilters.kt` | 空教室的校区 + 楼栋选择：一张 `GlassSheet` 上半 `CampusRail` 选校区、下半 `BuildingList` 单选楼栋（两段之间只用留白分隔，无分割线）；内容区固定高度 `LocationSheetBodyHeight`（校区轨 + 楼栋列表上限），切校区或加载中提示时面板不忽高忽低。换校区不关面板，楼栋换成新校区那份（`/cdjy/cdjyMobile_cxXqlhList.html`）；选中楼栋才关闭并开始查询。楼栋是查询条件（`lh`），没有「全部楼栋」 |
 | `FormRow` + `InlineTextField` | `components/FormRow.kt` | 设置类表单的「左标签 + 右值输入」行：无边框、值右对齐，扫一列先看标签 |
 | `AuthField` | `components/AuthField.kt` | **卡片表单行**（2026-12-17 登录页终稿）：左侧固定标签（学号 / 密码 / 验证码，13sp）+ 右侧无边框输入（15sp）+ 可选尾部部件（密码闭眼 / 睁眼、验证码图、重发文字动作）。自己不画底板与边框，行高 58dp / 左右缩进取 `SettingsStyle`，必须放在 `SettingsCard` + `SettingsDivider` 里；聚焦时标签与光标转 `Accent`，出错转 `DangerInk`，禁用整体压暗；常驻标签不消失，占位另传 `placeholder`。只给登录页用；设置页行内输入仍用 `FormRow` + `InlineTextField` |
-| `ProfileAvatar` | `components/ProfileAvatar.kt` | 账号头像：圆形 + 姓名里的「名」（`givenNameOf(姓名)` 剥姓，含常见复姓表；无姓名退回描边人形）。大字头像（≥64dp，资料页 / 我的页账号区 72dp）显示名全字、超过两字取前两字，字号单字 22sp / 双字 17sp；小头像（&lt;64dp，如旧版账号行 40dp）只显示名首字、15sp。在线时右下角叠 `OnlineInk` 绿点 + 描边环（`ringColor` 传绿点所压的那层颜色）。`backgroundColor` 默认灰 `SurfaceContainer`；**直接坐页面灰底的位置（我的页账号区、学生账号页身份头）传 `AppSurface` 白底**，灰底上才分得清。**绿点是全页唯一在线标记**，旁边不再配状态圆点 /「在线」文字；普通设置行行首图标别套它 |
+| `ProfileAvatar` | `components/ProfileAvatar.kt` | 账号头像：圆形 + 姓名里的「名」（`givenNameOf(姓名)` 剥姓，含常见复姓表；无姓名退回中性灰底 + 描边人形）。**彩底按名字稳定取色**（`avatarTone(name, AvatarTones)`，八色深浅各一套，同一名字永远同一色；取 iOS 联系人 / Apple ID 默认头像做法，2026-12-19 用户嫌白底黑字太单调）；没有姓名时不给身份色，保持中性灰底。大字头像（≥64dp，资料页 / 我的页账号区 72dp）显示名全字、超过两字取前两字，字号单字 36sp（`Display`）/ 双字 22sp（`Hero`）；小头像（&lt;64dp）只显示名首字、17sp（`Title`）。72dp 圆内接正方形边长约 51dp，单字 36sp 四周仍留约 18dp、双字 22sp 并排约 44dp，饱满但不顶圆边（2026-12-19 用户嫌字小留白多后整体上提一档）。字 / 人形图标一律反白（`tone.ink`）。在线时右下角叠 `OnlineInk` 绿点 + **页面底色 `AppBackground` 描边环**（不取头像色：同色描边在头像外那半圈会露成彩弧），绿点往圆心收半个点径、**压住头像圆周**（贴外接方框会浮在圆外、不与头像重叠）。**绿点是全页唯一在线标记**，旁边不再配状态圆点 /「在线」文字；普通设置行行首图标别套它 |
 | `courseBarBand` | `components/CourseBar.kt` | 白卡左缘的课程色带：中间贴边笔直、两端按比卡片圆角更平缓的弧被裁细到消失（今日页焦点卡、课程详情卡共用）。**调用方必须已按同一圆角裁切卡片**，否则弯尾会探出卡外；课表格子里的横色带不用它 |
 | `AppSwitch` | `components/AppSwitch.kt` | 唯一的开关 |
 | `SuggestList` | `design/SuggestList.kt` | **输入框获得焦点后在下方列候选**（账号簿）：点一行即选中，行尾 × 删除（两步确认） |
@@ -174,10 +190,10 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | 组件 | 文件 | 什么时候用 |
 |---|---|---|
 | `PrimaryPillButton` | `components/PrimaryPillButton.kt` | **一屏唯一的主行动**：全宽 56dp `Accent` 实心胶囊 + `OnAccent` 文字，按下轻缩 0.97，禁用降到 0.4 透明度（欢迎页「登录教务，导入课表」用；登录页 2026-12-17 改回贴底 `GlassDock`，不再用它）。页面内轻动作用 `SoftPillButton`，玻璃层动作用 `LiquidActionButton` |
-| `SoftPillButton` | `design/SoftPillButton.kt` | **页面正文里**的动作：白底胶囊（primary）或纯灰字（secondary） |
+| `SoftPillButton` | `design/SoftPillButton.kt` | **页面正文里**的动作：白底胶囊（primary）或纯灰字（secondary），纯文字、无前置图标。关于页「检查更新」即此样式，状态文案为检查更新 / 检查中… / 已是最新版本 / 下载中 N% / 点击安装，按最宽档（`已是最新版本` / `下载中 100%`）定宽、换字不横移 |
 | `LiquidActionButton` | `components/LiquidActionButton.kt` | **功能层**（顶栏 / dock / 浮在滚动内容之上）的玻璃胶囊，默认填 `GlassButtonFill`；`shape` 默认正圆胶囊，登录卡主按钮传卡片圆角改圆角矩形并自给高度 |
 | `TextActionButton` | `components/TextActionButton.kt` | 玻璃容器**内部**的「取消 / 确定」（glass on glass 禁止，退成纯文字） |
-| `RoundIconButton` | `components/RoundIconButton.kt` | 圆形玻璃图标按钮（返回 / 更多 / 导入），默认填 `GlassButtonFill` |
+| `RoundIconButton` | `components/RoundIconButton.kt` | 圆形玻璃图标按钮（返回 / 更多 / 导入），默认填 `GlassButtonFill`。「更多」菜单的竖三点符用 `AppIcons.MoreVertical`（Lucide ellipsis-vertical 官方三圆几何）+ `AnimatedPopupMenu`（我的页右上角「登出」即此样式，点一下直接退、不走确认面板；菜单项 `iconTint = TextPrimary` 让图标与文字同色加黑） |
 | `FlatIconAction` | `design/FlatIconAction.kt` | 页面正文里的扁平入口：**图标在上、文字在下**。竖排是为了让并排几个的图标落在同一水平线上，名字长短不齐也不会把图标推开。整格可点用 `pressHighlight`。图标是 22dp **裸描边图标**（主文字色，不套底框、不按入口分色相；今日页「空教室 / 考试 / 成绩」即此样式）。玻璃层 / 主要动作别用它，见 KDoc |
 | `PillStyle` | `components/PillStyle.kt` | 胶囊尺寸（40dp 高 / 18dp 圆角），供上面两个复用 |
 | `SoftPillHeight` / `SoftPillPaddingH` | `design/SoftPillButton.kt` | 需要给胶囊**定宽**时用来算宽度（换字不横移） |
@@ -195,7 +211,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `GlassSheet` / `GlassSheetCard` | `components/GlassSheet.kt` | 底部大面板（真 backdrop + vibrancy + blur 16dp）。标题下的说明传 `note`，不要自己写 `Text` |
 | `WheelPickerSheet` / `WheelSpec` | `components/WheelSheets.kt` | **滚轮选择面板的唯一入口**：列数 / 列宽 / 行高 / 可见行数都是参数。`DurationSheet` 是它的单列特例 |
 | `rememberWheelRangeState` | `components/WheelRange.kt` | **区间滚轮**（节数、时段起止）的联动状态：两侧各记「用户定下的值」，被顶开只是临时位移，滚回来会自己回原位 |
-| `AnimatedPopupMenu` / `PopupMenuItem` | `components/AnimatedPopupMenu.kt` | 自绘下拉菜单（「更多」菜单）。**直接调用，不要再包一层 `XxxMenuPopup`**；由 AppRoot 的 `PopupMenuOverlay` 画在录制层外（真 backdrop + vibrancy + blur(16dp) + lens(24/48dp) + `MenuOverlayFill`）；**表面色接近不透明（浅 0.98 / 深 0.96），菜单不透视底下内容**（2026-12-18 用户明确要求，别再调回 0.6），**不用独立 Popup 窗口 / `emptyBackdrop`** |
+| `AnimatedPopupMenu` / `PopupMenuItem` | `components/AnimatedPopupMenu.kt` | 自绘下拉菜单（「更多」菜单）。**直接调用，不要再包一层 `XxxMenuPopup`**；由 AppRoot 的 `PopupMenuOverlay` 画在录制层外（真 backdrop + vibrancy + blur(16dp) + lens(24/48dp) + `MenuOverlayFill`）；**表面色半透明玻璃（浅 0.82 / 深 0.78，2026-12-19 用户反馈透明度太低调回；别低于 0.6）**，**不用独立 Popup 窗口 / `emptyBackdrop`** |
 | `ExpandReveal` | `components/ExpandReveal.kt` | 从行下缘长出内容（手风琴） |
 | `DialogType` | `components/DialogType.kt` | **弹窗排版的唯一出处**：标题 / 说明 / 按钮三档字号，居中弹窗与底部面板共用 |
 
@@ -406,6 +422,11 @@ Main 通道是子先父后，第一段位移会白丢一帧。
   收集端必须先 `cancel` 上一条 + `dismiss` 当前胶囊再显示新的——`SnackbarHostState`
   内部是 mutex，各条 `launch` 会排成一队，三条连着来最后一条要等十几秒。
   同一句文案还在屏幕上时忽略重复（连点同一个按钮不该闪两下）。
+  **只发失败 / 关键结果**（2026-12-19 用户嫌打扰太多）：过程播报（正在读取 / 正在更新 /
+  正在刷新 / 会话恢复阶段日志）与常规成功播报（同步完成 / 已更新 N 条 / 已导出备份 /
+  已恢复 N 张 / 更新包已下载 / 已在课表里了）全删——界面当场变了就是反馈，只有界面上
+  看不出的（导入失败、课表不完整、跳过记录、恢复失败）才弹。提示只有纯文字，**没有动作按钮**：
+  会话失效由各页内横条（`LoginRequiredHint`）承载，`UiMessageAction` 链路已删。
 
 ### 内容
 

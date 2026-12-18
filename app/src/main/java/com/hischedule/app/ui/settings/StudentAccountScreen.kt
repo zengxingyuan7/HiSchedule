@@ -51,7 +51,6 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.Accent
-import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
@@ -65,9 +64,9 @@ import kotlinx.coroutines.withContext
 /**
  * 学生账号页（`ROUTE_ACCOUNT`）：从「我的」第一张卡（已登录态）点进来的社交平台式主页。
  *
- * 结构：身份头（首字头像 + 在线绿点 + 姓名 + @学号；在线时绿点是唯一状态标记，
+ * 结构：身份头（彩底字标头像 + 在线绿点 + 姓名 + 学号（不挂 @）；在线时绿点是唯一状态标记，
  * 离线时多一行灰色「离线 · 需重新登录」文字）→ 学籍信息卡
- * （学院 / 专业 / 班级 / 年级，拿不到的字段整行隐藏；学号、姓名已在身份头展示，不重复）→ 退出登录。
+ * （学院 / 专业 / 年级 / 班级，拿不到的字段整行隐藏；学号、姓名已在身份头展示，不重复）→ 退出登录。
  *
  * 离线时身份头下方多一段说明 + 「重新登录」主按钮；退出登录走贴底确认面板，
  * 确认后由 [onLogout] 清账号并回到「我的」。
@@ -145,8 +144,8 @@ fun StudentAccountScreen(
     val infoRows = buildList {
         profile?.college?.takeIf { it.isNotBlank() }?.let { add("学院" to it) }
         profile?.major?.takeIf { it.isNotBlank() }?.let { add("专业" to it) }
-        profile?.className?.takeIf { it.isNotBlank() }?.let { add("班级" to it) }
         profile?.grade?.takeIf { it.isNotBlank() }?.let { add("年级" to it) }
+        profile?.className?.takeIf { it.isNotBlank() }?.let { add("班级" to it) }
     }
 
     ScrollPage(
@@ -166,14 +165,12 @@ fun StudentAccountScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 白底头像，与我的页账号区同一规格（2026-12-18 用户：点进来也要是白底）。
-            // 绿点描边取白底，在线标记压在头像圆里而不是浮在页面灰底上。
+            // 彩底头像按名字稳定取色，与我的页账号区同一规格（2026-12-19 用户嫌白底太单调）。
+            // 绿点描边由头像组件自己取页面底色，在线标记压在头像圆里。
             ProfileAvatar(
                 givenName = givenNameOf(name),
                 online = online,
                 size = 72.dp,
-                ringColor = AppSurface,
-                backgroundColor = AppSurface,
             )
             Spacer(Modifier.height(AppSpacing.Md))
             Text(
@@ -187,7 +184,7 @@ fun StudentAccountScreen(
             )
             Spacer(Modifier.height(AppSpacing.Xs))
             Text(
-                text = if (user.isBlank()) "未登录" else "@$user",
+                text = if (user.isBlank()) "未登录" else user,
                 fontSize = AppType.BodySmall,
                 color = TextSecondary,
             )

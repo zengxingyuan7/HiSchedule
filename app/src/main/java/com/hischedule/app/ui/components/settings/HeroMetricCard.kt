@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -102,6 +103,7 @@ fun HeroMetricContent(
         Row {
             Text(
                 text = heroValue,
+                style = AppTabular,
                 fontSize = AppType.Display,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
@@ -150,6 +152,7 @@ private fun RowScope.HeroMetricCell(metric: HeroMetric) {
         Spacer(Modifier.height(2.dp))
         Text(
             text = metric.value,
+            style = AppTabular,
             fontSize = AppType.RowTitle,
             fontWeight = FontWeight.SemiBold,
             color = metric.valueColor ?: TextPrimary,

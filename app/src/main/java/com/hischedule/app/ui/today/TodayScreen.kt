@@ -71,6 +71,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppTag
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.FlatIconAction
@@ -163,8 +164,10 @@ fun TodayScreen(
     val slots = buildSlots(todayCourses(semester, courses, today), settings.periodTimes, today, now)
     // 同一门课在今日页和本周页是同一个颜色，大卡的色带和清单行的竖条都靠它认。
     val tones = CourseTones
-    val toneMap = remember(courses, tones) {
-        courseToneMap(courses.sortedBy { it.id }.map { it.name }, tones)
+    // 与课表页同一个分配函数：不在同一格子里的课才可能同色。
+    val totalWeeks = semester?.totalWeeks ?: 0
+    val toneMap = remember(courses, tones, totalWeeks) {
+        courseToneMap(courses, tones, totalWeeks)
     }
 
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -490,8 +493,10 @@ private fun FocusCard(slot: TodaySlot, tone: CourseTone, now: LocalDateTime) {
                     AppTag(text = statusText, container = tone.body, content = tone.ink)
                     Spacer(Modifier.weight(1f))
                     if (countdown != null) {
+                        // 倒计时每分钟改写一次，等宽数字才不会让右端的卡片边缘跟着数字宽度跳。
                         Text(
                             text = countdown,
+                            style = AppTabular,
                             fontSize = if (countdownIsUrgent) AppType.Title else AppType.Body,
                             fontWeight = if (countdownIsUrgent) FontWeight.SemiBold else FontWeight.Medium,
                             color = tone.ink,
@@ -688,6 +693,7 @@ private fun TodayExamFocusCard(exam: Exam, now: LocalDateTime, onClick: () -> Un
                     if (countdown != null) {
                         Text(
                             text = countdown,
+                            style = AppTabular,
                             fontSize = AppType.Title,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary,
@@ -978,6 +984,7 @@ private fun TodayListRow(slot: TodaySlot, tone: CourseTone) {
             if (slot.start != null) {
                 Text(
                     text = slot.start.format(TimeLabel),
+                    style = AppTabular,
                     fontSize = AppType.BodySmall,
                     fontWeight = FontWeight.Medium,
                     color = TextSecondary,
@@ -988,6 +995,7 @@ private fun TodayListRow(slot: TodaySlot, tone: CourseTone) {
             if (slot.end != null) {
                 Text(
                     text = slot.end.format(TimeLabel),
+                    style = AppTabular,
                     fontSize = AppType.Footnote,
                     color = TextSecondary,
                     maxLines = 1,

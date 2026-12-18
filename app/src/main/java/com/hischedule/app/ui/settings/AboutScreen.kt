@@ -1,6 +1,5 @@
 package com.hischedule.app.ui.settings
 
-import android.content.ClipData
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -70,7 +69,6 @@ import com.hischedule.app.ui.theme.Outline
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
-import com.hischedule.app.CrashGuard
 import com.hischedule.app.ui.MessageCenter
 
 /** 顶部文案区与第一张卡片之间的留白。 */
@@ -95,11 +93,6 @@ fun AboutScreen(
     val settings by vm.settings.collectAsState()
     val scope = rememberCoroutineScope()
 
-    // 崩溃记录只在进入这一页时读一次：它是文件 IO，跟着重组跑没意义。
-    val crashAvailable = remember(context) { CrashGuard.lastReport(context).orEmpty().isNotBlank() }
-    val clipboard = remember(context) {
-        context.getSystemService(android.content.ClipboardManager::class.java)
-    }
     val version = remember(context) {
         runCatching {
             @Suppress("DEPRECATION")
@@ -213,23 +206,6 @@ fun AboutScreen(
                 title = "开源许可",
                 value = "GPL-3.0",
                 onClick = onOpenLicenses,
-            )
-            SettingsDivider()
-            // 诊断信息：App 没有崩溃上报，异常堆栈只留在本机（见 [CrashGuard]）。
-            // 这一行就是把它交出去的唯一出口——复制全文，用户自己贴到 Issues。
-            // 行尾写「有 / 无」而不是藏起来：没有记录时点进去也应该得到一句明确的答复。
-            SettingsRow(
-                title = "诊断信息",
-                value = if (crashAvailable) "有崩溃记录" else "无记录",
-                onClick = {
-                    val report = CrashGuard.lastReport(context)
-                    if (report.isNullOrBlank()) {
-                        MessageCenter.post("没有崩溃记录")
-                    } else {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Hi 课表崩溃记录", report))
-                        MessageCenter.post("崩溃记录已复制，可贴到 GitHub Issues 里")
-                    }
-                },
             )
         }
 

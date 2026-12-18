@@ -35,7 +35,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -107,7 +106,6 @@ import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.LocalPopupMenuHost
 import com.hischedule.app.ui.components.PopupMenuHost
 import com.hischedule.app.ui.components.PopupMenuOverlay
-import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.course.AddCourseScreen
 import com.hischedule.app.ui.course.CourseManageScreen
 import com.hischedule.app.ui.emptyroom.EmptyRoomScreen
@@ -126,7 +124,6 @@ import com.hischedule.app.ui.settings.MineScreen
 import com.hischedule.app.ui.settings.StudentAccountScreen
 import com.hischedule.app.ui.settings.SemesterWeeksSheet
 import com.hischedule.app.ui.settings.StartDateSheet
-import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.TextPrimary
@@ -149,6 +146,8 @@ private const val ROUTE_ACCOUNT = "account"
 private const val ROUTE_SEMESTERS = "semesters"
 private const val ROUTE_TIMETABLE = "timetableSettings"
 private const val ROUTE_ADD_COURSE = "addCourse"
+/** 画布排课：长按课表空白格拖出的那一段，直接带着时段进新建课程。 */
+private const val ROUTE_ADD_COURSE_AT = "addCourseAt/{day}/{start}/{end}/{week}"
 private const val ROUTE_COURSE_MANAGE = "courseManage"
 /** 课程管理进来的编辑页：整门课的全部时段都铺开（课程卡片只读，不再有「只看一段」的入口）。 */
 private const val ROUTE_COURSE_EDITOR_ALL = "courseEditorAll/{courseId}"
@@ -310,6 +309,15 @@ private fun Modifier.swallowTouches(): Modifier = pointerInput(Unit) {
 
 /** 课程管理里点一门课：只带 id，编辑页会把整门课的全部时段都铺开。 */
 private fun courseEditorAllRoute(id: Long) = "courseEditorAll/$id"
+
+/**
+ * 画布排课：带「第几天 / 第几节到第几节 / 第几周」，其余字段交给表单。
+ *
+ * 周次也要带上：用户是在第 8 周那张表上画的这一段，加完就该落在第 8 周，
+ * 而不是让表单从「全学期」重新选一遍。
+ */
+private fun addCourseAtRoute(day: Int, start: Int, end: Int, week: Int) =
+    "addCourseAt/$day/$start/$end/$week"
 
 /**
  * 注册一个二级页。
@@ -593,38 +601,13 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
             snackbarState.currentSnackbarData?.dismiss()
             // 存 Job 而不是裸 launch：下一次进来要取消的是「这一条的计时」，
             // 不是整个收集循环（这个循环要跟着 App 活到底）。
-            //
-            // 带动作的消息多挂一个文字按钮，点击后 showSnackbar 返回 ActionPerformed：
-            // 在这里执行动作，而不是在胶囊渲染处直接导航——那边拿不到协程作用域，
-            // 也让「提示归提示、动作归动作」两件事分开。
+            // 提示只有正文：会话失效改由各页内横条承载，不再往胶囊上挂「去登录」按钮
+            // （2026-12-19 清理无调用点的 UiMessageAction 链路）。
             showing = message to launch {
-                val label = when (message.action) {
-                    UiMessageAction.ReLogin -> "去登录"
-                    else -> null
-                }
-                val result = snackbarState.showSnackbar(
+                snackbarState.showSnackbar(
                     message = message.text,
-                    actionLabel = label,
-                    // 带按钮的要多留几秒给人看和点；纯文字照旧短时长。
-                    duration = if (label != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                    duration = SnackbarDuration.Short,
                 )
-                if (result == SnackbarResult.ActionPerformed) {
-                    when (message.action) {
-                        UiMessageAction.ReLogin -> {
-                            // 考试 / 成绩 / 空教室会话失效：跳独立登录页，成功后回来源页补刷。
-                            val from = navController.currentBackStackEntry
-                                ?.destination?.route
-                                ?.takeIf {
-                                    it == ROUTE_EXAMS || it == ROUTE_GRADES || it == ROUTE_EMPTY_ROOMS
-                                }
-                            loginOrigin = from
-                            importSchool = JwSchools.all.firstOrNull { it.native != null }
-                                ?: JwSchools.all.first()
-                            navigateSub(ROUTE_LOGIN)
-                        }
-                        else -> Unit
-                    }
-                }
             }
         }
     }
@@ -650,8 +633,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                 } ?: error("无法写入所选位置")
             }.onSuccess {
                 // 只有真写成功了才记日期：用户在「另存为」里取消，不该显示「已备份」。
+                // 成功不弹提示（2026-12-19 删轻提示）：「最近备份」那行日期当场更新即反馈。
                 vm.markBackupExported()
-                vm.postMessage("已导出备份")
             }.onFailure {
                 vm.postMessage("导出失败：${it.message ?: "无法写入所选位置"}")
             }
@@ -1011,13 +994,11 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     color = AppSurface,
                                     shadowElevation = 10.dp,
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        // 纯文字沿用原来的 20dp 左右留白；带按钮时右侧收一点，
-                                        // 让按钮和文字之间的空隙不比两端留白更宽。
+                                    Box(
+                                        // 纯文字胶囊：左右 20dp、上下 10dp，正文居中。
                                         modifier = Modifier.padding(
                                             start = 20.dp,
-                                            end = if (data.visuals.actionLabel != null) 14.dp else 20.dp,
+                                            end = 20.dp,
                                             top = 10.dp,
                                             bottom = 10.dp,
                                         ),
@@ -1026,29 +1007,11 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                             text = data.visuals.message,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = TextPrimary,
-                                            // 带按钮时正文左对齐，按钮贴在右边；纯文字仍居中。
-                                            textAlign = if (data.visuals.actionLabel != null) {
-                                                TextAlign.Start
-                                            } else {
-                                                TextAlign.Center
-                                            },
+                                            textAlign = TextAlign.Center,
                                             // 一句话的事，最多两行；再长就省略，别让胶囊长成一块板。
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
                                         )
-                                        if (data.visuals.actionLabel != null) {
-                                            Spacer(Modifier.width(12.dp))
-                                            Text(
-                                                text = data.visuals.actionLabel!!,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = Accent,
-                                                maxLines = 1,
-                                                // performAction 让上面的 showSnackbar 收到
-                                                // ActionPerformed，动作在那里统一执行。
-                                                modifier = Modifier.noRippleClick { data.performAction() },
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -1091,32 +1054,37 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                 )
                             },
                             week = {
+                                // 「手动添课」（+ 菜单）和「画布排课」（长按格子拖选）共用这一段兜底：
+                                // 加课必须有课表可落（外键），有课表就先选一张、一张都没有才新建。
+                                // 两者差的只是路由里带不带已经选好的时段。
+                                val openAddCourseRoute: (String) -> Unit = { route ->
+                                    when {
+                                        selectedSemester != null -> navigateSub(route)
+                                        vm.semesters.value.orEmpty().isNotEmpty() ->
+                                            navigateSub(ROUTE_SEMESTERS)
+                                        else -> glassSheet.show { close ->
+                                            CreateSemesterSheet(
+                                                onCreate = { name, startDate ->
+                                                    close()
+                                                    vm.addSemester(name, startDate)
+                                                    navigateSub(route)
+                                                },
+                                                onDismiss = close,
+                                            )
+                                        }
+                                    }
+                                }
                                 WeekScreen(
                                     vm = vm,
                                     // 顶栏右侧「+」的入口：导航与刷新动作留在 AppRoot，
                                     // 课表页只负责把菜单摆出来、把点击转回来。
                                     onOpenSchoolImport = openSchoolImport,
                                     onRefreshSemester = refreshCurrentSemester,
-                                    // 还没有选中课表时先解决「加进哪张」：有课表就带用户去
-                                    // 课表管理挑一张，一张都没有才新建——手动添课必须有学期可落（外键），
-                                    // 但不能替他猜一个学期。
-                                    onOpenAddCourse = {
-                                        when {
-                                            selectedSemester != null ->
-                                                navigateSub(ROUTE_ADD_COURSE)
-                                            vm.semesters.value.orEmpty().isNotEmpty() ->
-                                                navigateSub(ROUTE_SEMESTERS)
-                                            else -> glassSheet.show { close ->
-                                                CreateSemesterSheet(
-                                                    onCreate = { name, startDate ->
-                                                        close()
-                                                        vm.addSemester(name, startDate)
-                                                        navigateSub(ROUTE_ADD_COURSE)
-                                                    },
-                                                    onDismiss = close,
-                                                )
-                                            }
-                                        }
+                                    onOpenAddCourse = { openAddCourseRoute(ROUTE_ADD_COURSE) },
+                                    // 画布排课：长按空白格拖出的一段，带着时段直接进新建课程，
+                                    // 表单只需要补课名 / 周次 / 教室。
+                                    onCreateCourseAt = { day, start, end, week ->
+                                        openAddCourseRoute(addCourseAtRoute(day, start, end, week))
                                     },
                                     onOpenCourseManage = { navigateSub(ROUTE_COURSE_MANAGE) },
                                     // 详情卡右上角的编辑：直达整门课详情，不再先绕到课程管理列表。
@@ -1131,6 +1099,13 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     // 未登录点账号卡：去登录页，成功落学生账号页；已登录点卡：直接进学生账号页。
                                     onOpenLogin = { openLogin(LOGIN_ORIGIN_MINE) },
                                     onOpenAccount = { navigateSub(ROUTE_ACCOUNT) },
+                                    // 右上角「更多」→ 退出登录：直接清本机登录态（不走账号页
+                                    // 那道确认面板——用户要「点一下就直接退」），递增信号让
+                                    // 账号区当次翻成未登录。已经在「我的」页，不用再导航。
+                                    onLogout = {
+                                        JwAccountLogout.perform(context, schoolForJw())
+                                        accountRefresh += 1
+                                    },
                                     refreshSignal = accountRefresh,
                                     onOpenSemester = { navigateSub(ROUTE_SEMESTERS) },
                                     // 这两个值以前各占一张二级页，现在是底部玻璃面板：
@@ -1315,6 +1290,24 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                         subPage(ROUTE_ADD_COURSE) {
                             AddCourseScreen(vm, onBack = popBack)
                         }
+                        // 画布排课：时段已经在课表上拖好，这里把它填进表单第一段。
+                        composable(ROUTE_ADD_COURSE_AT) { entry ->
+                            val args = entry.arguments
+                            val day = args?.getString("day")?.toIntOrNull()
+                            val start = args?.getString("start")?.toIntOrNull()
+                            val end = args?.getString("end")?.toIntOrNull()
+                            val week = args?.getString("week")?.toIntOrNull()
+                            SubPage {
+                                AddCourseScreen(
+                                    vm = vm,
+                                    initialDay = day,
+                                    initialStart = start,
+                                    initialEnd = end,
+                                    initialWeek = week,
+                                    onBack = popBack,
+                                )
+                            }
+                        }
                         subPage(ROUTE_COURSE_MANAGE) {
                             // 整页课程列表：点一门进整门课的详情（全部时段铺开）。
                             CourseManageScreen(
@@ -1491,7 +1484,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                             },
                             label = when (index) {
                                 TAB_TODAY -> "今日"
-                                TAB_WEEK -> "本周"
+                                // 「课表」而不是「本周」：这一页是整学期的课表（Pager 翻周），
+                                // 叫「本周」会让人以为翻不到别的周（2026-12-18 用户要求）。
+                                TAB_WEEK -> "课表"
                                 else -> "我的"
                             },
                         )

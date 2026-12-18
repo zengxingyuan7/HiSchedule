@@ -12,19 +12,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 登录成功后的静默全量导入：**把所有有课的学期一次导完，不弹学期面板、不出确认卡**。
+ * 登录成功后的静默导入：**只导「当前学期」这一张，不弹学期面板、不出确认卡**。
  *
- * 2026-12-18 用户要求：「如果登录账号，会自动将所有学期的课程表导入，不需要用户确认」。
+ * 2026-12-19 用户改口径：「只导当前课表，其他学期的课表任务手动」——之前是登录即把
+ * 所有有课的学期一次导完（2026-12-18 的做法），代价是登录后要连打好几个学期的接口，
+ * 学生多数时候只关心眼前这一张。
+ *
  * 与 [JwImportFlow] 的分工：
- * - 本流程只在登录成功时由 AppRoot 触发，全程无 UI，进度与结果都走 `postMessage`（Snackbar）；
- * - [JwImportFlow] 仍是「＋ → 教务导课」的手动入口，保留学期面板与确认卡——
- *   用户想只导某一个学期、或者想先看改动量时走那条。
+ * - 本流程只在登录成功时由 AppRoot 触发，全程无 UI，只在「当前学期没课表」等关键结果上
+ *   走一句 `postMessage`（2026-12-19 删掉过程播报与常规成功播报）；
+ * - [JwImportFlow] 是「＋ → 教务导课」的手动入口，保留学期面板与确认卡——
+ *   要别的学期、或者想先看改动量，都走那条。
  *
- * 为什么不复用面板流程再自动点确认：面板是「让人选」的界面，自动导入没有选择过程，
- * 把它藏起来反而多一层状态。这里只做三件事：拿会话 → 扫全部学期 → 批量落库。
+ * 「当前学期」用 [JwTerm.guess]（8 月及以后算秋季，其余算春季），和手动面板的默认勾选
+ * 是同一个推断，两处口径不会分叉。
  *
  * 失败一律**不跳登录页**：这个流程是登录的附带动作，会话刚建立过还失败说明是网络 /
- * 限流问题，再把人推去登录只会形成循环。
+ * 限流问题，再把人推去登录只会形成循环。当前学期还没排课时也只提示一句、不猜别的学期：
+ * 猜错会把用户没在上的课表导进来并切过去。
  */
 @Composable
 fun JwAutoImportFlow(
@@ -52,62 +57,30 @@ fun JwAutoImportFlow(
             finish()
             return@LaunchedEffect
         }
-        vm.postMessage("正在导入所有学期…")
+        val term = JwTerm.guess()
+        // 会话恢复的阶段日志不再透出：过程播报一闪而过、属于轻打扰（2026-12-19 用户要求）。
+        // onProgress 有默认空实现，不传就不弹。
         val resumed = resumeJwSession(context, school, account)
         if (resumed == null) {
-            vm.postMessage("登录状态已失效，稍后可在「＋ → 教务导课」里重试")
+            // 静默失败：这是登录的附带动作，页内有账号状态 / 手动导课入口，不再弹轻提示打扰。
             finish()
             return@LaunchedEffect
         }
         val session = resumed.first
 
-        val scan = withContext(Dispatchers.IO) { runCatching { scanAllTerms(session) } }
-        val found = scan.getOrElse { emptyList() }
-        if (found.isEmpty()) {
-            vm.postMessage(
-                scan.exceptionOrNull()?.message
-                    ?: "没有找到有课的学期，可能这个账号还没有排课",
-            )
+        // take 自己会「先要课表、再要校历」，不需要先扫一遍学期；单个学期一次请求，
+        // 校历失败也不影响导入（开学日留空，界面不显示「第 X 周」）。
+        val bundle = withContext(Dispatchers.IO) {
+            runCatching { JwNativeSync.take(session, term) }.getOrNull()
+        }
+        if (bundle == null || bundle.courses.isEmpty()) {
+            // 不猜相邻学期：教务没排课、或者放假中，猜错就会把别的学期的课表导进来并切过去。
+            vm.postMessage("${term.label} 还没有课表；其他学期可在「＋ → 教务导课」里选")
             finish()
             return@LaunchedEffect
         }
 
-        // take 逐学期取（课表 JSON 已被 scan 缓存，这里通常只剩校历一次请求）。
-        // 单个学期失败只跳过它，不让一轮超时把整批导入拖掉。
-        val bundles = withContext(Dispatchers.IO) {
-            found.mapNotNull { item ->
-                runCatching { JwNativeSync.take(session, item.term) }.getOrNull()
-            }
-        }.filter { it.courses.isNotEmpty() }
-        if (bundles.isEmpty()) {
-            vm.postMessage("没取到课表，可能教务限流，稍后再试")
-            finish()
-            return@LaunchedEffect
-        }
-
-        // 合并落库：同一个 importFromJwBatch，手动课保护、校历开学日、切到「今天在上」那张
-        // 的规则都与手动导课完全一致；它自己会 postMessage 汇总（N 个学期 · 新增/更新/移除）。
-        vm.importFromJwBatch(bundles) { finish() }
+        // 落库走同一个入口：手动课保护、校历开学日、切到「今天在上」那张的规则都与手动导课一致。
+        vm.importFromJwBatch(listOf(bundle)) { finish() }
     }
-}
-
-/**
- * 从最近的学年往前扫，直到某一轮里最老的那年也有课为止（或到 [MAX_SCAN_YEARS]）。
- *
- * 逻辑与 `JwImportFlow.scanTerms` 的年限递进逐条一致：起始按当前推断学年给 2 年，
- * 若最老那一年仍有课（说明还有更早的），就加一年再扫一遍；已经扫过的学期命中
- * `JwNativeSessions` 的课表缓存，不会重复打教务。
- */
-private fun scanAllTerms(session: JwNativeSession): List<JwNativeSync.Found> {
-    var years = 2
-    var result: List<JwNativeSync.Found> = emptyList()
-    while (true) {
-        val terms = JwTerm.recent(years = years)
-        result = JwNativeSync.scan(session, terms)
-        val oldest = terms.minOfOrNull { it.startYear }
-        val hasOlder = oldest != null && result.any { it.term.startYear == oldest }
-        if (!hasOlder || years >= MAX_SCAN_YEARS) break
-        years += 1
-    }
-    return result
 }

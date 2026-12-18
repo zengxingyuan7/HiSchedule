@@ -21,6 +21,8 @@ import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.filterEmptyRoomsByCampus
 import com.hischedule.app.domain.parseBackup
+import com.hischedule.app.domain.CourseChangeReport
+import com.hischedule.app.domain.diffCourses
 import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.activeSemesterFor
 import com.hischedule.app.domain.semesterCoveringToday
@@ -64,6 +66,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 滚到本周——用户看到的就是「打开先闪一下第一周，再变成本周」。等数据齐了
      * 再建 Pager，第一帧画出来的就是本周。
      */
+    /**
+     * 最近一次同步的课表异动：课表页顶部那条提示读它。
+     *
+     * 只在「库里原来就有这门课」的同步之后才会有值——首次导课不算异动（30 门全是新增，
+     * 报出来只是噪声）；用户点开提示或换学期后清零。
+     */
+    val courseChangeReport: StateFlow<CourseChangeReport?> = repo.courseChangeReport
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     private val _dataReady = MutableStateFlow(false)
     val dataReady: StateFlow<Boolean> = _dataReady.asStateFlow()
 
@@ -268,44 +279,17 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 )
                 repo.ensureSemester(target)
                 // 对账，不清空：手动添的课不在教务里，清掉就是删用户的数据。
-                val plan = repo.mergeCourses(target.id, list.map { it.copy(semesterId = target.id) })
+                repo.mergeCourses(target.id, list.map { it.copy(semesterId = target.id) })
                 // 刚导进来的这张就是用户此刻想看的：直接设为当前。
+                // 成功不再弹「同步完成」——课表当场变了就是反馈（2026-12-19 删轻提示）。
                 selectSemester(target.id)
-                mergeSummary(
-                    added = plan.added,
-                    updated = plan.updated,
-                    removed = plan.removed,
-                    widenedTo = needWeeks.takeIf { it > wasWeeks },
-                )?.let { "同步完成 · $it" } ?: "已是最新"
-            }.onSuccess { message ->
-                MessageCenter.post(message)
+            }.onSuccess {
                 onDone(true)
             }.onFailure { error ->
                 MessageCenter.post("导入失败：${error.message ?: "未知错误"}")
                 onDone(false)
             }
         }
-    }
-
-    /**
-     * 导课结果的一句话总结：只报变化量，不报总数。
-     *
-     * 原来报「已导入 N 门课程」，可 N 是这次抓到的条数，跟库里的实际变化无关——
-     * 重复导入同一份课表也会说「已导入 25 门」，用户会以为多出了一份。
-     */
-    private fun mergeSummary(
-        added: Int,
-        updated: Int,
-        removed: Int,
-        widenedTo: Int? = null,
-    ): String? {
-        val parts = buildList {
-            if (added > 0) add("新增$added")
-            if (updated > 0) add("更新$updated")
-            if (removed > 0) add("移除$removed")
-            if (widenedTo != null) add("扩至${widenedTo}周")
-        }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
     /**
@@ -324,8 +308,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      */
     fun importFromJwBatch(
         items: List<JwNativeSync.Bundle>,
-        /** true = 「立刻刷新当前学期」：不切换选中的课表，提示写成「已刷新当前课表…」。 */
+        /** true = 「立刻刷新当前学期」：不切换选中的课表（成功不再弹提示）。 */
         refreshed: Boolean = false,
+        /**
+         * 是否启用「课表骤降守卫」。
+         *
+         * 手动导课在确认卡上已经列了删除量、用户点过确认，那条路径传 false；
+         * 静默路径（登录自动导入、立即刷新）用默认 true。
+         */
+        guardShrink: Boolean = true,
         onDone: (Boolean) -> Unit,
     ) {
         if (items.isEmpty()) {
@@ -335,10 +326,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch {
             runCatching {
                 val existing = repo.semesters.first()
-                var added = 0
-                var updated = 0
-                var removed = 0
                 val targets = mutableListOf<Semester>()
+                // 被骤降守卫拦下的学期：课表像是没取全，这一批没有落库。
+                val blockedNames = mutableListOf<String>()
+                // 最近一次算出异动的学期（多学期一起导时只留最后一份，提示本来就是一次性的）。
+                var changeReport: CourseChangeReport? = null
                 items.forEach { item ->
                     val semester = item.semester
                     val list = item.courses
@@ -358,10 +350,30 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                         jwTermKey = semester.jwTermKey ?: found?.jwTermKey,
                     )
                     repo.ensureSemester(target)
-                    val plan = repo.mergeCourses(target.id, list.map { it.copy(semesterId = target.id) })
-                    added += plan.added
-                    updated += plan.updated
-                    removed += plan.removed
+                    // 异动必须在落库**之前**比：mergeCourses 一写，库里就是新样子了。
+                    val before = if (found == null) {
+                        emptyList()
+                    } else {
+                        runCatching { repo.courses(target.id).first() }.getOrElse { emptyList() }
+                    }
+                    val plan = repo.mergeCourses(
+                        target.id,
+                        list.map { it.copy(semesterId = target.id) },
+                        guardShrink = guardShrink,
+                    )
+                    if (plan.blockedByShrinkGuard) {
+                        blockedNames += target.name
+                    } else {
+                        val changes = diffCourses(before, list)
+                        if (changes.isNotEmpty()) {
+                            changeReport = CourseChangeReport(
+                                semesterId = target.id,
+                                semesterName = target.name,
+                                atMillis = System.currentTimeMillis(),
+                                changes = changes,
+                            )
+                        }
+                    }
                     targets += target
                 }
                 // 批量导入落完，切到其中「今天正在上」的那张；都不在今天范围内就切到最后导入的一张。
@@ -374,16 +386,23 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     }
                 }
                 val warningCount = items.sumOf { it.warnings.size }
+                // 这一轮没算出异动就把旧报告清掉：否则用户看到的还是上一次的提示。
+                repo.setCourseChangeReport(changeReport)
+                // 常规成功播报（已刷新 / 新增 N / 已是最新）已删：课表当场变了就是反馈。
+                // 但这两个是真警告——数据没落库 / 有记录被跳过，界面上看不出来，必须留。
                 buildString {
-                    if (refreshed) append("已刷新当前课表") else append("${items.size} 个学期")
-                    append(" · ")
-                    append(mergeSummary(added = added, updated = updated, removed = removed) ?: "已是最新")
-                    if (warningCount > 0) {
-                        append(" · 跳过 $warningCount 条无法解析的记录")
+                    if (blockedNames.isNotEmpty()) {
+                        // 说清「没落库」而不是「没变化」：用户需要知道这次是一次也没更新，
+                        // 而且要自己去重试（教务那侧的问题，重试通常就好）。
+                        append("取到的课表不完整（${blockedNames.joinToString("、")}），已保留原课表，请稍后重试")
                     }
-                }
-            }.onSuccess { message ->
-                MessageCenter.post(message)
+                    if (warningCount > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("跳过 $warningCount 条无法解析的记录")
+                    }
+                }.takeIf { it.isNotEmpty() }
+            }.onSuccess { warning ->
+                warning?.let { MessageCenter.post(it) }
                 onDone(true)
             }.onFailure { error ->
                 MessageCenter.post("导入失败：${error.message ?: "未知错误"}")
@@ -425,6 +444,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     /** 页面自产的提示（如导出成功/失败）也走同一个 Snackbar 通道。 */
     fun postMessage(text: String) {
         MessageCenter.post(text)
+    }
+
+    /** 用户看过异动提示后清掉：这条提示只该出现一次，不该每次打开课表都拦一下。 */
+    fun dismissCourseChanges() {
+        viewModelScope.launch { repo.setCourseChangeReport(null) }
     }
 
     // ── 完整备份 / 恢复 ────────────────────────────────────────────────────────
@@ -495,8 +519,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                         ?.takeIf { id -> data.semesters.any { it.id == id } }
                     selectedSemesterId.value = restored
                     // 挂件按新库重画+重排边界，否则桌面还是恢复前的课。
+                    // 成功不弹提示：整页数据当场换成恢复后的样子（2026-12-19 删轻提示）。
                     runCatching { com.hischedule.app.ui.widget.WidgetRefresh.refresh(context.applicationContext) }
-                    MessageCenter.post("已恢复 ${data.semesters.size} 张课表 / ${data.courseCount} 门课")
                 }
                 .onFailure { error ->
                     // 事务回滚过，本机数据保持恢复前的样子——提示要明确说出这一点，
@@ -616,11 +640,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 MessageCenter.post("还没有课表，先建一张再添加课程")
                 return@launchSave false
             }
-            val inserted = repo.addCourseSlots(semester.id, courses)
-            if (inserted == 0) {
-                // 不是失败：这些时段本来就在课表里，页面可以正常关掉，只是告诉用户一声。
-                MessageCenter.post("这些时段已经在课表里了")
-            }
+            // 重复时段会被 DAO 去重跳过；不是失败，页面正常关掉即可，不再弹提示。
+            repo.addCourseSlots(semester.id, courses)
             true
         }
     }
@@ -864,7 +885,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             result.onSuccess { list ->
                 repo.replaceExams(list)
                 _examsSessionExpired.value = false
-                MessageCenter.post(if (list.isEmpty()) "没有查到考试安排" else "已更新 ${list.size} 场考试")
+                // 成功/空结果都不弹提示：列表本身当场更新（2026-12-19 删轻提示）。
             }.onFailure { error ->
                 // 会话失效写标记，页面在缓存列表顶部挂「登录已过期，去登录」，不发 Snackbar。
                 // 其它失败（网络、解析）保持纯文字，别让用户为一次抖动重新登录。
@@ -951,7 +972,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 subScoreAttempted.clear()
                 repo.replaceGrades(list)
                 _gradesSessionExpired.value = false
-                MessageCenter.post(if (list.isEmpty()) "没有查到成绩" else "已更新 ${list.size} 条成绩")
+                // 同考试页：成功/空结果不弹提示，列表本身更新即可。
             }.onFailure { error ->
                 // 同考试页：会话失效写标记由页面挂横条，其它失败保持纯文字 Snackbar。
                 if (error is JwSessionExpiredException) {

@@ -17,17 +17,14 @@ import kotlinx.coroutines.flow.asSharedFlow
  * 缓冲区给足：短时连续操作（如连续导入）不能把中间那条提示挤掉；
  * 收集端（[com.hischedule.app.ui.AppRoot]）按事件逐条处理，新的直接顶掉旧的、
  * 不排队；只有「同一句话还在屏幕上」时才忽略重复，免得连点同一个按钮把胶囊闪两下。
+ *
+ * 2026-12-19 收紧用法：**只发失败 / 关键结果**（如「导入失败」「课表不完整」），
+ * 过程播报（正在读取 / 正在更新）和常规成功播报（同步完成 / 已更新 N 条）一律不发——
+ * 那些能从界面变化看出来，弹出来只是打扰。会话失效也由各页内横条承载，提示不带动作按钮。
  */
-/** 一条轻提示可附带的一个动作。目前只有「去登录」——考试 / 成绩遇到会话过期时挂上。 */
-enum class UiMessageAction {
-    /** 点一下去教务系统页重新登录，导完自动回原来那页并补刷。 */
-    ReLogin,
-}
-
-/** 轻提示：正文 + 可选动作。动作只在 AppRoot 的胶囊里渲染成一个文字按钮。 */
+/** 一条轻提示：只有正文。会话失效已改由页面内横条承载，不再往提示上挂按钮。 */
 data class UiMessage(
     val text: String,
-    val action: UiMessageAction? = null,
 )
 
 object MessageCenter {
@@ -39,10 +36,5 @@ object MessageCenter {
     /** 发一条纯文字轻提示。非挂起函数：任何地方（包括非 Compose 的回调里）都能直接调用。 */
     fun post(text: String) {
         _messages.tryEmit(UiMessage(text))
-    }
-
-    /** 发一条带动作的轻提示：胶囊上多一个文字按钮，点了执行对应动作。 */
-    fun post(text: String, action: UiMessageAction) {
-        _messages.tryEmit(UiMessage(text, action))
     }
 }
