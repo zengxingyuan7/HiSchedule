@@ -3,22 +3,41 @@ package com.hischedule.app.update
 import android.content.Context
 import android.util.Log
 import com.hischedule.app.domain.UpdateChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.max
 
 /**
  * GitHub 仓库与更新检测。
  *
  * 更新源就是 GitHub Releases：打 `v1.0.0-beta01` 这样的 tag 发一个 Release（附上 APK），
- * App 端拉 Release 列表比对版本号，弹更新卡片；下载交给系统浏览器/下载管理器，
- * App 内不做安装器——省掉下载存储权限和 APK 完整性校验的两摊子事。
+ * App 端拉发布列表比对版本号，弹更新卡片，下载与安装都在应用内完成（[ApkInstaller]）。
  *
- * 注意别用 `/releases/latest`：那个接口**只返回正式版**，标了 pre-release 的
- * （beta/rc 全都属于此列）一律被排除。项目后续仍会发 Beta，请求 latest 会漏掉
- * 预览通道的版本，所以走列表接口按用户选择的渠道自己挑。
+ * 两个数据源同时用（2026-12-19 改），**并行请求、谁先成功用谁**：
+ * - `api.github.com` 的 releases 接口：直连通常走得通（国内网络对 github.com 常被
+ *   超时拦截，对 API 域名反而不一定），还能拿到资产字节数与 SHA-256；但未登录限额
+ *   每小时每 IP 60 次，开代理（共享出口 IP）时接口容易回 403。
+ * - `github.com/.../releases.atom` 订阅源：挂在站点域名下，开代理时能通，且不受
+ *   那个限额约束；但不带 pre-release 标记、资产摘要与大小。
+ * 两者互补：开代理时 API 403 秒回、atom 成功；不开代理时 atom 连 github.com 会
+ * 超时、API 成功。任一源返回成功就立刻采用，不用等另一个超时。
+ *
+ * 订阅源没有资产大小与摘要，APK 下载地址按发布约定拼（见 [apkDownloadUrl]）；
+ * 下完仍做包名与签名校验，见 [ApkInstaller.verify]。
  */
 object Updater {
 
@@ -29,9 +48,17 @@ object Updater {
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
     private const val RELEASES_API =
         "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=30"
+    private const val RELEASES_ATOM = "https://github.com/$REPO_OWNER/$REPO_NAME/releases.atom"
 
     /** 网络请求的最大尝试次数（含首次）。 */
     private const val ATTEMPTS = 2
+
+    /**
+     * 跑并行请求用的独立作用域：两个源赛跑时，输掉的那个（例如直连 github.com 要等
+     * 满 8 秒连接超时）不能拖住已经拿到结果的调用方——阻塞中的 HttpURLConnection
+     * 不响应协程取消，若挂在 caller 的结构化并发里，仍要等它超时才能返回。
+     */
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** 一条最新 Release 的关键信息。[downloadUrl] 为 null 时退回 Release 网页。 */
     data class ReleaseInfo(
@@ -39,13 +66,18 @@ object Updater {
         val versionName: String,
         val notes: String,
         val downloadUrl: String?,
-        /** 发布时 GitHub 给的 `sha256:…`（有才校验，没有就只靠签名与包名比对）。 */
+        /**
+         * 发布时 GitHub 给的 `sha256:…`。API 源有值；Atom 源拿不到摘要与大小
+         * （为 null），安装前靠包名 + 签名比对兜底。
+         */
         val apkSha256: String? = null,
-        /** 资产字节数，用来先拦「下到一半」的包。 */
+        /** 资产字节数；同 [apkSha256]，Atom 源下为 null。 */
         val apkSize: Long? = null,
         val releasePageUrl: String,
         /** 发布时间（ISO 8601，如 2026-12-07T06:27:29Z）。只有更新日志页会用到。 */
         val publishedAt: String = "",
+        /** GitHub 上勾选的 pre-release 标记。Atom 源没有这个字段，恒为 false（靠版本号后缀判）。 */
+        val preRelease: Boolean = false,
     )
 
     /**
@@ -79,10 +111,10 @@ object Updater {
      */
     suspend fun fetchLatestRelease(
         channel: UpdateChannel = UpdateChannel.STABLE,
-    ): FetchResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    ): FetchResult = withContext(Dispatchers.IO) {
         var lastError: Throwable? = null
         repeat(ATTEMPTS) { attempt ->
-            val outcome = runCatching { requestLatest(channel) }
+            val outcome = runCatching { requestLatestEither(channel) }
             val result = outcome.getOrElse { FetchResult.Failed }
             if (result is FetchResult.Found || result == FetchResult.NoRelease) {
                 return@withContext result
@@ -90,12 +122,33 @@ object Updater {
             lastError = outcome.exceptionOrNull()
             if (attempt < ATTEMPTS - 1) kotlinx.coroutines.delay(400)
         }
-        Log.w(TAG, "release list 请求失败（已重试 $ATTEMPTS 次）", lastError)
+        Log.w(TAG, "release list 请求失败（两个源都失败，已重试 $ATTEMPTS 次）", lastError)
         FetchResult.Failed
     }
 
-    /** 单次请求：HTTP 非 200 记为失败，列表里没有该通道的发布记为空。 */
-    private fun requestLatest(channel: UpdateChannel): FetchResult {
+    /**
+     * 两个源并行赛跑，取第一个成功的结果（[FetchResult.Found] / [FetchResult.NoRelease]）。
+     * 先完成的若是失败（例如 API 的 403 秒回），会继续等另一个源的结果；拿到结果就返回，
+     * 不等输掉的那个超时。
+     */
+    private suspend fun requestLatestEither(channel: UpdateChannel): FetchResult {
+        val api = ioScope.async { runCatching { requestLatestApi(channel) }.getOrNull() }
+        val atom = ioScope.async { runCatching { requestLatestAtom(channel) }.getOrNull() }
+        return try {
+            val first = select<FetchResult?> {
+                api.onAwait { it }
+                atom.onAwait { it }
+            }
+            val result = first ?: if (api.isCompleted) atom.await() else api.await()
+            result ?: FetchResult.Failed
+        } finally {
+            api.cancel()
+            atom.cancel()
+        }
+    }
+
+    /** API 源：HTTP 非 200 记为失败，列表里没有该通道的发布记为空。 */
+    private fun requestLatestApi(channel: UpdateChannel): FetchResult {
         val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 8_000
@@ -104,15 +157,25 @@ object Updater {
             // GitHub API 强制要求 User-Agent，缺了直接 403。
             conn.setRequestProperty("User-Agent", "HiSchedule-App")
             if (conn.responseCode != 200) {
-                Log.w(TAG, "release list HTTP ${conn.responseCode}")
+                // 开代理时常见 403（未登录限额 60 次/小时/IP）：这里只记日志，
+                // 另一个 Atom 源通常会接上，不必打扰用户。
+                Log.w(TAG, "releases API HTTP ${conn.responseCode}")
                 return FetchResult.Failed
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val release = pickLatest(JSONArray(body), channel)
+            val array = JSONArray(body)
+            val list = buildList<ReleaseInfo> {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    if (obj.optBoolean("draft")) continue
+                    add(parseApiRelease(obj))
+                }
+            }
+            val release = pickLatest(list, channel)
             return if (release != null) {
                 FetchResult.Found(release)
             } else {
-                Log.w(TAG, "release list 里没有 ${channel.name} 通道的发布")
+                Log.w(TAG, "releases API 里没有 ${channel.name} 通道的发布")
                 FetchResult.NoRelease
             }
         } finally {
@@ -120,72 +183,7 @@ object Updater {
         }
     }
 
-    /**
-     * 拉取完整更新日志（GitHub 返回的顺序：发布时间倒序，最多 30 条）。
-     *
-     * 返回 `null` 表示网络失败 —— 更新日志页要区分「一条都没发过」和「没连上」，
-     * 用空列表兜底会让人以为项目从没发过版。草稿排除，其余全给：
-     * **不按通道过滤**，因为日志是历史记录，正式版用户也该看见自己将来会升到的那版改了什么。
-     *
-     * 复用 [RELEASES_API] 同一个地址；这里不重试 —— 页面本身有「重试」按钮，
-     * 再叠一层 400ms 的自动重试只会让点击到失败之间的等待变长。
-     */
-    suspend fun fetchReleases(): List<ReleaseInfo>? =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
-                try {
-                    conn.connectTimeout = 8_000
-                    conn.readTimeout = 8_000
-                    conn.setRequestProperty("Accept", "application/vnd.github+json")
-                    conn.setRequestProperty("User-Agent", "HiSchedule-App")
-                    if (conn.responseCode != 200) {
-                        Log.w(TAG, "changelog HTTP ${conn.responseCode}")
-                        return@runCatching null
-                    }
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val array = JSONArray(body)
-                    val list = buildList<ReleaseInfo> {
-                        for (i in 0 until array.length()) {
-                            val obj = array.optJSONObject(i) ?: continue
-                            if (obj.optBoolean("draft")) continue
-                            add(parseRelease(obj))
-                        }
-                    }
-                    list
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull()
-        }
-
-    /**
-     * 从 Release 列表里挑出该通道最新的一个：跳过草稿，按版本号比较而不是取第一个——
-     * 列表是按创建时间倒序的，补发一个旧 tag 的 Release 就会把第一项挤成旧版本。
-     *
-     * 通道过滤：
-     * - [UpdateChannel.STABLE] 只留正式版（tag 不带 alpha/beta/rc 后缀）；
-     * - [UpdateChannel.PRE_RELEASE] 预发布与正式版都要——正式版比同基号的 beta 新，
-     *   Beta 用户应当能一路升到正式版，不然发正式版那天反而收不到通知。
-     */
-    private fun pickLatest(releases: JSONArray, channel: UpdateChannel): ReleaseInfo? {
-        var best: ReleaseInfo? = null
-        for (i in 0 until releases.length()) {
-            val obj = releases.optJSONObject(i) ?: continue
-            if (obj.optBoolean("draft")) continue
-            val info = parseRelease(obj)
-            // GitHub 上的 pre-release 勾选与 tag 后缀任一成立即视为预发布：
-            // 有人可能发 tag=v1.0.0 却勾了 pre-release，这种不该进正式通道。
-            val preRelease = obj.optBoolean("prerelease") || !isStableVersion(info.versionName)
-            if (channel == UpdateChannel.STABLE && preRelease) continue
-            if (best == null || isNewer(info.versionName, best.versionName)) {
-                best = info
-            }
-        }
-        return best
-    }
-
-    private fun parseRelease(json: JSONObject): ReleaseInfo {
+    private fun parseApiRelease(json: JSONObject): ReleaseInfo {
         val tag = json.optString("tag_name").removePrefix("v")
         val assets = json.optJSONArray("assets")
         var downloadUrl: String? = null
@@ -197,8 +195,7 @@ object Updater {
                 val name = asset.optString("name")
                 if (name.endsWith(".apk")) {
                     downloadUrl = asset.optString("browser_download_url")
-                    // GitHub 从 2023 起给每个资产算摘要（`sha256:<hex>`）。有就拿来校验，
-                    // 没有（老接口 / 镜像）留空，安装前还有签名比对那一道。
+                    // GitHub 从 2023 起给每个资产算摘要（`sha256:<hex>`）。有就拿来校验。
                     apkSha256 = asset.optString("digest")
                         .removePrefix("sha256:")
                         .takeIf { it.length == 64 }?.lowercase()
@@ -216,7 +213,233 @@ object Updater {
             apkSize = apkSize,
             releasePageUrl = json.optString("html_url").ifEmpty { "$REPO_URL/releases" },
             publishedAt = json.optString("published_at"),
+            preRelease = json.optBoolean("prerelease"),
         )
+    }
+
+    /** Atom 源：HTTP 非 200 记为失败，订阅源里没有该通道的发布记为空。 */
+    private fun requestLatestAtom(channel: UpdateChannel): FetchResult {
+        val conn = URL(RELEASES_ATOM).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.setRequestProperty("Accept", "application/atom+xml")
+            conn.setRequestProperty("User-Agent", "HiSchedule-App")
+            if (conn.responseCode != 200) {
+                Log.w(TAG, "releases.atom HTTP ${conn.responseCode}")
+                return FetchResult.Failed
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val release = pickLatest(parseAtomFeed(body), channel)
+            return if (release != null) {
+                FetchResult.Found(release)
+            } else {
+                Log.w(TAG, "releases.atom 里没有 ${channel.name} 通道的发布")
+                FetchResult.NoRelease
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * 拉取更新日志（订阅源按发布时间倒序，GitHub 每页最多给最近 10 条）。
+     *
+     * 返回 `null` 表示网络失败 —— 更新日志页要区分「一条都没发过」和「没连上」，
+     * 用空列表兜底会让人以为项目从没发过版。**不按通道过滤**，因为日志是历史记录，
+     * 正式版用户也该看见自己将来会升到的那版改了什么。
+     *
+     * 两个源（API / Atom）并行请求，谁先成功用谁；这里不重试 —— 页面本身有「重试」
+     * 按钮，再叠一层 400ms 的自动重试只会让点击到失败之间的等待变长。
+     */
+    suspend fun fetchReleases(): List<ReleaseInfo>? =
+        withContext(Dispatchers.IO) {
+            val api = ioScope.async { runCatching { fetchReleasesApi() }.getOrNull() }
+            val atom = ioScope.async { runCatching { fetchReleasesAtom() }.getOrNull() }
+            try {
+                val first = select<List<ReleaseInfo>?> {
+                    api.onAwait { it }
+                    atom.onAwait { it }
+                }
+                first ?: if (api.isCompleted) atom.await() else api.await()
+            } finally {
+                api.cancel()
+                atom.cancel()
+            }
+        }
+
+    private fun fetchReleasesApi(): List<ReleaseInfo>? {
+        val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.setRequestProperty("User-Agent", "HiSchedule-App")
+            if (conn.responseCode != 200) {
+                Log.w(TAG, "changelog API HTTP ${conn.responseCode}")
+                return null
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val array = JSONArray(body)
+            return buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    if (obj.optBoolean("draft")) continue
+                    add(parseApiRelease(obj))
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchReleasesAtom(): List<ReleaseInfo>? {
+        val conn = URL(RELEASES_ATOM).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.setRequestProperty("Accept", "application/atom+xml")
+            conn.setRequestProperty("User-Agent", "HiSchedule-App")
+            if (conn.responseCode != 200) {
+                Log.w(TAG, "changelog atom HTTP ${conn.responseCode}")
+                return null
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            return parseAtomFeed(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * 从发布列表里挑出该通道最新的一个：按版本号比较而不是取第一个——
+     * 列表是按发布时间倒序的，补发一个旧 tag 的 Release 就会把第一项挤成旧版本。
+     *
+     * 通道过滤：
+     * - [UpdateChannel.STABLE] 只留正式版（版本号不带 alpha/beta/rc 后缀）；
+     * - [UpdateChannel.PRE_RELEASE] 预发布与正式版都要——正式版比同基号的 beta 新，
+     *   Beta 用户应当能一路升到正式版，不然发正式版那天反而收不到通知。
+     *
+     * 订阅源不带 GitHub 上勾选的 pre-release 标记，只按版本号后缀判断；项里那个版本号
+     * 写不出后缀（如 v1.0.0 却勾了 pre-release）的极端情况不再区分——本项目的预发布
+     * 一律带 alpha/beta/rc 后缀。
+     */
+    internal fun pickLatest(releases: List<ReleaseInfo>, channel: UpdateChannel): ReleaseInfo? {
+        var best: ReleaseInfo? = null
+        for (info in releases) {
+            // GitHub 上勾了 pre-release 也算预发布（API 源能读到，Atom 源恒 false）。
+            if (channel == UpdateChannel.STABLE &&
+                (info.preRelease || !isStableVersion(info.versionName))
+            ) continue
+            if (best == null || isNewer(info.versionName, best.versionName)) {
+                best = info
+            }
+        }
+        return best
+    }
+
+    /**
+     * 解析 `releases.atom`：每个 `<entry>` 一条发布。
+     *
+     * 条目里的 `<link href=".../releases/tag/vX.Y.Z">` 给出 tag，`<updated>` 是发布时间，
+     * `<content type="html">` 是正文渲染后的 HTML —— 转回 [ReleaseNotes] 认识的行格式
+     * （`## 标题` / `- 条目` / 段落）。
+     */
+    internal fun parseAtomFeed(xml: String): List<ReleaseInfo> {
+        val factory = DocumentBuilderFactory.newInstance()
+        // 订阅源是外部内容：不解析 DOCTYPE 与外部实体，防 XXE。
+        runCatching {
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }
+        val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        val entries = doc.getElementsByTagName("entry")
+        val out = mutableListOf<ReleaseInfo>()
+        for (i in 0 until entries.length) {
+            val entry = entries.item(i) as? Element ?: continue
+            val links = entry.getElementsByTagName("link")
+            var pageUrl: String? = null
+            for (j in 0 until links.length) {
+                val href = (links.item(j) as? Element)?.getAttribute("href").orEmpty()
+                if (href.contains("/releases/tag/")) {
+                    pageUrl = href
+                    break
+                }
+            }
+            val href = pageUrl ?: continue
+            val rawTag = href.substringAfter("/releases/tag/").substringBefore('?').substringBefore('#')
+            val version = runCatching { URLDecoder.decode(rawTag, "UTF-8") }.getOrDefault(rawTag)
+                .removePrefix("v")
+            if (version.isEmpty()) continue
+            val updated = entry.getElementsByTagName("updated").item(0)?.textContent.orEmpty().trim()
+            val html = entry.getElementsByTagName("content").item(0)?.textContent.orEmpty()
+            out += ReleaseInfo(
+                tagName = version,
+                versionName = version,
+                notes = stripVersionHeading(htmlToNotes(html), version),
+                downloadUrl = apkDownloadUrl(version),
+                releasePageUrl = href,
+                publishedAt = updated,
+            )
+        }
+        return out
+    }
+
+    /**
+     * 按发布约定拼 APK 下载地址：资产固定叫 `HiSchedule-v<版本>.apk`，挂在 tag `v<版本>` 下。
+     * 订阅源不给资产列表，拿不到摘要与大小；下完仍有包名 + 签名校验兜底。
+     */
+    private fun apkDownloadUrl(version: String): String =
+        "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/v$version/HiSchedule-v$version.apk"
+
+    /**
+     * GitHub 发布正文的 HTML → [ReleaseNotes] 认识的行格式：
+     * `h1..h6` → `## 标题`，`li` → `- 条目`，`p` / `br` 换行，`strong/b` → `**`，
+     * `code` → 反引号，其它标签（链接 / em / span…）只留文字；最后还原 `&amp;` 这类实体。
+     *
+     * 只覆盖 GitHub 渲染 Markdown 会产出的那几种标签——发布说明是自己写的，
+     * 不值得为此引一个完整 HTML 解析器。
+     */
+    internal fun htmlToNotes(html: String): String {
+        var s = html
+        s = s.replace(Regex("(?i)<br\\s*/?>"), "\n")
+        s = s.replace(Regex("(?i)<h[1-6][^>]*>"), "\n## ")
+        s = s.replace(Regex("(?i)</h[1-6]>"), "\n")
+        s = s.replace(Regex("(?i)<li[^>]*>"), "\n- ")
+        s = s.replace(Regex("(?i)</?(?:ul|ol)[^>]*>"), "\n")
+        s = s.replace(Regex("(?i)</?p[^>]*>"), "\n")
+        s = s.replace(Regex("(?i)<(?:strong|b)(?:\\s[^>]*)?>"), "**")
+        s = s.replace(Regex("(?i)</(?:strong|b)>"), "**")
+        s = s.replace(Regex("(?i)<code[^>]*>"), "`")
+        s = s.replace(Regex("(?i)</code>"), "`")
+        s = s.replace(Regex("<[^>]+>"), "")
+        s = decodeHtmlEntities(s)
+        return s.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    }
+
+    private val HTML_ENTITY = Regex("&(#x?[0-9a-fA-F]+|[a-zA-Z]+);")
+
+    private fun decodeHtmlEntities(text: String): String = HTML_ENTITY.replace(text) { m ->
+        when (val ent = m.groupValues[1]) {
+            "amp" -> "&"
+            "lt" -> "<"
+            "gt" -> ">"
+            "quot" -> "\""
+            "apos" -> "'"
+            "nbsp" -> " "
+            else -> {
+                val codePoint = when {
+                    ent.startsWith("#x", ignoreCase = true) -> ent.drop(2).toIntOrNull(16)
+                    ent.startsWith("#") -> ent.drop(1).toIntOrNull()
+                    else -> null
+                }
+                codePoint
+                    ?.let { cp -> runCatching { String(Character.toChars(cp)) }.getOrNull() }
+                    ?: m.value
+            }
+        }
     }
 
     /**

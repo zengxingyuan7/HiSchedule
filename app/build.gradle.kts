@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 34
-        // 1.4.1 正式版：无后缀才判正式版（Updater 据此分流渠道）；
-        // 与 1.4.0 同签名，覆盖安装不丢数据。
-        versionName = "1.4.1"
+        versionCode = 35
+        // 1.4.2 正式版：更新检测/更新日志改为 API + Atom 双源并行（代理/直连都不再误报失败）；
+        // 与 1.4.0 / 1.4.1 同签名，覆盖安装不丢数据。
+        versionName = "1.4.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
