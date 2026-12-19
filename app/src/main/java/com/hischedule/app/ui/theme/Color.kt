@@ -105,6 +105,11 @@ data class AppColors(
      */
     val onlineInk: Color,
     /**
+     * 「离线」状态点：系统灰（systemGray）。头像右下角有账号但无有效票据时用它占住
+     * 在线点那枚位置，不表示错误（到期提示由 `WarningInk` 文字承担）。
+     */
+    val offlineInk: Color,
+    /**
      * 成绩分布五档：系统语义色阶梯（绿 → 蓝 → 橙 → 红），
      * 是**色条用的颜色**，不再兼作数字文字色（数量一律主文字色，只有不及格用 [dangerInk]）。
      */
@@ -265,6 +270,7 @@ val LightAppColors = AppColors(
     warningInk = Color(0xFFC93400),
     dangerInk = Color(0xFFD70015),
     onlineInk = Color(0xFF248A3D),
+    offlineInk = Color(0xFF8E8E93),
     // 成绩五档：绿（深 → 浅）→ 蓝 → 橙 → 红，都是系统语义色，不再用金色 / 翠色 / 朱砂。
     scoreExcellent = Color(0xFF248A3D),
     scoreGood = Color(0xFF34C759),
@@ -325,6 +331,7 @@ val DarkAppColors = AppColors(
     warningInk = Color(0xFFFF9F0A),
     dangerInk = Color(0xFFFF453A),
     onlineInk = Color(0xFF30D158),
+    offlineInk = Color(0xFF98989D),
     scoreExcellent = Color(0xFF30D158),
     scoreGood = Color(0xFF6BDB8A),
     scoreAverage = Color(0xFF0A84FF),
@@ -444,6 +451,8 @@ val DangerInk: Color
     @Composable get() = LocalAppColors.current.dangerInk
 val OnlineInk: Color
     @Composable get() = LocalAppColors.current.onlineInk
+val OfflineInk: Color
+    @Composable get() = LocalAppColors.current.offlineInk
 val ScoreExcellent: Color
     @Composable get() = LocalAppColors.current.scoreExcellent
 val ScoreGood: Color

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.GlassButtonFill
+import com.hischedule.app.ui.theme.TextSecondary
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -46,6 +47,8 @@ val RoundButtonIconSize: Dp = 20.dp
  * 开关在 [GlassSampling]，关掉即回到空采样。
  *
  * 按下不出现 Material 涟漪：indication = null，反馈交给 InteractiveHighlight。
+ *
+ * @param enabled false 时图标压成次级灰（[TextSecondary]），点击与按压反馈全部关闭。
  */
 @Composable
 fun RoundIconButton(
@@ -53,6 +56,7 @@ fun RoundIconButton(
     modifier: Modifier = Modifier,
     buttonSize: Dp = RoundButtonSize,
     tint: Color = InteractionInk,
+    enabled: Boolean = true,
     /**
      * 圆钮表面底色。
      *
@@ -143,16 +147,18 @@ fun RoundIconButton(
                 },
             )
             .clickable(
+                enabled = enabled,
                 interactionSource = null,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
             )
-            .then(interactiveHighlight.modifier)
-            .then(interactiveHighlight.gestureModifier),
+            .then(if (enabled) interactiveHighlight.modifier else Modifier)
+            .then(if (enabled) interactiveHighlight.gestureModifier else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        CompositionLocalProvider(LocalContentColor provides tint) {
+        val resolvedTint = if (enabled) tint else TextSecondary
+        CompositionLocalProvider(LocalContentColor provides resolvedTint) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 content()
             }

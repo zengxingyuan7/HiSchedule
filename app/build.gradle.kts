@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 32
-        // 1.4.0-beta3 预发布：beta 后缀只进预览通道，正式版去掉后缀才算正式版
-        // （Updater 据此分流）；与 1.3.2 同签名，覆盖安装不丢数据。
-        versionName = "1.4.0-beta3"
+        versionCode = 33
+        // 1.4.0 正式版：无后缀才判正式版（Updater 据此分流渠道）；
+        // 与 1.3.2 / 1.4.0-beta3 同签名，覆盖安装不丢数据。
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

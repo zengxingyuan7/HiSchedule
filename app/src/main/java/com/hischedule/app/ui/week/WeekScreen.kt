@@ -42,7 +42,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -144,7 +143,7 @@ import com.hischedule.app.ui.components.RoundIconButton
 import com.hischedule.app.ui.components.RubberBandPagerBox
 import com.hischedule.app.ui.components.RubberBandScrollBox
 import com.hischedule.app.ui.components.WeekPickerGrid
-import com.hischedule.app.ui.components.pressHighlight
+import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.components.sortCoursesForDetail
 import com.hischedule.app.ui.DOCK_BOTTOM_MARGIN
 import com.hischedule.app.ui.DOCK_HEIGHT
@@ -161,7 +160,6 @@ import com.hischedule.app.ui.theme.LocalAppColors
 import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.OnInteractionInk
-import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.TopScrim
@@ -333,11 +331,12 @@ private fun rememberWeekLook(): WeekLook {
 private val DividerDash = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))
 
 /**
- * 「切换课表」面板：列出全部课表，当前那张打勾，点一张就把当前课表切过去。
+ * 「切换学期」面板：列出全部学期，当前那个打勾，点一个就把当前学期切过去。
  *
  * 只改「看哪张」，不动课表内容，也不做导课 / 刷新——那些各有自己的入口。
  * 从顶层 [LocalGlassSheetHost] 弹，面板画在录制层外面，材质和其它面板一致。
- * 内容在点击瞬间 snap 一份课表列表与当前 id，之后 vm 选中态变化不该让面板里的勾偷偷挪位。
+ * 内容在点击瞬间 snap 一份学期列表与当前 id，之后 vm 选中态变化不该让面板里的勾偷偷挪位。
+ * 行内不铺按压灰：点一行立刻关面板，灰色反馈只会一闪（2026-12-19 用户要求去掉）。
  */
 @Composable
 private fun SemesterSwitchSheet(
@@ -347,8 +346,7 @@ private fun SemesterSwitchSheet(
     onDismiss: () -> Unit,
 ) {
     GlassSheet(
-        title = "切换课表",
-        note = "点一张课表，立即切过去。",
+        title = "切换学期",
         onDismiss = onDismiss,
         // 点一行即生效，面板里不再塞一个没有语义的确定键。
         confirmText = null,
@@ -366,11 +364,7 @@ private fun SemesterSwitchSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(AppRadius.Chip))
-                        .clickable(
-                            interactionSource = null,
-                            indication = pressHighlight(RowPressed),
-                        ) { onPick(item.id) }
+                        .noRippleClick { onPick(item.id) }
                         .padding(horizontal = AppSpacing.Sm, vertical = SwitchRowPadding),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -386,7 +380,7 @@ private fun SemesterSwitchSheet(
                     if (selected) {
                         Icon(
                             imageVector = AppIcons.Check,
-                            contentDescription = "当前课表",
+                            contentDescription = "当前学期",
                             tint = InteractionInk,
                             modifier = Modifier.size(SwitchCheckSize),
                         )
@@ -394,46 +388,6 @@ private fun SemesterSwitchSheet(
                 }
             }
         }
-    }
-}
-
-/**
- * 课表页顶部那条「N 门课有调整」。
- *
- * 只在刚同步完、而且真的比出了异动时出现（见 [CourseChangeReport]）；点开看明细，
- * **点开即清**——这条提示只该出现一次，不该每次打开课表都拦一下。
- *
- * 放在滚动内容里而不是钉在顶栏下：它是一次性提示，滑走就该消失；
- * 钉住会长期占掉一格课表的高度。
- */
-@Composable
-private fun CourseChangeBar(
-    count: Int,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = WEEK_PAD_START, end = WEEK_PAD_END, bottom = AppSpacing.Sm)
-            .clip(RoundedCornerShape(AppRadius.Chip))
-            .background(AppSurface)
-            .clickable(
-                interactionSource = null,
-                indication = pressHighlight(RowPressed),
-                onClick = onClick,
-            )
-            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
-    ) {
-        Text(
-            text = "$count 门课有调整",
-            fontSize = AppType.Footnote,
-            fontWeight = FontWeight.Medium,
-            color = TextPrimary,
-            modifier = Modifier.weight(1f),
-        )
-        Chevron(direction = ChevronDirection.Down, tint = TextSecondary)
     }
 }
 
@@ -571,7 +525,7 @@ private val SwitchRowPadding = 11.dp
 /** 当前课表打勾图标的边长。 */
 private val SwitchCheckSize = 18.dp
 
-/** 异动面板列表的限高：和切换课表面板同档，超过就滚动，别把面板顶到状态栏。 */
+/** 异动面板列表的限高：和切换学期面板同档，超过就滚动，别把面板顶到状态栏。 */
 private val ChangeSheetListMaxHeight = 320.dp
 
 /** 异动每行的上下留白：比可点行（[SwitchRowPadding]）紧一档——这里是只读列表。 */
@@ -604,10 +558,12 @@ fun WeekScreen(
     val semester by vm.selectedSemester.collectAsState()
     val courses by vm.selectedCourses.collectAsState()
     val dataReady by vm.dataReady.collectAsState()
-    // 「切换课表」面板从 AppRoot 下发的宿主弹（面板必须画在页面录制层外，见 GlassSheet.kt）。
+    // 「切换学期」面板从 AppRoot 下发的宿主弹（面板必须画在页面录制层外，见 GlassSheet.kt）。
     val glassSheet = LocalGlassSheetHost.current
-    // 刚同步完的课表异动（有才显示，见下面的 CourseChangeBar）。
+    // 刚同步完的课表异动（有才显示，见顶栏的感叹号入口）。
     val changeReport by vm.courseChangeReport.collectAsState()
+    // 只认当前这张课表的报告：切到别的学期时不该继续挂着。
+    val activeChangeReport = changeReport?.takeIf { it.semesterId == semester?.id }
     /**
      * 打开异动面板：**先把报告快照下来再清存储**。
      *
@@ -961,35 +917,55 @@ fun WeekScreen(
                         pickerOpen = { weekPickerVisible },
                     )
                 }
-                Box {
-                    // 「+」入口：顶栏右侧唯一的圆钮，课程相关动作都从这里进。
-                    RoundIconButton(
-                        onClick = {
-                            weekPickerVisible = false
-                            importMenuExpanded = true
-                        },
-                        highlight = importHighlight,
-                    ) {
-                        Icon(
-                            AppIcons.Plus,
-                            contentDescription = "添加与管理课程",
-                            tint = InteractionInk,
-                            modifier = Modifier.size(RoundButtonIconSize),
-                        )
+                // 顶栏右侧：「课表有调整」感叹号（仅当前课表有异动时出现）+「+」入口。
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // 异动做成顶栏的感叹号圆钮：不占课表格子的高度（之前放在滚动内容里
+                    // 会把整张表往下挤一格）。点开看明细，**点开即清**——一次性提示，
+                    // 不该每次打开课表都挂着。
+                    activeChangeReport?.let { report ->
+                        RoundIconButton(
+                            onClick = { openChangeSheet(report) },
+                        ) {
+                            Icon(
+                                AppIcons.AlertTriangle,
+                                contentDescription = "${report.changes.size} 门课有调整",
+                                tint = WarningInk,
+                                modifier = Modifier.size(RoundButtonIconSize),
+                            )
+                        }
                     }
+                    Box {
+                        // 「+」入口：课程相关动作都从这里进。
+                        RoundIconButton(
+                            onClick = {
+                                weekPickerVisible = false
+                                importMenuExpanded = true
+                            },
+                            highlight = importHighlight,
+                        ) {
+                            Icon(
+                                AppIcons.Plus,
+                                contentDescription = "添加与管理课程",
+                                tint = InteractionInk,
+                                modifier = Modifier.size(RoundButtonIconSize),
+                            )
+                        }
                     if (importMenuExpanded) {
                         AnimatedPopupMenu(
-                            // 顺序按用户的使用习惯定（2026-12-18 用户指定，别再自行调换）：
-                            // 1 切换课表：先确认「我在看哪张表」，其余动作都落在这张表上；
-                            // 2 教务导课 / 3 手动添课：两个「把课弄进来」的入口必须挨在一起；
+                            // 顺序按用户的使用习惯定（2026-12-19 用户指定：立即刷新紧跟切换学期）：
+                            // 1 切换学期：先确认「我在看哪张表」，其余动作都落在这张表上；
+                            // 2 立即刷新：选好学期后先更新当前这张；
+                            // 3 教务导课 / 4 手动添课：两个「把课弄进来」的入口挨在一起；
                             //   导课是整学期批量（自动的），手动添课是补单节；
-                            // 4 立即刷新：导过课之后的日常更新；
                             // 5 课程管理：整页列表改课 / 删课，最重的维护动作压底。
                             items = buildList {
-                                // 切换课表要 snap 一份当前 id：面板是独立画的一份内容，
+                                // 切换学期要 snap 一份当前 id：面板是独立画的一份内容，
                                 // 之后 vm 的选中态若变了，面板里的勾选不该跟着悄悄挪。
                                 if (semesters.orEmpty().isNotEmpty()) {
-                                    add(PopupMenuItem("切换课表") {
+                                    add(PopupMenuItem("切换学期") {
                                         val all = semesters.orEmpty()
                                         val currentId = semester?.id
                                         glassSheet?.show { close ->
@@ -1005,6 +981,7 @@ fun WeekScreen(
                                         }
                                     })
                                 }
+                                add(PopupMenuItem("立即刷新") { onRefreshSemester() })
                                 add(PopupMenuItem("教务导课") { onOpenSchoolImport() })
                                 // 一张课表都没有时「手动添课」无处落课：这一项直接不出现，
                                 // 比点进去再弹一句「还没有课表」干净。有课表但还没选中时
@@ -1012,7 +989,6 @@ fun WeekScreen(
                                 if (semester != null || semesters.orEmpty().isNotEmpty()) {
                                     add(PopupMenuItem("手动添课") { onOpenAddCourse() })
                                 }
-                                add(PopupMenuItem("立即刷新") { onRefreshSemester() })
                                 add(PopupMenuItem("课程管理") { onOpenCourseManage() })
                             },
                             onDismiss = { importMenuExpanded = false },
@@ -1020,6 +996,7 @@ fun WeekScreen(
                             // 54dp = 40dp 圆钮 + 14dp 间隙：默认 44dp 时菜单顶边几乎贴住圆底。
                             offsetY = 54.dp,
                         )
+                    }
                     }
                 }
             }
@@ -1077,8 +1054,6 @@ fun WeekScreen(
                         ),
                     ) { page ->
                         val week = page + 1
-                        // 异动提示只在它所属的那张课表上出现：切到别的学期时不该继续挂着。
-                        val changeReportNow = changeReport?.takeIf { it.semesterId == semester?.id }
                         val weekData = weekCoursesMap[week]
                         val weekCourses = weekData?.all.orEmpty()
                         // 开关关掉时当这些课不存在：既不画灰块，也算「本周没课」。
@@ -1105,15 +1080,6 @@ fun WeekScreen(
                                 // 静止时把表头推到整个顶栏下方（状态栏 + 标题行）；
                                 // 往上滑时这段空白先滚走，表头再继续滑进标题行和状态栏。
                                 Spacer(Modifier.height(topBarHeight))
-                                // 刚同步完的课表异动：只在这一页、这一次显示。
-                                // 放在滚动内容里而不是钉在顶栏下——它是一次性提示，滑走就该消失，
-                                // 钉住会长期占掉一格课表的高度。
-                                changeReportNow?.let { report ->
-                                    CourseChangeBar(
-                                        count = report.changes.size,
-                                        onClick = { openChangeSheet(report) },
-                                    )
-                                }
                                 // 表头随纵向滚动一起移动：往上滑时星期/日期和左侧节次列
                                 // 一并滑出视野，不再钉在网格上方。周次文字仍固定在顶栏。
                                 WeekHeader(

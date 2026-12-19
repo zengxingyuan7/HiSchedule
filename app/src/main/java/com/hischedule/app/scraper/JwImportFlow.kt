@@ -70,6 +70,8 @@ fun JwImportFlow(
     var pendingImport by remember {
         mutableStateOf<Pair<List<JwNativeSync.Bundle>, CourseMergePreview>?>(null)
     }
+    /** 部分学期取数失败的原因：写进确认卡里，不能走轻提示（会被弹窗遮住看不见）。 */
+    var fetchFailures by remember { mutableStateOf<List<String>>(emptyList()) }
     var session by remember { mutableStateOf<JwNativeSession?>(null) }
     var channel by remember { mutableStateOf<JwNativeChannel?>(null) }
 
@@ -143,33 +145,60 @@ fun JwImportFlow(
     /** 取选中学期的课表，取到后弹确认卡。 */
     fun startImport() {
         val s = session ?: return
+        val ch = channel ?: return
         val picked = found.filter { it.term.key in selected }
         if (picked.isEmpty() || importing) return
         keepAlive = true
         sheetOpen = false
         importing = true
+        fetchFailures = emptyList()
         progress = "正在获取课表…"
         // 面板内的行内进度已经有了，不再往全局发「正在获取」轻提示（2026-12-19 删过程播报）。
         scope.launch {
+            val failures = mutableListOf<String>()
+            // 任一学期报「过期 / 重新登录」都算会话掉了（不能只看第一条失败：多个学期里
+            // 可能第一条是网络错误、后面才是会话过期）。
+            var expired = false
             val bundles = withContext(Dispatchers.IO) {
                 picked.mapNotNull { item ->
-                    runCatching { JwNativeSync.take(s, item.term) }.getOrNull()
+                    runCatching { JwNativeSync.take(s, item.term) }
+                        .onFailure { error ->
+                            val msg = error.message.orEmpty()
+                            failures += "${item.term.label}：${msg.ifBlank { "网络不给力" }}"
+                            if (msg.contains("过期") || msg.contains("重新登录")) expired = true
+                        }
+                        .getOrNull()
                 }
             }
             importing = false
             val usable = bundles.filter { it.courses.isNotEmpty() }
             if (usable.isEmpty()) {
+                // 取数失败 ≠ 没课：先报真实原因（会话过期就清掉作废会话并去重新登录），
+                // 只有真的取到了课表、但一条可导入的课程都没有时，才走下面的解析警告提示。
+                if (failures.isNotEmpty()) {
+                    if (expired) {
+                        s.clearCookies()
+                        JwNativeSessions.reset(ch)
+                    }
+                    vm.postMessage("导入失败：${failures.joinToString("；")}")
+                    finish()
+                    if (expired) onNeedLogin()
+                    return@launch
+                }
                 val detail = bundles.flatMap { it.warnings }.firstOrNull()
                 vm.postMessage(
                     if (detail != null) {
                         "没取到可导入的课程：$detail"
                     } else {
-                        "没取到课表，可能教务限流，稍后再试"
+                        "教务没有返回所选学期的课程"
                     },
                 )
                 finish()
                 return@launch
             }
+            // 部分学期取失败：成功的照常走确认卡，没取到的写进确认卡正文——
+            // 不能 postMessage：确认卡是遮罩弹窗，轻提示会被压在它下面看不到。
+            fetchFailures = failures.toList()
             pendingImport = usable to
                 vm.previewJwImport(usable.map { it.semester to it.courses })
         }
@@ -269,6 +298,22 @@ fun JwImportFlow(
                     color = TextSecondary,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+            }
+            if (fetchFailures.isNotEmpty()) {
+                Text(
+                    text = "以下学期没取到（不会导入）：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DangerInk,
+                    modifier = Modifier.padding(top = AppSpacing.Sm),
+                )
+                fetchFailures.forEach { failure ->
+                    Text(
+                        text = "· $failure",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DangerInk,
+                        modifier = Modifier.padding(top = AppSpacing.Xs),
+                    )
+                }
             }
             val warnings = bundles.flatMap { it.warnings }
             if (warnings.isNotEmpty()) {

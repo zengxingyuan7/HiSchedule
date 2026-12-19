@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,6 +61,9 @@ import com.hischedule.app.ui.theme.TextPrimary
  * @param actionIcon 右侧圆形图标按钮（与返回圆钮同一族），传了就优先于 [actionText]。
  * @param actionIconRotating 右侧图标持续转圈，表示「正在执行」（成绩 / 考试刷新）。
  *        只旋转圆钮里那枚 Icon，不动玻璃圆钮本身；配合 ViewModel 的 syncing 状态。
+ *        起转前有 200ms 等待，瞬时失败不会闪一下（见 [TopBarActionIcon]）。
+ * @param actionIconEnabled 右侧图标圆钮是否可点；false 时图标变灰、不可点（账号离线时
+ *        考试 / 成绩 / 空教室的刷新禁用）。
  * @param backText 左侧返回键改成文字胶囊（如多选模式下的「取消」）。传了就顶替返回圆钮，
  *        材质仍是同一套液态玻璃，只把形状从圆改成胶囊、内容从箭头改成文字。
  * @param actionTextVariants 右侧动作会出现的那几串文案（如「管理 / 全选 / 取消全选」）。
@@ -76,6 +80,7 @@ fun PageTopBar(
     onAction: () -> Unit = {},
     actionIcon: ImageVector? = null,
     actionIconDescription: String = "",
+    actionIconEnabled: Boolean = true,
     actionIconRotating: Boolean = false,
     onActionIcon: () -> Unit = {},
     backText: String? = null,
@@ -161,6 +166,7 @@ fun PageTopBar(
                 // 图标动作和左上角返回同一颗白圆钮：一排按钮不分大小，标题仍按整行居中。
                 RoundIconButton(
                     onClick = onActionIcon,
+                    enabled = actionIconEnabled,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 16.dp),
@@ -232,6 +238,11 @@ fun PageTopBar(
  * 用 [Animatable] 而不是 infiniteTransition：`rotating` 是外部状态，条件分支里不能调
  * 组合 API。这里动画对象常驻，`LaunchedEffect` 跟着 `rotating` 启停——转起来就匀速
  * 循环，停下来 angle 归零，图标回到正朝向（否则会停在某个歪角度上）。
+ *
+ * **起转前先等 [TopBarSpinDelayMs]**：「登录已过期」这类在几十毫秒内就失败的刷新，
+ * 若 `rotating` 一 true 就起转，会刚转过几度就被取消、`snapTo(0)` 弹回原位——看起来是
+ * 图标「微微抖一下」（2026-12-19 用户对比成绩页：瞬间失败本就不该转）。等过这一小段
+ * 仍没结束才真正起转：瞬时失败全程不动，正常网络请求才看得出在转圈。
  */
 @Composable
 private fun TopBarActionIcon(
@@ -242,6 +253,7 @@ private fun TopBarActionIcon(
     val angle = remember { Animatable(0f) }
     LaunchedEffect(rotating) {
         if (rotating) {
+            delay(TopBarSpinDelayMs.toLong())
             angle.animateTo(
                 targetValue = 360f,
                 animationSpec = infiniteRepeatable(
@@ -264,6 +276,12 @@ private fun TopBarActionIcon(
 
 /** 顶栏两侧内容的交叉淡入时长：比整页转场（220ms）快一档，换字先落位。 */
 private const val TopBarContentFadeMs = 160
+
+/**
+ * 刷新图标起转前的等待：`rotating` 持续超过这段时间才真的开始转。
+ * 瞬时失败（会话已过期、本地无票据）不闪不抖，正常刷新仍然看得到转圈。
+ */
+private const val TopBarSpinDelayMs = 200
 
 /**
  * 动作胶囊的固定宽度 = 那几串文案里最宽的一串 + 左右内边距。

@@ -539,6 +539,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 恢复进来直接落在「我的」时由该页自己的异步读取负责，这里不重复跑。
     LaunchedEffect(Unit) {
         if (tabIndex != TAB_MINE) JwAccountStateCache.warm(context.applicationContext)
+        // 冷启动实际请求一次教务核验账号是否在线（断网不算离线），结果供三个功能页共享。
+        vm.syncAccountSession(context.applicationContext)
     }
 
     // ---------------------------------------------------------------- 欢迎页退场衔接
@@ -1478,7 +1480,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                     LiquidBottomTab(onClick = { selectTab(index) }) {
                         NavIcon(
                             icon = when (index) {
-                                TAB_TODAY -> AppIcons.CalendarCheck
+                                TAB_TODAY -> AppIcons.Sun
                                 TAB_WEEK -> AppIcons.CalendarDays
                                 else -> AppIcons.User
                             },

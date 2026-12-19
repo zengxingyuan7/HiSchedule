@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.components.AvatarPresence
 import com.hischedule.app.ui.components.ProfileAvatar
 import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.design.AppSpacing
@@ -39,7 +40,8 @@ private val HeroPaddingV = AppSpacing.Md
  * **学籍摘要不再出现在这里**
  * （2026-12-18 用户：「字太多了，都有三行字了」）：专业 / 学院 / 年级是账号页的内容，
  * 我的页只要「这是我 + 学号」就够。
- * **正常态不写「在线」**：在线标记只有头像右下角那枚绿点（与 `ProfileAvatar` 的既有约定一致）。
+ * **正常态不写「在线」**：在线标记只有头像右下角那枚绿点（与 `ProfileAvatar` 的既有约定一致）；
+ * 离线时同一位置换灰点（有账号身份就有点，未登录才没有点）。
  *
  * 离线 / 未登录时不额外放按钮：居中结构里塞一枚主按钮会破坏对称，整块点击本身就是动作
  * （由调用方决定去账号页还是登录页）。
@@ -51,8 +53,8 @@ private val HeroPaddingV = AppSpacing.Md
  * @param subtitle 副行（状态位）：在线纯学号（不挂 @）/ 离线「离线 · 需重新登录」；未登录传 null 不渲染副行
  * @param subtitleTone 副行颜色：正常 `TextSecondary`，离线提示传 `WarningInk`
  * @param givenName 姓名去掉姓后的名（`givenNameOf` 取）；null 时头像退回人形占位
- * @param online 是否有有效票据：只决定头像叠不叠绿点
- * @param signedIn 是否已登录：决定标题用主文字色还是次级灰
+ * @param online 是否有有效票据：决定头像右下角是绿点还是灰点
+ * @param signedIn 是否已登录：决定标题用主文字色还是次级灰，未登录时头像不叠点
  */
 @Composable
 fun AccountHero(
@@ -91,7 +93,11 @@ fun AccountHero(
             // 绿点描边由头像组件自己取页面底色，从彩底上干净切出。
             ProfileAvatar(
                 givenName = givenName,
-                online = online,
+                presence = when {
+                    !signedIn -> null
+                    online -> AvatarPresence.Online
+                    else -> AvatarPresence.Offline
+                },
                 size = HeroAvatarSize,
             )
 

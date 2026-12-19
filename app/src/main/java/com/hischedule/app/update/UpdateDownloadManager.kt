@@ -1,10 +1,12 @@
 package com.hischedule.app.update
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +44,12 @@ object UpdateDownloadManager {
     val state: StateFlow<State> = _state.asStateFlow()
 
     private var job: Job? = null
+
+    /**
+     * 下载任务的序号。取消后立刻重下时，旧任务可能还有迟到的进度回调 / 收尾写入：
+     * 状态只认当前序号的写入，旧任务不能把新任务的状态盖回 Idle、Downloading 或 Failed。
+     */
+    private var downloadSeq = 0
 
     /**
      * 冷启动时把上次下好的包接回来。
@@ -91,6 +99,7 @@ object UpdateDownloadManager {
         // 先抹掉落盘记录：[ApkInstaller.download] 第一件事就是清空缓存目录，
         // 中途失败 / 取消时旧记录指向的文件已经不在了，留着只会让下次启动空欢喜。
         clearPersisted(appContext)
+        val seq = ++downloadSeq
         _state.value = State.Downloading(0)
         job = scope.launch {
             try {
@@ -102,8 +111,16 @@ object UpdateDownloadManager {
                     expectedSha256 = release.apkSha256,
                     expectedSize = release.apkSize,
                 ) { progress ->
-                    _state.value = State.Downloading(progress)
+                    // 取消后可能还有一次迟到的进度回调：只认可当前任务、且仍在下载中的状态，
+                    // 别把已经置回的 Idle 或紧接着开下的新任务覆盖掉。
+                    if (seq == downloadSeq && _state.value is State.Downloading) {
+                        _state.value = State.Downloading(progress)
+                    }
                 }
+                // 取消恰好发生在下完、验包阶段时，withContext 退出前不一定已经抛；再兜一层，
+                // 别让用户点了取消、界面却变成「点击安装」。
+                ensureActive()
+                if (seq != downloadSeq) return@launch
                 _state.value = State.Done(file, release.versionName)
                 // 先落盘再提示：进程在提示那一瞬间被杀掉，下次启动仍然能接着装。
                 appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -111,14 +128,20 @@ object UpdateDownloadManager {
                     .putString(KEY_PATH, file.absolutePath)
                     .apply()
                 // 成功不弹提示（2026-12-19 删轻提示）：状态变成 Done 后按钮直接写「点击安装」。
-            } catch (e: ApkInstaller.DownloadCancelled) {
-                _state.value = State.Idle
+            } catch (e: CancellationException) {
+                // 取消是正常路径：cancel() 已同步把状态置回 Idle，这里不再写状态，
+                // 免得盖掉紧接着开下的新任务；原样抛出保持取消语义。
+                throw e
             } catch (e: ApkInstaller.VerificationFailed) {
                 // 校验失败已经带着具体原因（大小 / 摘要 / 签名），原样给用户看：
                 // 混成「请检查网络」只会让人一直重试同一个坏包。
-                _state.value = State.Failed(e.message ?: "更新包校验失败，请重新下载")
+                if (seq == downloadSeq) {
+                    _state.value = State.Failed(e.message ?: "更新包校验失败，请重新下载")
+                }
             } catch (e: Exception) {
-                _state.value = State.Failed("下载失败，请检查网络后重试")
+                if (seq == downloadSeq) {
+                    _state.value = State.Failed("下载失败，请检查网络后重试")
+                }
             }
         }
     }
@@ -127,6 +150,9 @@ object UpdateDownloadManager {
     fun cancel() {
         job?.cancel()
         job = null
+        // 让旧任务的所有收尾写入都失效：只 cancel() 的话，旧任务若恰好以 IO 异常 / 验包失败
+        // 收尾（而不是 CancellationException），seq 仍等于 downloadSeq，会把刚置回的 Idle 改成 Failed。
+        downloadSeq++
         _state.value = State.Idle
     }
 
