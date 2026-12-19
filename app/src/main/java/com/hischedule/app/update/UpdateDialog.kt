@@ -54,7 +54,6 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
     val done = downloadState as? UpdateDownloadManager.State.Done
     val downloaded = done != null && done.versionName == release.versionName
     val failed = downloadState is UpdateDownloadManager.State.Failed
-    val progress = (downloadState as? UpdateDownloadManager.State.Downloading)?.progress ?: 0
 
     AppConfirmDialog(
         title = "发现新版本",
@@ -106,34 +105,42 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
             )
         }
 
-        if (downloading) {
-            // 和关于页那条细进度条一样要补间：M3 的 determinate 进度条直接按值绘制，
-            // 而百分比只在整数变化时上报，不补间就是每 1% 硬跳一格。
-            val animated by animateFloatAsState(
-                targetValue = progress / 100f,
-                animationSpec = tween(durationMillis = 260),
-                label = "updateProgress",
-            )
-            Spacer(Modifier.height(16.dp))
-            LinearProgressIndicator(
-                progress = { animated },
-                modifier = Modifier.fillMaxWidth(),
-                trackColor = AppSurface,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "下载中 $progress%（关掉卡片也会继续下载）",
-                fontSize = 12.sp,
-                color = TextSecondary,
-            )
-        } else if (failed) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = (downloadState as UpdateDownloadManager.State.Failed).message,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = DangerInk,
-            )
+        // 这段内容在弹窗的独立组合里，上面捕获的 downloading / failed 可能是上一帧的旧值：
+        // 失败时点「重试」的那一瞬间，start() 已把状态同步换成 Downloading，若还按旧
+        // failed 去强转 (downloadState as Failed) 就会 ClassCastException 闪退。
+        // 所以正文只认这一处实时读到的 downloadState，进度和失败文案都从它出。
+        when (val state = downloadState) {
+            is UpdateDownloadManager.State.Downloading -> {
+                // 和关于页那条细进度条一样要补间：M3 的 determinate 进度条直接按值绘制，
+                // 而百分比只在整数变化时上报，不补间就是每 1% 硬跳一格。
+                val animated by animateFloatAsState(
+                    targetValue = state.progress / 100f,
+                    animationSpec = tween(durationMillis = 260),
+                    label = "updateProgress",
+                )
+                Spacer(Modifier.height(16.dp))
+                LinearProgressIndicator(
+                    progress = { animated },
+                    modifier = Modifier.fillMaxWidth(),
+                    trackColor = AppSurface,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "下载中 ${state.progress}%（关掉卡片也会继续下载）",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                )
+            }
+            is UpdateDownloadManager.State.Failed -> {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = state.message,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = DangerInk,
+                )
+            }
+            else -> Unit
         }
     }
 }
