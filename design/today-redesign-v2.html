@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HiSchedule 今日页 · 灵感重做 v2</title>
+<style>
+:root{
+  --sans:-apple-system,"SF Pro Text","PingFang SC","HarmonyOS Sans SC","MiSans","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  --phone-zoom:.72;
+}
+*{box-sizing:border-box;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+html,body{margin:0;padding:0}
+body{
+  min-height:100vh;font-family:var(--sans);color:#1c1e22;
+  background:
+    radial-gradient(1100px at 50% -10%,#F5F5F3 0%,rgba(245,245,243,0) 60%),
+    linear-gradient(180deg,#EBEBEA 0%,#E0E0DF 100%);
+  display:flex;flex-direction:column;align-items:center;
+}
+.hero-head{
+  width:100%;max-width:1440px;padding:24px 32px 2px;
+  display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;
+}
+.brand{display:flex;flex-direction:column;gap:5px;min-width:0}
+.brand h1{margin:0;font-size:18px;font-weight:700;letter-spacing:.1px}
+.brand .sub{font-size:12px;color:#75797f;letter-spacing:.2px;line-height:1.5}
+.refs{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.ref{
+  font-size:11px;line-height:16px;color:#55595f;background:rgba(255,255,255,.62);
+  border:1px solid rgba(17,19,23,.09);border-radius:999px;padding:3px 10px;white-space:nowrap;
+}
+.stage{
+  width:100%;padding:18px 20px 30px;
+  display:flex;justify-content:center;align-items:flex-start;gap:22px;flex-wrap:wrap;
+}
+.slot{display:flex;flex-direction:column;align-items:center;gap:10px}
+.phone-shell{
+  zoom:var(--phone-zoom);
+  padding:9px;border-radius:58px;
+  background:linear-gradient(150deg,#3a3b40 0%,#17181b 38%,#0b0b0d 100%);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,.28) inset,
+    0 0 0 1px rgba(0,0,0,.55),
+    0 30px 60px -18px rgba(20,22,28,.40),
+    0 10px 24px -8px rgba(20,22,28,.25);
+}
+.phone-screen{
+  position:relative;width:412px;height:915px;border-radius:49px;overflow:hidden;
+  background:var(--bg);isolation:isolate;
+  box-shadow:0 0 0 1px rgba(255,255,255,.06) inset;
+  font-family:var(--sans);color:var(--text);
+}
+.caption{display:flex;flex-direction:column;align-items:center;gap:2px;max-width:340px;text-align:center}
+.caption b{font-size:13px;font-weight:700;color:#26292e;letter-spacing:.1px}
+.caption span{font-size:11px;color:#75797f;letter-spacing:.1px;line-height:1.5}
+
+/* ---------- tokens (HiSchedule Color.kt) ---------- */
+.t-light{
+  --bg:#F2F2F7;--surface:#FFFFFF;--text:#000000;--text2:#8E8E93;--text3:#C7C7CC;
+  --divider:#DCDCE0;--line:#EDEDF1;--card-div:#EBEBEB;--accent:#007AFF;--pale:#E5E5EA;--fill:#D1D1D6;
+  --past-bg:#F2F2F7;--past-bar:#D6D6DB;--past-ink:#8E8E93;
+  --dock-bg:rgba(255,255,255,.74);--dock-ink:#000000;--dock-idle:#8E8E93;--dock-sel:rgba(0,0,0,.055);
+  --dock-border:rgba(255,255,255,.7);--dock-shadow:0 10px 30px rgba(17,19,23,.16),0 1px 3px rgba(17,19,23,.10);
+}
+.t-dark{
+  --bg:#000000;--surface:#1C1C1E;--text:#FFFFFF;--text2:#98989D;--text3:#48484A;
+  --divider:#38383A;--line:#2A2A2C;--card-div:#2E2E30;--accent:#0A84FF;--pale:#2C2C2E;--fill:#3A3A3C;
+  --past-bg:#262628;--past-bar:#48484A;--past-ink:#8E8E93;
+  --dock-bg:rgba(44,44,46,.72);--dock-ink:#FFFFFF;--dock-idle:#98989D;--dock-sel:rgba(255,255,255,.10);
+  --dock-border:rgba(255,255,255,.18);--dock-shadow:0 12px 32px rgba(0,0,0,.55),0 1px 0 rgba(255,255,255,.06) inset;
+}
+
+/* ---------- phone chrome ---------- */
+.inner{display:flex;flex-direction:column;height:100%}
+.statusbar{
+  height:30px;flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:0 22px 0 26px;font-size:13px;font-weight:600;letter-spacing:.2px;color:var(--text);
+  font-variant-numeric:tabular-nums;
+}
+.sb-right{display:flex;align-items:center;gap:5px;color:var(--text)}
+.scroll{flex:1;min-height:0;position:relative;overflow:hidden}
+
+/* ---------- dock ---------- */
+.dock{
+  position:absolute;left:50%;bottom:14px;transform:translateX(-50%);
+  width:252px;height:56px;border-radius:28px;padding:0 5px;
+  background:var(--dock-bg);backdrop-filter:blur(18px) saturate(1.7);-webkit-backdrop-filter:blur(18px) saturate(1.7);
+  border:1px solid var(--dock-border);box-shadow:var(--dock-shadow);
+  display:flex;align-items:center;z-index:9;
+}
+.tab{
+  flex:1;height:44px;border-radius:22px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:2px;color:var(--dock-idle);
+}
+.tab.on{background:var(--dock-sel);color:var(--dock-ink)}
+.tab svg{width:21px;height:21px;display:block}
+.tab em{font-style:normal;font-size:9px;line-height:10px;font-weight:500;letter-spacing:.2px}
+
+/* ======================================================
+   方向 A · 今日一页（时间轴）
+   ====================================================== */
+.dirA .scroll{overflow:hidden}
+.a-sheet{
+  margin:8px 8px 0;height:910px;position:relative;
+  background:var(--surface);border-radius:30px 30px 0 0;
+  padding:14px 16px 0;
+  box-shadow:0 0 0 1px rgba(17,19,23,.04),0 -8px 24px -18px rgba(17,19,23,.18);
+}
+.t-dark .a-sheet{box-shadow:0 0 0 1px rgba(255,255,255,.05)}
+.a-date{display:flex;align-items:flex-end;justify-content:space-between;height:76px}
+.a-datebig{display:flex;flex-direction:column;justify-content:flex-end}
+.a-month{font-size:11.5px;line-height:14px;font-weight:600;color:var(--text2);letter-spacing:.6px}
+.a-day{font-size:68px;line-height:60px;font-weight:700;letter-spacing:-2.6px;color:var(--text);font-variant-numeric:tabular-nums;margin-top:1px}
+.a-datemeta{display:flex;flex-direction:column;align-items:flex-end;padding-bottom:2px}
+.a-week{font-size:20px;line-height:25px;font-weight:700;letter-spacing:.2px}
+.a-weekno{font-size:12px;line-height:16px;color:var(--text2);margin-top:2px;font-variant-numeric:tabular-nums}
+.a-weekno span{opacity:.72}
+.a-ticks{display:flex;gap:2px;margin-top:7px}
+.a-ticks i{width:3px;height:5px;border-radius:1px;background:var(--pale)}
+.a-ticks i.past{background:var(--text);opacity:.82}
+.a-ticks i.now{background:var(--accent)}
+.a-entries{display:flex;height:42px;margin-top:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.a-entry{
+  flex:1;display:flex;align-items:center;justify-content:center;gap:7px;
+  font-size:12.5px;font-weight:500;color:var(--text);letter-spacing:.1px;
+}
+.a-entry + .a-entry{border-left:1px solid var(--line)}
+.a-entry svg{width:18px;height:18px;display:block;flex:none}
+.a-timeline{position:relative;height:648px;margin-top:0}
+.a-hlabel{
+  position:absolute;left:0;width:36px;text-align:right;
+  font-size:10.5px;line-height:12px;font-weight:500;color:var(--text2);
+  font-variant-numeric:tabular-nums;letter-spacing:.1px;
+}
+.a-rule{position:absolute;left:46px;right:0;height:1px;background:var(--line)}
+.a-blk{
+  position:absolute;left:52px;right:0;border-radius:14px;overflow:hidden;
+  padding:7px 12px 7px 14px;background:var(--b-body);color:var(--b-ink);
+}
+.a-blk::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--b-head)}
+.a-blk.past{background:var(--past-bg);color:var(--past-ink)}
+.a-blk.past::before{background:var(--past-bar)}
+.a-blk .l1{
+  display:flex;align-items:center;justify-content:space-between;height:17px;
+  font-size:10.5px;line-height:17px;font-weight:600;letter-spacing:.2px;font-variant-numeric:tabular-nums;
+}
+.a-blk .t{opacity:.86}
+.a-pill{
+  display:inline-flex;align-items:center;height:17px;padding:0 6px;border-radius:5px;
+  background:var(--surface);color:var(--b-ink);font-size:10.5px;line-height:17px;font-weight:700;
+  letter-spacing:.3px;box-shadow:0 1px 2px rgba(17,19,23,.10);
+}
+.a-blk .count{font-size:11px;font-weight:700;letter-spacing:.1px}
+.a-blk .nm{
+  margin-top:1px;font-size:16px;line-height:21px;font-weight:700;letter-spacing:-.2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.a-blk .meta{
+  margin-top:1px;font-size:11.5px;line-height:15px;font-weight:500;opacity:.82;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
+}
+.a-blk.past .nm{font-weight:600}
+.a-now{position:absolute;left:46px;right:0;height:0;z-index:4;pointer-events:none}
+.a-now .bar{position:absolute;left:5px;right:0;top:-1px;height:2px;border-radius:2px;background:var(--text)}
+.a-now .dot{position:absolute;left:0;top:-4px;width:9px;height:9px;border-radius:50%;background:var(--text);box-shadow:0 0 0 3px var(--surface)}
+.a-now .tag{
+  position:absolute;right:0;top:-9px;height:18px;padding:0 7px;border-radius:9px;
+  background:var(--text);color:var(--surface);font-size:10.5px;line-height:18px;font-weight:700;
+  letter-spacing:.2px;font-variant-numeric:tabular-nums;
+}
+
+/* ======================================================
+   方向 B · 大字节目单
+   ====================================================== */
+.dirB .b-scroll{padding:0 16px;display:flex;flex-direction:column}
+.b-top{display:flex;align-items:center;justify-content:space-between;height:40px;margin-top:2px}
+.b-kicker{font-size:12px;font-weight:600;color:var(--text2);letter-spacing:1px}
+.b-entries{display:flex;align-items:center;gap:15px}
+.b-entry{display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:500;color:var(--text);letter-spacing:.1px}
+.b-entry svg{width:16px;height:16px;display:block;flex:none}
+.b-mast{display:flex;align-items:flex-end;gap:11px;margin-top:2px}
+.b-day{font-size:108px;line-height:90px;font-weight:700;letter-spacing:-5.5px;color:var(--text);font-variant-numeric:tabular-nums}
+.b-mastside{padding-bottom:9px;display:flex;flex-direction:column;gap:2px}
+.b-weekday{font-size:24px;line-height:28px;font-weight:700;letter-spacing:.2px}
+.b-weekno{font-size:12px;line-height:16px;color:var(--text2);font-variant-numeric:tabular-nums}
+.b-weekno span{opacity:.72}
+.b-past{display:flex;align-items:center;gap:8px;height:40px;margin-top:6px}
+.b-pdot{width:6px;height:6px;border-radius:50%;background:var(--text3);flex:none;margin:0 2px}
+.b-pname{font-size:13.5px;line-height:18px;font-weight:500;color:var(--text2)}
+.b-ptime{margin-left:auto;font-size:12px;line-height:16px;color:var(--text2);font-variant-numeric:tabular-nums;opacity:.86}
+
+.b-hero{
+  margin-top:4px;border-radius:26px;padding:15px 18px 16px;
+  background:var(--h-bg);color:var(--h-text);
+}
+.b-hero-top{display:flex;align-items:center;justify-content:space-between;height:22px}
+.b-pill{
+  display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:7px;
+  background:var(--h-pill-bg);color:var(--h-pill-ink);font-size:11px;font-weight:700;letter-spacing:.3px;
+}
+.b-count{font-size:12.5px;font-weight:600;opacity:.78;font-variant-numeric:tabular-nums;letter-spacing:.1px}
+.b-time{
+  margin-top:5px;font-size:60px;line-height:62px;font-weight:700;letter-spacing:-2.6px;
+  font-variant-numeric:tabular-nums;
+}
+.b-cname{margin-top:1px;font-size:21px;line-height:27px;font-weight:700;letter-spacing:-.2px}
+.b-cmeta{margin-top:3px;font-size:12.5px;line-height:17px;font-weight:500;opacity:.76;font-variant-numeric:tabular-nums}
+
+.b-rows{margin-top:8px}
+.b-row{display:flex;align-items:center;gap:11px;height:80px;position:relative}
+.b-row + .b-row::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--line)}
+.b-rtime{width:52px;flex:none}
+.b-rtime .s{font-size:19px;line-height:23px;font-weight:700;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.b-rtime .e{font-size:11.5px;line-height:15px;color:var(--text2);margin-top:1px;font-variant-numeric:tabular-nums}
+.b-rchip{width:4px;height:42px;border-radius:2px;background:var(--chip);flex:none}
+.b-rmain{min-width:0;flex:1}
+.b-rname{font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b-rmeta{margin-top:2px;font-size:12.5px;line-height:17px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+
+.b-foot{margin-top:auto;padding-bottom:86px}
+.b-foothead{display:flex;align-items:baseline;justify-content:space-between;font-size:11.5px;line-height:15px;color:var(--text2);letter-spacing:.2px}
+.b-foothead span:last-child{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.b-bars{display:flex;align-items:flex-end;gap:5px;height:28px;margin-top:8px}
+.b-bars i{flex:1;display:block;border-radius:2px;background:var(--pale)}
+.b-bars i.past{background:var(--text);opacity:.86}
+.b-bars i.now{background:var(--accent);opacity:1}
+</style>
+</head>
+<body>
+
+<header class="hero-head">
+  <div class="brand">
+    <h1>HiSchedule 今日页 · 灵感重做 v2</h1>
+    <span class="sub">不照搬任何一款 App；只取公开界面语言里的做法 · 同一份数据（周三 · 第 16 周 · 09:49，10:15 上高等数学A）</span>
+  </div>
+  <div class="refs">
+    <span class="ref">Apple 小组件日栏</span>
+    <span class="ref">Amie 单日网格</span>
+    <span class="ref">Structured 时间轴</span>
+    <span class="ref">Things 3 大字版式</span>
+    <span class="ref">Hibi / Timepage 色块</span>
+  </div>
+</header>
+
+<main class="stage">
+
+  <!-- ============ A1 浅色 ============ -->
+  <div class="slot">
+    <div class="phone-shell">
+      <div class="phone-screen t-light dirA">
+        <div class="inner">
+          <div class="statusbar"><span>9:49</span><span class="sb-right"></span></div>
+          <div class="scroll">
+            <div class="a-sheet">
+              <div class="a-date">
+                <div class="a-datebig">
+                  <span class="a-month">12月</span>
+                  <span class="a-day">16</span>
+                </div>
+                <div class="a-datemeta">
+                  <div class="a-week">周三</div>
+                  <div class="a-weekno">第 16 周 <span>/ 20 周</span></div>
+                  <div class="a-ticks" data-now="16"></div>
+                </div>
+              </div>
+              <div class="a-entries">
+                <div class="a-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/></svg>
+                  <span>空教室</span>
+                </div>
+                <div class="a-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                  <span>考试</span>
+                </div>
+                <div class="a-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  <span>成绩</span>
+                </div>
+              </div>
+              <div class="a-timeline" data-mode="light"></div>
+            </div>
+          </div>
+          <div class="dock">
+            <div class="tab on">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>
+              <em>今日</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
+              <em>课表</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+              <em>我的</em>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><b>方向 A · 今日一页（浅色）</b><span>整页是一张纸；时间是一条真正的纵轴，下一节自己站出来</span></div>
+  </div>
+
+  <!-- ============ A2 深色 ============ -->
+  <div class="slot">
+    <div class="phone-shell">
+      <div class="phone-screen t-dark dirA">
+        <div class="inner">
+          <div class="statusbar"><span>9:49</span><span class="sb-right"></span></div>
+          <div class="scroll">
+            <div class="a-sheet">
+              <div class="a-date">
+                <div class="a-datebig">
+                  <span class="a-month">12月</span>
+                  <span class="a-day">16</span>
+                </div>
+                <div class="a-datemeta">
+                  <div class="a-week">周三</div>
+                  <div class="a-weekno">第 16 周 <span>/ 20 周</span></div>
+                  <div class="a-ticks" data-now="16"></div>
+                </div>
+              </div>
+              <div class="a-entries">
+                <div class="a-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/></svg>
+                  <span>空教室</span>
+                </div>
+                <div class="a-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                  <span>考试</span>
+                </div>
+                <div class="a-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  <span>成绩</span>
+                </div>
+              </div>
+              <div class="a-timeline" data-mode="dark"></div>
+            </div>
+          </div>
+          <div class="dock">
+            <div class="tab on">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>
+              <em>今日</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
+              <em>课表</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+              <em>我的</em>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><b>方向 A · 今日一页（深色）</b><span>纯黑底 + #1C1C1E 纸面；课块用深色三件套，当前时刻翻白</span></div>
+  </div>
+
+  <!-- ============ B1 浅色 ============ -->
+  <div class="slot">
+    <div class="phone-shell">
+      <div class="phone-screen t-light dirB">
+        <div class="inner">
+          <div class="statusbar"><span>9:49</span><span class="sb-right"></span></div>
+          <div class="scroll b-scroll">
+            <div class="b-top">
+              <div class="b-kicker">12月</div>
+              <div class="b-entries">
+                <div class="b-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/></svg>
+                  <span>空教室</span>
+                </div>
+                <div class="b-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                  <span>考试</span>
+                </div>
+                <div class="b-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  <span>成绩</span>
+                </div>
+              </div>
+            </div>
+            <div class="b-mast">
+              <div class="b-day">16</div>
+              <div class="b-mastside">
+                <div class="b-weekday">周三</div>
+                <div class="b-weekno">第 16 周 <span>/ 20 周</span></div>
+              </div>
+            </div>
+            <div class="b-past">
+              <span class="b-pdot"></span>
+              <span class="b-pname">大学英语</span>
+              <span class="b-ptime">08:10 – 09:45 · 已结束</span>
+            </div>
+            <div class="b-hero" style="--h-bg:#C6DCFB;--h-text:#000000;--h-pill-bg:#FFFFFF;--h-pill-ink:#2A6FBC">
+              <div class="b-hero-top"><span class="b-pill">下一节</span><span class="b-count">还有 26 分钟</span></div>
+              <div class="b-time">10:15</div>
+              <div class="b-cname">高等数学A</div>
+              <div class="b-cmeta">第 3–4 节 · 明德楼A1201 · 王老师</div>
+            </div>
+            <div class="b-rows">
+              <div class="b-row" style="--chip:#A6E4DD">
+                <div class="b-rtime"><div class="s">14:30</div><div class="e">16:05</div></div>
+                <span class="b-rchip"></span>
+                <div class="b-rmain"><div class="b-rname">数据结构</div><div class="b-rmeta">第 5–6 节 · 明德楼A305 · 李老师</div></div>
+              </div>
+              <div class="b-row" style="--chip:#FBC79A">
+                <div class="b-rtime"><div class="s">19:30</div><div class="e">21:10</div></div>
+                <span class="b-rchip"></span>
+                <div class="b-rmain"><div class="b-rname">大学体育（羽毛球）</div><div class="b-rmeta">第 9–10 节 · 东区体育馆 · 陈老师</div></div>
+              </div>
+            </div>
+            <div class="b-foot">
+              <div class="b-foothead"><span>每周课量</span><span>第 16 周</span></div>
+              <div class="b-bars" data-now="16"></div>
+            </div>
+          </div>
+          <div class="dock">
+            <div class="tab on">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>
+              <em>今日</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
+              <em>课表</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+              <em>我的</em>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><b>方向 B · 大字节目单（浅色）</b><span>不要卡片堆：海报式大日期 + 一块课程色主视觉 + 细线节目单</span></div>
+  </div>
+
+  <!-- ============ B2 深色 ============ -->
+  <div class="slot">
+    <div class="phone-shell">
+      <div class="phone-screen t-dark dirB">
+        <div class="inner">
+          <div class="statusbar"><span>9:49</span><span class="sb-right"></span></div>
+          <div class="scroll b-scroll">
+            <div class="b-top">
+              <div class="b-kicker">12月</div>
+              <div class="b-entries">
+                <div class="b-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/></svg>
+                  <span>空教室</span>
+                </div>
+                <div class="b-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                  <span>考试</span>
+                </div>
+                <div class="b-entry">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  <span>成绩</span>
+                </div>
+              </div>
+            </div>
+            <div class="b-mast">
+              <div class="b-day">16</div>
+              <div class="b-mastside">
+                <div class="b-weekday">周三</div>
+                <div class="b-weekno">第 16 周 <span>/ 20 周</span></div>
+              </div>
+            </div>
+            <div class="b-past">
+              <span class="b-pdot"></span>
+              <span class="b-pname">大学英语</span>
+              <span class="b-ptime">08:10 – 09:45 · 已结束</span>
+            </div>
+            <div class="b-hero" style="--h-bg:#2E4A6E;--h-text:#FFFFFF;--h-pill-bg:rgba(255,255,255,.16);--h-pill-ink:#C7DCFF">
+              <div class="b-hero-top"><span class="b-pill">下一节</span><span class="b-count">还有 26 分钟</span></div>
+              <div class="b-time">10:15</div>
+              <div class="b-cname">高等数学A</div>
+              <div class="b-cmeta">第 3–4 节 · 明德楼A1201 · 王老师</div>
+            </div>
+            <div class="b-rows">
+              <div class="b-row" style="--chip:#235A55">
+                <div class="b-rtime"><div class="s">14:30</div><div class="e">16:05</div></div>
+                <span class="b-rchip"></span>
+                <div class="b-rmain"><div class="b-rname">数据结构</div><div class="b-rmeta">第 5–6 节 · 明德楼A305 · 李老师</div></div>
+              </div>
+              <div class="b-row" style="--chip:#6B4423">
+                <div class="b-rtime"><div class="s">19:30</div><div class="e">21:10</div></div>
+                <span class="b-rchip"></span>
+                <div class="b-rmain"><div class="b-rname">大学体育（羽毛球）</div><div class="b-rmeta">第 9–10 节 · 东区体育馆 · 陈老师</div></div>
+              </div>
+            </div>
+            <div class="b-foot">
+              <div class="b-foothead"><span>每周课量</span><span>第 16 周</span></div>
+              <div class="b-bars" data-now="16"></div>
+            </div>
+          </div>
+          <div class="dock">
+            <div class="tab on">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>
+              <em>今日</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
+              <em>课表</em>
+            </div>
+            <div class="tab">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+              <em>我的</em>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><b>方向 B · 大字节目单（深色）</b><span>大日期与粗体时间撑起骨架；主视觉换成深色 header 色带</span></div>
+  </div>
+
+</main>
+
+<script>
+(function(){
+  // status bar icons
+  const sb = `<svg width="15" height="11" viewBox="0 0 15 11"><rect x="0" y="7" width="2.6" height="4" rx=".6" fill="currentColor"/><rect x="4.1" y="5" width="2.6" height="6" rx=".6" fill="currentColor"/><rect x="8.2" y="2.6" width="2.6" height="8.4" rx=".6" fill="currentColor"/><rect x="12.3" y="0" width="2.6" height="11" rx=".6" fill="currentColor"/></svg>
+  <svg width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.4 9.4 0 0 1 13 0"/><path d="M4 6.8a6 6 0 0 1 8 0"/><circle cx="8" cy="10" r="1.05" fill="currentColor" stroke="none"/></svg>
+  <svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.2" fill="none" stroke="currentColor" opacity=".42"/><rect x="2" y="2" width="15" height="8" rx="1.8" fill="currentColor"/><path d="M23 4.2v3.6a1.9 1.9 0 0 0 0-3.6z" fill="currentColor" opacity=".45"/></svg>`;
+  document.querySelectorAll('.sb-right').forEach(el => el.innerHTML = sb);
+
+  // week ticks (20 weeks)
+  document.querySelectorAll('.a-ticks').forEach(el => {
+    const nowW = parseInt(el.dataset.now || '1', 10);
+    let html = '';
+    for (let w = 1; w <= 20; w++) {
+      html += `<i class="${w < nowW ? 'past' : w === nowW ? 'now' : ''}"></i>`;
+    }
+    el.innerHTML = html;
+  });
+
+  // direction A timeline
+  const H0 = 8, HH = 48, NOW = 9 + 49 / 60;
+  const hm = s => { const p = s.split(':'); return parseInt(p[0], 10) + parseInt(p[1], 10) / 60; };
+  const fmt = s => { const p = s.split(':'); return p[0].padStart(2, '0') + ':' + p[1]; };
+  const tones = {
+    light: {
+      eng: { body: '#F3F0FE', head: '#D5C2FB', ink: '#6B4FC8' },
+      math: { body: '#F0F7FF', head: '#C6DCFB', ink: '#2A6FBC' },
+      ds: { body: '#EAF9F7', head: '#A6E4DD', ink: '#0E8C86' },
+      pe: { body: '#FFF4E8', head: '#FBC79A', ink: '#C4600F' }
+    },
+    dark: {
+      eng: { body: '#211D33', head: '#473B73', ink: '#C7B6F7' },
+      math: { body: '#172231', head: '#2E4A6E', ink: '#A9C9F5' },
+      ds: { body: '#152927', head: '#235A55', ink: '#95DCD4' },
+      pe: { body: '#2B2018', head: '#6B4423', ink: '#F3BE8F' }
+    }
+  };
+  const events = [
+    { from: '08:10', to: '09:45', name: '大学英语', meta: '第 1–2 节 · 明德楼B203', tone: 'eng', state: 'past' },
+    { from: '10:15', to: '11:50', name: '高等数学A', meta: '10:15 – 11:50 · 明德楼A1201 · 王老师', tone: 'math', state: 'next' },
+    { from: '14:30', to: '16:05', name: '数据结构', meta: '第 5–6 节 · 明德楼A305 · 李老师', tone: 'ds', state: 'later' },
+    { from: '19:30', to: '21:10', name: '大学体育（羽毛球）', meta: '第 9–10 节 · 东区体育馆 · 陈老师', tone: 'pe', state: 'later' }
+  ];
+  document.querySelectorAll('.a-timeline').forEach(tl => {
+    const mode = tl.dataset.mode;
+    let html = '';
+    for (let h = H0; h <= 21; h++) {
+      const y = (h - H0) * HH;
+      html += `<div class="a-hlabel" style="top:${y - 6}px">${String(h).padStart(2, '0')}:00</div>`;
+      html += `<div class="a-rule" style="top:${y}px"></div>`;
+    }
+    events.forEach(e => {
+      const top = (hm(e.from) - H0) * HH;
+      const h = (hm(e.to) - hm(e.from)) * HH - 6;
+      const t = tones[mode][e.tone];
+      let l1;
+      if (e.state === 'next') {
+        l1 = `<span class="a-pill">下一节</span><span class="count">26 分钟后</span>`;
+      } else {
+        l1 = `<span class="t">${fmt(e.from)} – ${fmt(e.to)}</span>`;
+      }
+      html += `<div class="a-blk ${e.state === 'past' ? 'past' : ''}" style="top:${top}px;height:${h}px;--b-body:${t.body};--b-head:${t.head};--b-ink:${t.ink}">
+        <div class="l1">${l1}</div>
+        <div class="nm">${e.name}</div>
+        <div class="meta">${e.meta}</div>
+      </div>`;
+    });
+    const nowY = (NOW - H0) * HH;
+    html += `<div class="a-now" style="top:${nowY}px"><span class="bar"></span><span class="dot"></span><span class="tag">09:49</span></div>`;
+    tl.innerHTML = html;
+  });
+
+  // direction B week bars
+  const weekly = [16, 18, 18, 17, 18, 16, 18, 18, 17, 18, 18, 17, 16, 18, 18, 14, 14, 17, 12, 8];
+  const maxV = Math.max(...weekly);
+  document.querySelectorAll('.b-bars').forEach(el => {
+    const nowW = parseInt(el.dataset.now || '1', 10);
+    let html = '';
+    weekly.forEach((v, i) => {
+      const w = i + 1;
+      const h = Math.max(4, Math.round(v / maxV * 28));
+      html += `<i class="${w < nowW ? 'past' : w === nowW ? 'now' : ''}" style="height:${h}px"></i>`;
+    });
+    el.innerHTML = html;
+  });
+})();
+</script>
+</body>
+</html>

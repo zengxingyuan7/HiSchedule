@@ -104,6 +104,50 @@ object JwExamGradeSync {
         }
     }
 
+    /** 在线核验的结果：只有教务明确拒绝会话才判离线，网络不通不算。 */
+    enum class AccountCheck {
+        /** 教务接受了当前会话：真实请求拿到了正常页面。 */
+        Online,
+
+        /** 教务明确判定会话不可用（没票可续，或请求被打回登录页 / 票据被拒）。 */
+        Offline,
+
+        /** 本机没存过账号：属于「未登录」，由各页登录引导承担，不当作离线。 */
+        NotSignedIn,
+
+        /** 网络 / 服务端临时故障，这次判断不了；不改已有状态，页面自己的请求照常报错。 */
+        Unreachable,
+    }
+
+    /** 探测用页面：只读一个学生信息页，返回非登录页即说明会话可用。 */
+    private const val PROBE_PATH = "/xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801"
+
+    /**
+     * 真实核验账号是否在线：拿当前票据**实际请求一次教务**，而不是看本地票据猜。
+     *
+     * 只有教务明确把请求打回登录页 / 票据被拒（[JwSessionExpiredException]）才判 [AccountCheck.Offline]；
+     * 断网、超时、5xx 判 [AccountCheck.Unreachable]——登录并不能修网络，不能因此把刷新按钮锁死。
+     * 本机根本没存过账号是 [AccountCheck.NotSignedIn]，由各页空态引导去登录，不算离线。
+     * 本机存过账号但已经没有任何票据时，没有凭据可试，直接判 [AccountCheck.Offline]。
+     */
+    fun verifyAccount(context: Context): AccountCheck {
+        val account = JwAccountStore.load(context)?.user?.takeIf { it.isNotBlank() }
+            ?: return AccountCheck.NotSignedIn
+        return try {
+            withSession(context) { session ->
+                val html = session.getPage(PROBE_PATH)
+                if (session.isCasLoginPage(html) || html.contains("统一身份认证")) {
+                    throw JwSessionExpiredException("登录已过期，请重新登录")
+                }
+                AccountCheck.Online
+            }
+        } catch (e: JwSessionExpiredException) {
+            AccountCheck.Offline
+        } catch (e: IOException) {
+            AccountCheck.Unreachable
+        }
+    }
+
     // ---------------------------------------------------------------- 考试
 
     /**

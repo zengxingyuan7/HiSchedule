@@ -5,6 +5,7 @@ import com.hischedule.app.domain.ChangeType
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseChange
 import com.hischedule.app.domain.CourseChangeReport
+import com.hischedule.app.domain.CourseOrigin
 import com.hischedule.app.domain.diffCourses
 import com.hischedule.app.domain.parseCourseChangeReport
 import com.hischedule.app.domain.toJson
@@ -32,6 +33,7 @@ class CourseChangeTest {
         end: Int = 2,
         location: String = "明德楼A101",
         teacher: String = "张老师",
+        origin: CourseOrigin = CourseOrigin.JW,
     ) = Course(
         id = 1L,
         semesterId = "s1",
@@ -41,12 +43,58 @@ class CourseChangeTest {
         dayOfWeek = day,
         startPeriod = start,
         endPeriod = end,
+        origin = origin,
+    )
+
+    /** 用户手动添的课：不来自教务，异动比对里不该出现。 */
+    private fun manualCourse(name: String, day: Int = 1) = course(
+        name = name,
+        day = day,
+        location = "教学楼",
+        origin = CourseOrigin.MANUAL,
     )
 
     @Test
     fun `完全一致没有异动`() {
         val a = listOf(course("高数"), course("英语"))
         assertTrue(diffCourses(a, a).isEmpty())
+    }
+
+    @Test
+    fun `手动添加的课不会被报成取消`() {
+        val before = listOf(course("高数"), manualCourse("社团活动", day = 5))
+        val after = listOf(course("高数"))
+        assertTrue(diffCourses(before, after).isEmpty())
+    }
+
+    @Test
+    fun `手动课与教务课同名时只看教务那行`() {
+        // 用户给教务课手动补了一段别的时段：教务那门课没变，不能因为手动那段「教务里没有」就报调课。
+        val before = listOf(course("高数", day = 1), manualCourse("高数", day = 5))
+        val after = listOf(course("高数", day = 1))
+        assertTrue(diffCourses(before, after).isEmpty())
+    }
+
+    @Test
+    fun `库里只有手动课时首次导入教务课不算异动`() {
+        val before = listOf(manualCourse("社团活动"))
+        val after = listOf(course("高数"), course("英语"))
+        assertTrue(diffCourses(before, after).isEmpty())
+    }
+
+    @Test
+    fun `教务解析出的课不带来源标记也能正常比对`() {
+        // JwParser 产出的 Course 不填 origin（默认 MANUAL），入库合并时才由 planCourseMerge 标成 JW。
+        // 比对若按 origin 过滤 incoming，刷新时旧教务课会被全报成「取消」。
+        val before = listOf(course("高数"), course("英语"))
+        val after = listOf(
+            course("高数", origin = CourseOrigin.MANUAL),
+            course("物理", origin = CourseOrigin.MANUAL),
+        )
+        val changes = diffCourses(before, after)
+        assertEquals(2, changes.size)
+        assertTrue(changes.any { it.type == ChangeType.REMOVED && it.courseName == "英语" })
+        assertTrue(changes.any { it.type == ChangeType.ADDED && it.courseName == "物理" })
     }
 
     @Test

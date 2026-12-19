@@ -1,12 +1,10 @@
 package com.hischedule.app.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,18 +28,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.update.Updater
 import com.hischedule.app.update.openUrl
+import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ReleaseNotes
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.noRippleClick
+import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTag
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AccentPale
 import com.hischedule.app.ui.theme.AppSurface
-import com.hischedule.app.ui.theme.InteractionPale
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -95,12 +96,7 @@ fun ChangelogScreen(onBack: () -> Unit) {
             // 三种「不成列表」的状态都占一条固定高度的槽位：滚动容器里 fillMaxSize 拿不到
             // 视口高度，直接放它会挤在左上角；给一段固定高度，居中才有依据。
             loading -> HintSlot { CenteredHint("正在获取…") }
-            failed -> HintSlot {
-                LoadFailed(
-                    onRetry = { attempt++ },
-                    onOpenWeb = { openUrl(context, "${Updater.REPO_URL}/releases") },
-                )
-            }
+            failed -> HintSlot { LoadFailed(onRetry = { attempt++ }) }
             list.isNullOrEmpty() -> HintSlot { CenteredHint("还没有发布记录") }
             else -> {
                 // 只找「当前装着的这一版」，不退回最新一版：拿别人的版本顶上来，
@@ -199,42 +195,21 @@ private fun releaseDateLabel(publishedAt: String): String {
     return "${year}年${month}月${day}日"
 }
 
-/** 拉取失败：说明 + 重试 + 退路（浏览器看）。 */
+/** 拉取失败（通常是断网）：线稿图标 + 一句说明 + 「重试」；只原地重拉，页面内不做任何跳转。 */
 @Composable
-private fun LoadFailed(onRetry: () -> Unit, onOpenWeb: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = "没能获取更新日志", fontSize = 14.sp, color = TextPrimary)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "检查网络后重试，或到 GitHub 上看",
-                fontSize = 12.sp,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.height(14.dp))
-            Row {
-                Text(
-                    text = "重试",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Accent,
-                    modifier = Modifier
-                        .background(AccentPale, RoundedCornerShape(10.dp))
-                        .noRippleClick(onRetry)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "在浏览器打开",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextSecondary,
-                    modifier = Modifier
-                        .background(InteractionPale, RoundedCornerShape(10.dp))
-                        .noRippleClick(onOpenWeb)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
+private fun LoadFailed(onRetry: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        EmptyHint(
+            icon = AppIcons.WifiOff,
+            text = "网络不可用，获取不到更新日志",
+        )
+        Spacer(Modifier.height(AppSpacing.Sm))
+        Text(
+            text = "重试",
+            fontSize = AppType.BodySmall,
+            fontWeight = FontWeight.Medium,
+            color = Accent,
+            modifier = Modifier.noRippleClick(onRetry),
+        )
     }
 }

@@ -35,9 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +67,7 @@ import com.hischedule.app.ui.components.SessionExpiredBanner
 import com.hischedule.app.ui.components.StateTransition
 import com.hischedule.app.ui.components.TermRailPicker
 import com.hischedule.app.ui.components.pressHighlight
+import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.components.settings.HeroMetric
 import com.hischedule.app.ui.components.settings.HeroMetricContent
 import com.hischedule.app.ui.components.settings.SettingsCard
@@ -84,6 +83,7 @@ import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
 import com.hischedule.app.ui.design.PageNote
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionFill
@@ -120,8 +120,9 @@ fun GradeScreen(
 ) {
     val grades by vm.grades.collectAsState()
     val syncing by vm.gradesSyncing.collectAsState()
-    val sessionExpired by vm.gradesSessionExpired.collectAsState()
+    val sessionExpired by vm.accountOffline.collectAsState()
     val subScoreLoading by vm.subScoreLoading.collectAsState()
+    val subScoreFailed by vm.subScoreFailed.collectAsState()
     val context = LocalContext.current
     // 明细手风琴：一次只展开一门，切学期换到别的课后旧 key 自然落空。
     var expandedGradeId by remember { mutableStateOf<String?>(null) }
@@ -137,6 +138,10 @@ fun GradeScreen(
     // 拆法和那两枚下拉本身都在 [TermPickerRow] 里，考试页用的是同一个。
     val splits = remember(terms) { terms.map { splitTermKey(it.termKey, it.termOrder) } }
 
+    // 进页实际请求一次教务核验会话（20 秒内复用启动结果）：确认过期就画出来就挂过期条，
+    // 不必等用户点刷新失败才知道；缓存照常显示。
+    LaunchedEffect(Unit) { vm.syncAccountSession(context) }
+
     ScrollPage(
         topBar = {
             PageTopBar(
@@ -144,6 +149,7 @@ fun GradeScreen(
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "刷新成绩",
+                actionIconEnabled = sessionExpired != true,
                 actionIconRotating = syncing,
                 onActionIcon = { vm.refreshGrades(context) },
             )
@@ -174,7 +180,7 @@ fun GradeScreen(
                 else -> Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
                     // 缓存照常显示；会话失效时在顶部挂一行安静的「登录已过期，去登录」，
                     // 不发 Snackbar——那条一闪而过，用户点过刷新却没变化的困惑消不掉。
-                    if (sessionExpired) {
+                    if (sessionExpired == true) {
                         SessionExpiredBanner(verb = "更新成绩", onLogin = onOpenLogin)
                     }
                     // 顶部只留一张卡：「汇总」和「成绩分布」同卡左右滑（也可以点卡上方的文字标签切），
@@ -262,6 +268,7 @@ fun GradeScreen(
                                                 grade.subScores.isNotEmpty() -> "content"
                                                 grade.id in subScoreLoading -> "loading"
                                                 grade.jxbId.isBlank() -> "noEntry"
+                                                grade.id in subScoreFailed -> "failed"
                                                 else -> "none"
                                             }
                                             StateTransition(state = subState, label = "subScoreState") { state ->
@@ -269,6 +276,9 @@ fun GradeScreen(
                                                     "content" -> SubScoreSummary(grade.subScores)
                                                     "loading" -> SubScoreHint("正在读取分项…")
                                                     "noEntry" -> SubScoreHint("旧缓存没有明细入口，刷新成绩后再点开")
+                                                    "failed" -> SubScoreFailed {
+                                                        vm.loadGradeSubScores(context, grade)
+                                                    }
                                                     else -> SubScoreHint("教务没有给出分项明细")
                                                 }
                                             }
@@ -409,29 +419,10 @@ private fun SummaryTab(
  */
 @Composable
 private fun SummaryPage(summary: GradeSummary) {
-    // 汇总卡按绩点所处的档位染一层极淡的语义色（和成绩分布同一套五档系统色：
-    // 深绿 = 拔尖、绿 = 扎实、蓝 = 平稳、橙 = 刚够、红 = 有挂科）。
-    // 渐变**铺满整页**：顶部 16%，往下淡到底部 5%（不是全透明），整卡「上深下浅」但底部
-    // 仍留一层淡色——原先淡到 Color.Transparent，指标行下方露出白卡底、像一条白边
-    // （2026-12-19 用户反馈）。不是只在顶边画一条色带（注释以前写成「只染上沿」，2026-12-18 更正）。
-    // 数字仍是主文字色——颜色说的是「大概什么水平」，不替数字下结论。
-    val band = gpaBandColor(summary)
-    // 必须 fillMaxSize 而不是 fillMaxWidth：这张页和「成绩分布」页在同一个等高 Pager 里，
-    // 汇总页内容比分布页矮，wrap 高度的 Box 只到内容底边，卡顶会露出约 1dp 的白卡底
-    // （2026-12-18 用户报「汇总卡片上面有一条白边」，实测卡顶 3 个物理像素纯白才开始见绿）。
-    // 铺满整页后渐变从卡顶第一行起笔，上沿的白边消失。
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to band.copy(alpha = GpaBandTintAlpha),
-                        1f to band.copy(alpha = GpaBandTintTailAlpha),
-                    ),
-                )
-            },
-    ) {
+    // 汇总页保持白卡底、不按绩点档位染色（2026-12-19 用户要求去掉颜色，换回白底）。
+    // 仍必须 fillMaxSize：这张页和「成绩分布」页在同一个等高 Pager 里，
+    // 汇总页内容比分布页矮，wrap 高度的 Box 只到内容底边。
+    Box(modifier = Modifier.fillMaxSize()) {
         HeroMetricContent(
             heroLabel = "加权绩点",
             heroValue = gpaText(summary.weightedGpa),
@@ -451,28 +442,6 @@ private fun SummaryPage(summary: GradeSummary) {
         )
     }
 }
-
-/**
- * 汇总卡底色档位：挂过科直接走警戒红；否则按加权绩点由高到低。
- * 分数线取 3.5 / 2.5 / 1.5：4.0 与 5.0 两种绩点制下都能分出「拔尖 / 扎实 / 平稳 / 刚够」四档。
- */
-@Composable
-private fun gpaBandColor(summary: GradeSummary): Color = when {
-    summary.failedCourses > 0 -> ScoreFail
-    summary.weightedGpa >= GpaBandExcellent -> ScoreExcellent
-    summary.weightedGpa >= GpaBandGood -> ScoreGood
-    summary.weightedGpa >= GpaBandAverage -> ScoreAverage
-    summary.weightedGpa >= GpaBandPass -> ScorePass
-    else -> ScoreFail
-}
-
-/** 汇总卡底色的浓度：顶 0.16 够看出色相又不和主数字抢对比；底 0.05 留一层淡色，避免淡到全透明露出白卡底（一条白边）。 */
-private const val GpaBandTintAlpha = 0.16f
-private const val GpaBandTintTailAlpha = 0.05f
-private const val GpaBandExcellent = 3.5
-private const val GpaBandGood = 2.5
-private const val GpaBandAverage = 1.5
-private const val GpaBandPass = 1.0
 
 /**
  * 分布页：先写统计范围，再放竖柱分布图和逐档数量。
@@ -780,6 +749,31 @@ private fun plainSubScoreName(raw: String): String {
  * 不是整页空态，别用 [HintSlot]（默认 220dp）把一张课程卡撑成半屏；
  * 只留一档上下内边距的一行灰字，展开后卡片长高多少一眼能预期。
  */
+/** 分项拉取失败（断网 / 超时 / 会话失效）：说清是没取到，并给原地重试。 */
+@Composable
+private fun SubScoreFailed(onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = AppSpacing.Md),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "获取分项成绩失败",
+            fontSize = AppType.Footnote,
+            color = TextSecondary,
+        )
+        Spacer(Modifier.height(AppSpacing.Xs))
+        Text(
+            text = "重试",
+            fontSize = AppType.Footnote,
+            fontWeight = FontWeight.Medium,
+            color = Accent,
+            modifier = Modifier.noRippleClick(onRetry),
+        )
+    }
+}
+
 @Composable
 private fun SubScoreHint(text: String) {
     Box(

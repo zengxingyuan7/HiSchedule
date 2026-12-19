@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>聚焦卡 · 样式定稿</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#ffffff}
+body{font-family:-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;color:#111;padding:36px 40px 40px;width:880px}
+.head{display:flex;align-items:baseline;gap:12px;margin-bottom:24px}
+.head h1{font-size:22px;line-height:28px;font-weight:700;letter-spacing:.2px}
+.head span{font-size:12px;color:#8E8E93;letter-spacing:.4px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 18px}
+.tile{border-radius:26px;padding:22px 20px 18px;background:#F2F2F7}
+.tile.dark{background:#000}
+.card{position:relative;border-radius:22px;padding:20px 20px 20px;overflow:hidden}
+.row{display:flex;align-items:center;justify-content:space-between;height:22px}
+.pill{font-size:11px;line-height:16px;font-weight:700;padding:3px 8px;border-radius:6px;letter-spacing:.3px}
+.cnt{font-size:12px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.time{font-size:44px;line-height:46px;font-weight:700;letter-spacing:-1.9px;margin-top:8px;font-variant-numeric:tabular-nums}
+.title{font-size:22px;line-height:27px;font-weight:700;margin-top:6px}
+.meta{font-size:12px;line-height:17px;font-weight:500;margin-top:5px}
+.bar{margin-top:14px;height:3px;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:3px;border-radius:99px}
+.cap{margin-top:12px;text-align:center;font-size:11px;line-height:14px;color:#8E8E93;letter-spacing:.3px;font-weight:500}
+.tile.dark .cap{color:#98989D}
+</style></head><body>
+<div class="head"><h1>聚焦卡 · 样式定稿</h1><span>课程日主视觉 · 下一节 / 进行中 · 浅色与深色</span></div>
+<div class="grid" id="g"></div>
+<script>
+const LIGHT={bg:'#F0F7FF',ink:'#2A6FBC',pillBg:'#C6DCFB',pillInk:'#2A6FBC'};
+const DARK={bg:'#172231',ink:'#A9C9F5',pillBg:'#2E4A6E',pillInk:'#A9C9F5'};
+function card(t,now,dark){
+  const ink=t.ink, pill=t.pillInk;
+  const prog = now ? `<div class="bar" style="background:${rgba(ink,.16)}"><i style="width:42%;background:${ink}"></i></div>` : '';
+  return `<div class="tile ${dark?'dark':''}">
+    <div class="card" style="background:${t.bg}">
+      
+      <div class="row"><span class="pill" style="background:${t.pillBg};color:${pill}">${now?'进行中':'下一节'}</span><span class="cnt" style="color:${ink};opacity:.78">${now?'还有 32 分钟':'还有 26 分钟'}</span></div>
+      <div class="time" style="color:${ink}">${now?'11:50':'10:15'}</div>
+      <div class="title" style="color:${ink}">高等数学A</div>
+      <div class="meta" style="color:${ink};opacity:.76">第 3–4 节 · 明德楼A1201 · 王老师</div>
+      ${prog}
+    </div>
+    <div class="cap">${dark?'深色':'浅色'} · ${now?'进行中（大钟点报下课时间）':'下一节（大钟点报上课时间）'}</div>
+  </div>`;
+}
+function rgba(hex,a){const n=parseInt(hex.slice(1),16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`}
+const g=document.getElementById('g');
+g.innerHTML = card(LIGHT,false,false)+card(LIGHT,true,false)+card(DARK,false,true)+card(DARK,true,true);
+</script></body></html>

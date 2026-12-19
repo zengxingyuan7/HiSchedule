@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +69,7 @@ fun ExamScreen(
 ) {
     val exams by vm.exams.collectAsState()
     val syncing by vm.examsSyncing.collectAsState()
-    val sessionExpired by vm.examsSessionExpired.collectAsState()
+    val sessionExpired by vm.accountOffline.collectAsState()
     val context = LocalContext.current
     // 倒计时在一帧内算一次就够：这一页不是秒表，分钟级变化看得见的就是「还有几天」。
     val now = LocalDateTime.now()
@@ -84,6 +85,10 @@ fun ExamScreen(
     }
     val termExams = remember(exams, currentTermKey) { exams.filter { it.termKey == currentTermKey } }
 
+    // 进页实际请求一次教务核验会话（20 秒内复用启动结果）：确认过期就画出来就挂过期条，
+    // 不必等用户点刷新失败才知道；缓存照常显示。
+    LaunchedEffect(Unit) { vm.syncAccountSession(context) }
+
     ScrollPage(
         topBar = {
             PageTopBar(
@@ -91,6 +96,7 @@ fun ExamScreen(
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "刷新考试安排",
+                actionIconEnabled = sessionExpired != true,
                 actionIconRotating = syncing,
                 onActionIcon = { vm.refreshExams(context) },
             )
@@ -126,7 +132,7 @@ fun ExamScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
                         // 缓存照常显示；会话失效时在顶部挂一行安静的「登录已过期，去登录」，
                         // 不发 Snackbar——那条一闪而过，用户点过刷新却没变化的困惑消不掉。
-                        if (sessionExpired) {
+                        if (sessionExpired == true) {
                             SessionExpiredBanner(verb = "更新考试安排", onLogin = onOpenLogin)
                         }
                         // 这一行只属于这页：成绩页是「绩点」，考试页是「几场」。

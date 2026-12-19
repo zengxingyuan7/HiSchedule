@@ -780,6 +780,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     val subScoreLoading: StateFlow<Set<String>> = _subScoreLoading.asStateFlow()
     // 抓过但教务没给明细的课记一次：展开再收起不该反复打接口。
     private val subScoreAttempted = mutableSetOf<String>()
+    // 最近一次拉取失败（断网 / 超时 / 服务端错误）的课：页面据此显示失败 + 重试，
+    // 不能落到「教务没有给出分项明细」——那会把「没拿到」说成「教务没给」。
+    private val _subScoreFailed = MutableStateFlow<Set<String>>(emptySet())
+    val subScoreFailed: StateFlow<Set<String>> = _subScoreFailed.asStateFlow()
 
     /**
      * 点开课程行才抓平时 / 期末分项，抓到就落库缓存。
@@ -791,6 +795,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         if (grade.subScores.isNotEmpty() || grade.jxbId.isBlank()) return
         if (grade.id in subScoreAttempted || grade.id in _subScoreLoading.value) return
         _subScoreLoading.value += grade.id
+        _subScoreFailed.value -= grade.id
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -801,14 +806,19 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             }
             _subScoreLoading.value -= grade.id
             result.onSuccess { list ->
+                _accountOffline.value = false
                 subScoreAttempted += grade.id
                 if (list.isNotEmpty()) repo.saveGradeSubScores(grade.id, list)
             }.onFailure { error ->
                 // 会话失效由成绩页顶部的行内横条承载，不发 Snackbar；
                 // 展开某条成绩时才会触发这里，页面本来就有缓存，横条正好挂在那儿。
                 if (error is JwSessionExpiredException) {
-                    _gradesSessionExpired.value = true
-                } else {
+                    _accountOffline.value = true
+                }
+                // 失败（含会话失效）记下来，展开区显示「获取分项失败」+ 重试，
+                // 不再共用「教务没有给出分项明细」那档空态。
+                _subScoreFailed.value += grade.id
+                if (error !is JwSessionExpiredException) {
                     MessageCenter.post("获取分项成绩失败：${error.message ?: "未知错误"}")
                 }
             }
@@ -822,18 +832,76 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     val gradesSyncing: StateFlow<Boolean> = _gradesSyncing.asStateFlow()
 
     /**
-     * 考试 / 成绩刷新时会话失效的标记。
+     * 账号离线态（考试 / 成绩 / 空教室共享）。
      *
-     * 这两页和空教室不同：刷新失败时**本地缓存还在**，所以不能像空教室那样只在空态里
-     * 给引导——缓存照常显示，页面读这个标记在列表顶部挂一条「登录已过期，去登录」。
+     * - `true`：**实际请求教务**确认会话不可用（请求被打回登录页 / 票据被拒，或存过账号但
+     *   本机已无任何票据可续）；
+     * - `false`：最近一次真实核验在线（或没存过账号，属于「未登录」）；网络不通时不标离线、
+     *   保留上一次已知状态；
+     * - `null`：本次进程还没检查过（启动 / 进页时由 [syncAccountSession] 实际请求后落定）。
+     *
+     * 同一份会话三页共用：任一处确认失效，其它页也跟着挂「登录已过期，去登录」。
+     * 考试 / 成绩页刷新失败时本地缓存照常显示，页面在列表顶部挂一条过期横条；
+     * 空教室没有缓存，直接停在登录引导空态，不再挂着转圈或旧结果。
      * 不发全局 Snackbar：那种一闪而过的提示不跟列表走，点过刷新却没变化的困惑消不掉。
-     * 其它失败（网络 / 解析）保持 Snackbar 报具体原因，不写这个标记。
+     * 其它失败（网络 / 解析）保持失败原样，不写这个标记。
      */
-    private val _examsSessionExpired = MutableStateFlow(false)
-    val examsSessionExpired: StateFlow<Boolean> = _examsSessionExpired.asStateFlow()
+    private val _accountOffline = MutableStateFlow<Boolean?>(null)
+    val accountOffline: StateFlow<Boolean?> = _accountOffline.asStateFlow()
 
-    private val _gradesSessionExpired = MutableStateFlow(false)
-    val gradesSessionExpired: StateFlow<Boolean> = _gradesSessionExpired.asStateFlow()
+    /** 距上次真实核验不足这么久就复用结果：启动核验过，紧接着进页不再重复打一次教务。 */
+    private val AccountCheckFreshMs = 20_000L
+    private val accountCheckMutex = Mutex()
+    @Volatile
+    private var lastAccountCheckAt = 0L
+
+    /**
+     * 实际请求一次教务核验账号是否在线，并刷新共享离线态。
+     *
+     * 启动（[AppRoot]）与进考试 / 成绩 / 空教室页时调用；20 秒内不重复发请求。
+     * 只有 [JwExamGradeSync.AccountCheck.Offline] 才置离线并收掉空教室旧结果；
+     * [JwExamGradeSync.AccountCheck.Unreachable]（断网 / 超时 / 5xx）不改变已有状态——
+     * 登录修不了网络，也不能因此把刷新按钮锁死。
+     */
+    fun syncAccountSession(context: Context) {
+        viewModelScope.launch {
+            val check = accountCheckMutex.withLock {
+                val now = System.currentTimeMillis()
+                // 时间戳在锁内记录，后到的调用直接复用结果，不会在状态回写前再打一次。
+                if (lastAccountCheckAt != 0L && now - lastAccountCheckAt < AccountCheckFreshMs) {
+                    return@withLock null
+                }
+                withContext(Dispatchers.IO) {
+                    runCatching { JwExamGradeSync.verifyAccount(context) }
+                        .getOrDefault(JwExamGradeSync.AccountCheck.Unreachable)
+                }.also { lastAccountCheckAt = System.currentTimeMillis() }
+            } ?: return@launch
+            when (check) {
+                JwExamGradeSync.AccountCheck.Offline -> {
+                    _accountOffline.value = true
+                    // 空教室离线时把旧查询结果与加载态一起收掉：页面直接画登录引导，不露旧数据。
+                    _emptyRoomState.value = _emptyRoomState.value.copy(
+                        loading = false,
+                        queried = false,
+                        rooms = emptyList(),
+                        optionsLoading = false,
+                        buildingsLoading = false,
+                        sessionExpired = true,
+                        error = null,
+                    )
+                }
+
+                JwExamGradeSync.AccountCheck.Online,
+                JwExamGradeSync.AccountCheck.NotSignedIn,
+                -> _accountOffline.value = false
+
+                JwExamGradeSync.AccountCheck.Unreachable -> {
+                    // 还没判定过时先放行页面（后续自己请求会报网络错误），已判定过的保持原状。
+                    if (_accountOffline.value == null) _accountOffline.value = false
+                }
+            }
+        }
+    }
 
     /**
      * 这次刷新要抓哪些学期。
@@ -884,13 +952,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             _examsSyncing.value = false
             result.onSuccess { list ->
                 repo.replaceExams(list)
-                _examsSessionExpired.value = false
+                _accountOffline.value = false
                 // 成功/空结果都不弹提示：列表本身当场更新（2026-12-19 删轻提示）。
             }.onFailure { error ->
-                // 会话失效写标记，页面在缓存列表顶部挂「登录已过期，去登录」，不发 Snackbar。
+                // 会话失效写共享离线态，页面在缓存列表顶部挂「登录已过期，去登录」，不发 Snackbar。
                 // 其它失败（网络、解析）保持纯文字，别让用户为一次抖动重新登录。
                 if (error is JwSessionExpiredException) {
-                    _examsSessionExpired.value = true
+                    _accountOffline.value = true
                 } else {
                     MessageCenter.post("获取考试失败：${error.message ?: "未知错误"}")
                 }
@@ -943,12 +1011,14 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 if (grades != null) {
                     // 同上：成绩整表覆盖后旧的分项尝试标记要失效。
                     subScoreAttempted.clear()
+                    _subScoreFailed.value = emptySet()
                     repo.replaceGrades(grades)
                 }
                 exams != null || grades != null
             }
             _examsSyncing.value = false
             _gradesSyncing.value = false
+            if (synced) _accountOffline.value = false
             if (!synced) Log.i("HiSchedule", "导入后补抓考试 / 成绩没成功，已忽略")
         }
     }
@@ -970,13 +1040,14 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 // 整表覆盖会把 subScores 清空，旧的「抓过但没明细」标记必须一起失效，
                 // 否则刷新完再展开会一直误报「教务没有给出分项明细」。
                 subScoreAttempted.clear()
+                _subScoreFailed.value = emptySet()
                 repo.replaceGrades(list)
-                _gradesSessionExpired.value = false
+                _accountOffline.value = false
                 // 同考试页：成功/空结果不弹提示，列表本身更新即可。
             }.onFailure { error ->
-                // 同考试页：会话失效写标记由页面挂横条，其它失败保持纯文字 Snackbar。
+                // 同考试页：会话失效写共享离线态由页面挂横条，其它失败保持纯文字 Snackbar。
                 if (error is JwSessionExpiredException) {
-                    _gradesSessionExpired.value = true
+                    _accountOffline.value = true
                 } else {
                     MessageCenter.post("获取成绩失败：${error.message ?: "未知错误"}")
                 }
@@ -1092,12 +1163,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             } catch (e: Exception) {
                 // 会话失效由页面内的登录引导空态承载，不再发全局 Snackbar——
                 // 空态里已经有「去登录」入口，进页面再弹一条是重复打扰。
+                val expired = e is JwSessionExpiredException
+                if (expired) _accountOffline.value = true
                 _emptyRoomState.value = _emptyRoomState.value.copy(
-                    sessionExpired = e is JwSessionExpiredException,
+                    sessionExpired = expired,
                 )
                 null
             }
             if (options != null) {
+                _accountOffline.value = false
                 _emptyRoomState.value = _emptyRoomState.value.copy(
                     campuses = options.campuses,
                     optionsLoading = false,
@@ -1187,7 +1261,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     throw e
                 } catch (e: Exception) {
                     if (isCurrent) {
-                        // 会话失效记进状态让页面给登录引导，不发 Snackbar（同上）。
+                        // 会话失效记进共享离线态与页面状态，让页面给登录引导，不发 Snackbar。
+                        if (e is JwSessionExpiredException) _accountOffline.value = true
                         _emptyRoomState.value = _emptyRoomState.value.copy(
                             buildingsLoading = false,
                             sessionExpired = e is JwSessionExpiredException,
@@ -1197,6 +1272,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     }
                     continue
                 }
+                _accountOffline.value = false
                 if (fetched.isEmpty()) {
                     if (isCurrent) {
                         _emptyRoomState.value = _emptyRoomState.value.copy(buildingsLoading = false)
@@ -1297,6 +1373,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 }
             }
             result.onSuccess { fetched ->
+                _accountOffline.value = false
                 val rooms = filterEmptyRoomsByCampus(fetched, campusName)
                 _emptyRoomState.value = _emptyRoomState.value.copy(
                     loading = false,
@@ -1312,6 +1389,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 // 取消不算失败：用户只是又改了一次条件，新的一轮已经在路上。
                 if (error is CancellationException) return@onFailure
                 val expired = error is JwSessionExpiredException
+                if (expired) _accountOffline.value = true
                 // 会话失效不弹 Snackbar：页面读 sessionExpired 显示带「去登录」的引导空态，
                 // 比一条一闪而过的提示更稳，也不会和空态重复。
                 _emptyRoomState.value = _emptyRoomState.value.copy(

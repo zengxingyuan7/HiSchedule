@@ -1,0 +1,57 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#e9e9ee;padding:24px;color:#000}
+h2{font-size:15px;margin:14px 0 8px;font-weight:700}
+.grid{display:flex;gap:14px;flex-wrap:wrap}
+.dark{background:#000;color:#fff;padding:16px;border-radius:14px;margin-top:18px}
+.phone{width:360px;background:#F2F2F7;border-radius:22px;padding:16px}
+.dark .phone{background:#000}
+.card{border-radius:24px;padding:18px 20px 20px;position:relative;overflow:hidden}
+.band{height:6px;margin:-18px -20px 14px;border-bottom-left-radius:6px;border-bottom-right-radius:6px}
+.row{display:flex;align-items:center;justify-content:space-between}
+.pill{font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px}
+.cnt{font-size:12px;font-weight:600;opacity:.78}
+.time{font-size:44px;line-height:46px;font-weight:700;letter-spacing:-1.9px;margin-top:8px}
+.title{font-size:22px;line-height:27px;font-weight:700;margin-top:8px}
+.meta{font-size:12px;font-weight:500;opacity:.76;margin-top:6px}
+.label{font-size:12px;color:#8E8E93;margin-top:8px;text-align:center}
+.dark .label{color:#98989D}
+</style></head><body>
+<h2>浅色（三种课色）</h2>
+<div class="grid" id="light"></div>
+<div class="dark"><h2 style="color:#fff">深色</h2><div class="grid" id="dark"></div></div>
+<script>
+const L=[
+ {n:'天蓝',h:'#C6DCFB',b:'#F0F7FF',i:'#2A6FBC',s:'#FFFFFF'},
+ {n:'玫粉',h:'#FBC3EC',b:'#FFF0FA',i:'#C22C85',s:'#FFFFFF'},
+ {n:'杏黄',h:'#FBD98A',b:'#FFFAE9',i:'#A87400',s:'#FFFFFF'},
+];
+const D=[
+ {n:'天蓝',h:'#2E4A6E',b:'#172231',i:'#A9C9F5',s:'rgba(255,255,255,.16)'},
+ {n:'玫粉',h:'#6B3057',b:'#2E1C29',i:'#F4AED6',s:'rgba(255,255,255,.16)'},
+ {n:'杏黄',h:'#6B531F',b:'#2B2417',i:'#F1D38A',s:'rgba(255,255,255,.16)'},
+];
+function hero(t, variant, dark){
+  const text = dark ? '#fff' : '#000';
+  let bg, txt, band='', pillBg, pillInk=t.i;
+  if(variant===1){ bg=t.h; txt=text; pillBg=t.s; }
+  if(variant===2){ bg=t.b; txt=t.i; band=`<div class="band" style="background:${t.h}"></div>`; pillBg=t.h; }
+  if(variant===3){ bg=t.b; txt=t.i; pillBg=t.h; }
+  if(variant===4){ bg= dark? '#1C1C1E':'#FFFFFF'; txt=text; band=`<div class="band" style="background:${t.h}"></div>`; pillBg=t.b; }
+  return `<div class="card" style="background:${bg};color:${txt}">${band}
+    <div class="row"><span class="pill" style="background:${pillBg};color:${variant===1?(dark?'#C7DCFF':t.i):pillInk}">下一节</span><span class="cnt">还有 26 分钟</span></div>
+    <div class="time">10:15</div>
+    <div class="title">高等数学A</div>
+    <div class="meta">第 3–4 节 · 明德楼A1201 · 王老师</div></div>`;
+}
+const names=['1 现行 header 铺底','2 body 底 + 顶色带','3 body 底（无带）','4 白卡 + 顶色带'];
+[...L.map((t,i)=>({t,dark:false})),...D.map((t,i)=>({t,dark:true}))].forEach(({t,dark})=>{
+  const host=document.getElementById(dark?'dark':'light');
+  [1,2,3,4].forEach(v=>{
+    const w=document.createElement('div');
+    w.innerHTML=`<div class="phone">${hero(t,v,dark)}<div class="label">${t.n} · ${names[v-1]}</div></div>`;
+    host.appendChild(w);
+  });
+});
+</script></body></html>

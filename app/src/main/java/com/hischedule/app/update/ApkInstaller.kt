@@ -26,9 +26,6 @@ import java.security.MessageDigest
  */
 object ApkInstaller {
 
-    /** 单个下载任务：文件 + 可取消。 */
-    class DownloadCancelled : CancellationException("download cancelled")
-
     /**
      * 下完了但「不是我们要的那个包」：大小 / 摘要 / 包名 / 签名对不上。
      *
@@ -40,7 +37,8 @@ object ApkInstaller {
     /**
      * 把 APK 下载到内部缓存目录并返回文件。开下前清掉旧版本残留，
      * [onProgress] 在 IO 线程回调（0..100），Compose 状态写入是线程安全的，直接赋值即可。
-     * 协程取消时立刻中断并抛 [DownloadCancelled]，半截文件下次开下前会被清掉。
+     * 协程取消时抛 [CancellationException]（下载循环里的 `ensureActive()` 或 `withContext` 退出时），
+     * 半截文件下次开下前会被清掉。
      */
     suspend fun download(
         context: Context,
@@ -52,7 +50,11 @@ object ApkInstaller {
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val target = File(dir, "HiSchedule-$versionName.apk")
+        // 文件名带本次任务的唯一后缀：取消后旧任务可能还阻塞在 read 上最多一个 readTimeout，
+        // 用户马上重下时新旧两个任务会并存；共用固定文件名的话，旧任务收尾时
+        // `catch { target.delete() }` 会把新任务正在写的文件删掉，新任务最后必然验包失败。
+        // 各写各的文件，收尾时也只会删自己的那一份。
+        val target = File(dir, "HiSchedule-$versionName-${System.nanoTime()}.apk")
 
         val conn = URL(url).openConnection() as HttpURLConnection
         try {

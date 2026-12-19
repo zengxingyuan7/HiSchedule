@@ -99,7 +99,7 @@ fun SemesterScreen(
     // 课表页、开学日/周数、加课都跟着换过去。
     val selectedSemester by vm.selectedSemester.collectAsState()
     // 选择模式：顶栏「管理」进入。进入后行尾出现方形勾选框，
-    // 整行点击也从「切换课表」变成「勾 / 取消勾」——这时切课表反而是误触。
+    // 整行点击也从「切换学期」变成「勾 / 取消勾」——这时切学期反而是误触。
     var selecting by remember { mutableStateOf(false) }
     // 勾中的课表 id。存 id 而不是 Semester 对象：列表会因为改开学日、导入课程而刷新，
     // 勾选状态要跟着新数据走，不能停在旧快照上。

@@ -81,10 +81,19 @@ private fun slotText(course: Course): String = buildString {
  *
  * 只看「在哪上」（星期 / 节次 / 地点）：换老师、改周次范围不报，
  * 那些不属于「课表异动」让人意外的那一类，报了反而让提示变吵。
+ *
+ * 只比**教务来源**（[CourseOrigin.JW]）的课：手动添加的课不会被合并逻辑删掉，教务里
+ * 也本来就没有它们；拿整张课表去比，每次同步都会把手动课误报成「取消」，把用户手动
+ * 给教务课补的时段误报成「调课」。库里一门教务课都没有时等同于首次导入，返回空。
+ *
+ * 注意 [incoming] 不按 origin 过滤：它来自教务解析，解析层不填 origin（默认 MANUAL），
+ * 要等入库合并时 `planCourseMerge` 才标成 JW。按 origin 滤掉会把新取回的课全滤没，
+ * 旧课反而全被报成「取消」。
  */
 fun diffCourses(existing: List<Course>, incoming: List<Course>): List<CourseChange> {
-    if (existing.isEmpty()) return emptyList()
-    val oldGroups = existing.groupBy { it.name.trim() }
+    val oldJw = existing.filter { it.origin == CourseOrigin.JW }
+    if (oldJw.isEmpty()) return emptyList()
+    val oldGroups = oldJw.groupBy { it.name.trim() }
     val newGroups = incoming.groupBy { it.name.trim() }
     val out = mutableListOf<CourseChange>()
 

@@ -93,6 +93,8 @@ fun MineScreen(
     // 显示的就是用户选中的那张，改也改在那张上。
     val semester = vm.selectedSemester.collectAsState().value
     val lastBackupAt = vm.lastBackupAt.collectAsState().value
+    // 真实核验结果（启动 / 功能页实际请求教务得出）：判定离线时头像与副行同步显示离线。
+    val accountOffline by vm.accountOffline.collectAsState()
 
     // 教务账号状态：本机存没存账号、有没有未过期的登录票据（决定「在线 / 离线」）。
     // 每次回到本页（ON_RESUME）重读一次：从登录页登进来 / 清掉登录缓存后回来，
@@ -209,6 +211,8 @@ fun MineScreen(
             val account = accountState.account
             val name = accountState.name
             val signedIn = account != null
+            // 本机有票据只说明「可能有会话」，真正离线由实际请求教务的核验结果覆盖。
+            val online = accountState.online && accountOffline != true
             val title = when {
                 account == null -> "未登录"
                 name.isNotBlank() -> name
@@ -216,19 +220,19 @@ fun MineScreen(
             }
             val subtitle: String? = when {
                 account == null -> null // 未登录：删掉引导语小字，只留头像 + 姓名
-                !accountState.online -> "离线 · 需重新登录"
+                !online -> "离线 · 需重新登录"
                 else -> account.user // 登录在线：保留学号，不挂 @（2026-12-19 用户要求）
             }
             AccountHero(
                 title = title,
                 subtitle = subtitle,
                 // 离线提示要能被看见：正常态走次级灰，异常态走语义色。
-                subtitleTone = if (signedIn && !accountState.online) WarningInk else TextSecondary,
+                subtitleTone = if (signedIn && !online) WarningInk else TextSecondary,
                 givenName = if (signedIn) givenNameOf(name) else null,
-                online = accountState.online,
+                online = online,
                 signedIn = signedIn,
                 onClick = {
-                    if (signedIn && accountState.online) onOpenAccount() else onOpenLogin()
+                    if (signedIn && online) onOpenAccount() else onOpenLogin()
                 },
             )
         }

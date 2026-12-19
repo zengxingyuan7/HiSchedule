@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HiSchedule 今日页 · 清爽版</title>
+<style>
+:root{
+  --sans:-apple-system,"SF Pro Text","PingFang SC","HarmonyOS Sans SC","MiSans","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+}
+*{box-sizing:border-box;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+html,body{margin:0;padding:0}
+body{
+  min-height:100vh;font-family:var(--sans);color:#1c1e22;
+  background:#E9E9E8;
+  display:flex;align-items:center;justify-content:center;padding:24px;
+}
+.phone-shell{
+  padding:9px;border-radius:58px;
+  background:linear-gradient(150deg,#3a3b40 0%,#17181b 38%,#0b0b0d 100%);
+  box-shadow:0 1px 0 rgba(255,255,255,.28) inset,0 0 0 1px rgba(0,0,0,.55),0 30px 60px -18px rgba(20,22,28,.40);
+}
+.phone-screen{
+  position:relative;width:412px;height:915px;border-radius:49px;overflow:hidden;
+  background:var(--bg);isolation:isolate;font-family:var(--sans);color:var(--text);
+}
+.t-light{
+  --bg:#F2F2F7;--surface:#FFFFFF;--text:#000000;--text2:#8E8E93;--text3:#C7C7CC;
+  --divider:#DCDCE0;--line:#EDEDF1;--accent:#007AFF;--pale:#E5E5EA;
+  --dock-bg:rgba(255,255,255,.74);--dock-ink:#000000;--dock-idle:#8E8E93;--dock-sel:rgba(0,0,0,.055);
+  --dock-border:rgba(255,255,255,.7);--dock-shadow:0 10px 30px rgba(17,19,23,.16),0 1px 3px rgba(17,19,23,.10);
+  /* 课程色三件套（天蓝） */
+  --tone-header:#C6DCFB;--tone-body:#F0F7FF;--tone-ink:#2A6FBC;
+}
+.inner{display:flex;flex-direction:column;height:100%}
+.statusbar{
+  height:30px;flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:0 22px 0 26px;font-size:13px;font-weight:600;letter-spacing:.2px;color:var(--text);
+  font-variant-numeric:tabular-nums;
+}
+.scroll{flex:1;min-height:0;display:flex;flex-direction:column;padding:16px 16px 0}
+
+/* ── 页头：日期下移 16dp；下一行 左周六 / 右三入口 ── */
+.date{font-size:36px;line-height:42px;font-weight:700;letter-spacing:-.6px;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
+.headrow{display:flex;align-items:center;justify-content:space-between;height:44px}
+.weekday{font-size:22px;line-height:28px;font-weight:700;letter-spacing:.2px}
+.entries{display:flex;align-items:center;gap:14px}
+.entry{display:flex;align-items:center;gap:6px;height:44px;padding:0 1px;font-size:13px;line-height:16px;font-weight:600;letter-spacing:.1px;color:var(--text);white-space:nowrap}
+.entry svg{width:18px;height:18px;display:block;flex:none}
+
+/* ── 主视觉卡：body 染底 + ink 彩字，无顶带无边框 ── */
+.hero{
+  margin-top:2px;border-radius:26px;padding:15px 18px 16px;
+  background:var(--tone-body);color:var(--tone-ink);
+}
+.hero-top{display:flex;align-items:center;justify-content:space-between;height:22px}
+.pill{
+  display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:6px;
+  background:var(--tone-header);color:var(--tone-ink);font-size:10px;font-weight:500;letter-spacing:.2px;
+}
+.count{font-size:13px;font-weight:600;opacity:.78;font-variant-numeric:tabular-nums;letter-spacing:.1px}
+.hero-time{margin-top:4px;font-size:44px;line-height:48px;font-weight:700;letter-spacing:-1.6px;font-variant-numeric:tabular-nums}
+.hero-name{margin-top:2px;font-size:22px;line-height:28px;font-weight:700;letter-spacing:-.2px}
+.hero-meta{margin-top:3px;font-size:12.5px;line-height:17px;font-weight:500;opacity:.76;font-variant-numeric:tabular-nums}
+
+/* ── 后面要上的课：一张白卡收住，行内发丝线（不内缩到边） ── */
+.list{
+  margin-top:12px;background:var(--surface);border-radius:20px;overflow:hidden;
+}
+.row{display:flex;align-items:center;gap:11px;height:76px;padding:0 16px;position:relative}
+.row + .row::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--line)}
+.rtime{width:52px;flex:none}
+.rtime .s{font-size:17px;line-height:22px;font-weight:700;letter-spacing:-.2px;font-variant-numeric:tabular-nums}
+.rtime .e{font-size:11.5px;line-height:15px;color:var(--text2);margin-top:1px;font-variant-numeric:tabular-nums}
+.rchip{width:4px;height:40px;border-radius:2px;flex:none;background:var(--chip)}
+.rmain{min-width:0;flex:1}
+.rname{font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rmeta{margin-top:2px;font-size:12.5px;line-height:17px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+
+/* ── 已结束：挪到清单下面，一行灰字，不再压在主视觉之前 ── */
+.past{
+  display:flex;align-items:center;gap:8px;height:36px;margin-top:6px;padding:0 4px;
+  font-size:12.5px;line-height:16px;color:var(--text2);font-variant-numeric:tabular-nums;
+}
+.past .dot{width:6px;height:6px;border-radius:50%;background:var(--text3);flex:none}
+.past .t{margin-left:auto;opacity:.86}
+
+/* ── 页脚每周课量：贴底、无卡片 ── */
+.foot{margin-top:auto;padding-bottom:86px}
+.foothead{display:flex;align-items:baseline;justify-content:space-between;font-size:11.5px;line-height:15px;color:var(--text2);letter-spacing:.2px}
+.foothead b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.bars{display:flex;align-items:flex-end;gap:5px;height:28px;margin-top:8px}
+.bars i{flex:1;display:block;border-radius:2px;background:var(--pale)}
+.bars i.past{background:var(--text);opacity:.86}
+.bars i.now{background:var(--accent)}
+
+/* ── dock ── */
+.dock{
+  position:absolute;left:50%;bottom:14px;transform:translateX(-50%);
+  width:252px;height:56px;border-radius:28px;padding:0 5px;
+  background:var(--dock-bg);backdrop-filter:blur(18px) saturate(1.7);-webkit-backdrop-filter:blur(18px) saturate(1.7);
+  border:1px solid var(--dock-border);box-shadow:var(--dock-shadow);
+  display:flex;align-items:center;z-index:9;
+}
+.tab{flex:1;height:44px;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--dock-idle)}
+.tab.on{background:var(--dock-sel);color:var(--dock-ink)}
+.tab svg{width:21px;height:21px;display:block}
+.tab em{font-style:normal;font-size:9px;line-height:10px;font-weight:500;letter-spacing:.2px}
+</style>
+</head>
+<body>
+<div class="phone-shell">
+  <div class="phone-screen t-light">
+    <div class="inner">
+      <div class="statusbar"><span>9:49</span></div>
+      <div class="scroll">
+
+        <!-- 页头 -->
+        <div class="date">12月16日</div>
+        <div class="headrow">
+          <div class="weekday">周三</div>
+          <div class="entries">
+            <div class="entry">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/></svg>
+              <span>空教室</span>
+            </div>
+            <div class="entry">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+              <span>考试</span>
+            </div>
+            <div class="entry">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+              <span>成绩</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 主视觉卡 -->
+        <div class="hero">
+          <div class="hero-top">
+            <span class="pill">下一节</span>
+            <span class="count">还有 26 分钟</span>
+          </div>
+          <div class="hero-time">10:15</div>
+          <div class="hero-name">高等数学A</div>
+          <div class="hero-meta">第 3–4 节 · 明德楼A1201 · 王老师</div>
+        </div>
+
+        <!-- 后面要上的课：一张白卡 -->
+        <div class="list">
+          <div class="row" style="--chip:#0E8C86">
+            <div class="rtime"><div class="s">14:30</div><div class="e">16:05</div></div>
+            <span class="rchip"></span>
+            <div class="rmain"><div class="rname">数据结构</div><div class="rmeta">第 5–6 节 · 明德楼A305 · 李老师</div></div>
+          </div>
+          <div class="row" style="--chip:#C4600F">
+            <div class="rtime"><div class="s">19:30</div><div class="e">21:10</div></div>
+            <span class="rchip"></span>
+            <div class="rmain"><div class="rname">大学体育（羽毛球）</div><div class="rmeta">第 9–10 节 · 东区体育馆 · 陈老师</div></div>
+          </div>
+        </div>
+
+        <!-- 已结束：挪到清单下方，一行灰字 -->
+        <div class="past">
+          <span class="dot"></span>
+          <span>大学英语</span>
+          <span class="t">08:10 – 09:45 · 已结束</span>
+        </div>
+
+        <!-- 页脚每周课量 -->
+        <div class="foot">
+          <div class="foothead"><span>每周课量</span><b>第 16 周</b></div>
+          <div class="bars" id="bars"></div>
+        </div>
+      </div>
+
+      <div class="dock">
+        <div class="tab on">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>
+          <em>今日</em>
+        </div>
+        <div class="tab">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
+          <em>课表</em>
+        </div>
+        <div class="tab">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+          <em>我的</em>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const heights = [24,28,20,24,18,26,24,20,16,22,18,20,14,22,16,18,12,10,8,6];
+  const now = 16;
+  document.getElementById('bars').innerHTML = heights.map((h, i) => {
+    const idx = i + 1;
+    const cls = idx < now ? 'past' : idx === now ? 'now' : '';
+    return `<i class="${cls}" style="height:${h}px"></i>`;
+  }).join('');
+</script>
+</body>
+</html>

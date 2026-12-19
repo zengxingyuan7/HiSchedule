@@ -66,16 +66,37 @@ fun JwAutoImportFlow(
             finish()
             return@LaunchedEffect
         }
-        val session = resumed.first
+        val (session, channel) = resumed
 
         // take 自己会「先要课表、再要校历」，不需要先扫一遍学期；单个学期一次请求，
         // 校历失败也不影响导入（开学日留空，界面不显示「第 X 周」）。
-        val bundle = withContext(Dispatchers.IO) {
-            runCatching { JwNativeSync.take(session, term) }.getOrNull()
+        val result = withContext(Dispatchers.IO) {
+            runCatching { JwNativeSync.take(session, term) }
         }
-        if (bundle == null || bundle.courses.isEmpty()) {
-            // 不猜相邻学期：教务没排课、或者放假中，猜错就会把别的学期的课表导进来并切过去。
-            vm.postMessage("${term.label} 还没有课表；其他学期可在「＋ → 教务导课」里选")
+        val bundle = result.getOrNull()
+        if (bundle == null) {
+            // 取数失败 ≠ 这个学期没课：把真实原因说出来。会话过期顺手清掉作废的 Cookie，
+            // 别提示成「还没有课表」让用户以为学校没排课。
+            val message = result.exceptionOrNull()?.message.orEmpty()
+            if (message.contains("过期") || message.contains("重新登录")) {
+                session.clearCookies()
+                JwNativeSessions.reset(channel)
+            }
+            vm.postMessage("导入失败：${message.ifBlank { "网络不给力，稍后再试" }}")
+            finish()
+            return@LaunchedEffect
+        }
+        if (bundle.courses.isEmpty()) {
+            // 有解析警告却一门都没留下：是解析失败，不是学校没排课，别误报成「还没有课表」。
+            val detail = bundle.warnings.firstOrNull()
+            vm.postMessage(
+                if (detail != null) {
+                    "导入失败：$detail"
+                } else {
+                    // 不猜相邻学期：教务没排课、或者放假中，猜错就会把别的学期的课表导进来并切过去。
+                    "${term.label} 还没有课表；其他学期可在「＋ → 教务导课」里选"
+                },
+            )
             finish()
             return@LaunchedEffect
         }

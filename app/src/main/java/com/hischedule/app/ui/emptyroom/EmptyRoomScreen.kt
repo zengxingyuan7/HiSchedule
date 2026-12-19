@@ -76,8 +76,12 @@ fun EmptyRoomScreen(
     val neverSignedIn = remember(context) { JwAccountStore.load(context) == null }
     val semester by vm.selectedSemester.collectAsState()
     val state by vm.emptyRoomState.collectAsState()
+    // 账号离线态与考试 / 成绩页共享：实际请求教务确认会话不可用就直接进登录引导，不自动发查询去撞失败。
+    val accountOffline by vm.accountOffline.collectAsState()
     val settings by vm.settings.collectAsState()
     val sheetHost = LocalGlassSheetHost.current
+    val sessionBlocked = neverSignedIn || accountOffline == true
+    val sessionReady = !sessionBlocked && accountOffline == false
 
     val today = LocalDate.now()
     val thisWeek = currentTeachingWeek(semester, today)
@@ -159,9 +163,13 @@ fun EmptyRoomScreen(
     }
     val sections = remember(mergedRanges) { mergedRanges.flatMap { it.toList() } }
 
+    // 进页实际请求一次教务核验会话（共享账号离线态，和考试 / 成绩页同一口径）。
+    LaunchedEffect(Unit) { vm.syncAccountSession(context) }
+
     // 进页面先把校区清单读回来；楼栋按校区单独拉（切换校区就刷新）。
-    LaunchedEffect(semester?.id) {
-        if (semester != null) vm.loadEmptyRoomOptions(context)
+    // 离线 / 未登录 / 还没判定完时不发自动请求：离线直接停在登录引导。
+    LaunchedEffect(semester?.id, sessionReady) {
+        if (semester != null && sessionReady) vm.loadEmptyRoomOptions(context)
     }
 
     // 校区默认值：优先湖光（主校区，绝大多数课在这边），没有就取教务给的第一项。
@@ -174,7 +182,8 @@ fun EmptyRoomScreen(
     }
 
     // 校区一变就读该校区真正有的楼栋（教务移动端切校区调的同一个接口）。
-    LaunchedEffect(campusId) {
+    LaunchedEffect(campusId, sessionReady) {
+        if (!sessionReady) return@LaunchedEffect
         val id = campusId ?: return@LaunchedEffect
         vm.loadEmptyRoomBuildings(context, id)
     }
@@ -200,10 +209,10 @@ fun EmptyRoomScreen(
     // 进页面第一次查询不等：上一回留在状态里的结果可能是别的条件的，晚 200ms 清
     // 掉会先挂在屏幕上闪一下。
     var firstQuery by remember { mutableStateOf(true) }
-    LaunchedEffect(week, day, sections, campusId, buildingId, semester?.id, reloadToken) {
+    LaunchedEffect(week, day, sections, campusId, buildingId, semester?.id, reloadToken, sessionReady) {
         val cid = campusId
         val bid = buildingId
-        if (semester?.id != null && cid != null && bid != null) {
+        if (sessionReady && semester?.id != null && cid != null && bid != null) {
             if (!firstQuery) delay(200)
             firstQuery = false
             vm.queryEmptyRooms(
@@ -229,14 +238,20 @@ fun EmptyRoomScreen(
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "重新查询",
+                actionIconEnabled = !sessionBlocked,
                 actionIconRotating = state.loading || state.optionsLoading || state.buildingsLoading,
                 onActionIcon = {
-                    reloadToken++
-                    if (state.campuses.isEmpty()) vm.loadEmptyRoomOptions(context)
-                    campusId?.let { id ->
-                        if (state.buildingsCampusId != id || state.buildings.isEmpty()) {
-                            vm.loadEmptyRoomBuildings(context, id)
+                    if (sessionReady) {
+                        reloadToken++
+                        if (state.campuses.isEmpty()) vm.loadEmptyRoomOptions(context)
+                        campusId?.let { id ->
+                            if (state.buildingsCampusId != id || state.buildings.isEmpty()) {
+                                vm.loadEmptyRoomBuildings(context, id)
+                            }
                         }
+                    } else {
+                        // 未判定完：等核验结果；确认离线就留在登录引导，不发查询。
+                        vm.syncAccountSession(context)
                     }
                 },
             )
@@ -357,6 +372,10 @@ fun EmptyRoomScreen(
             // 这页有六七种提示态（等楼栋、等查询、没读到、没空教室）和结果列表：
             // 先把当前该显示哪一屏收敛成一个数据，再交给 StateTransition 统一淡入淡出。
             val pane: EmptyRoomPane = when {
+                // 账号离线（与考试 / 成绩页共享）或从未登录：不等自动查询失败，直接给登录引导。
+                sessionBlocked -> EmptyRoomPane.LoginRequired
+                // 本地票据还没判定完：先停在加载态，别抢着发请求。
+                !sessionReady -> EmptyRoomPane.Hint("正在准备查询…")
                 // 会话失效（没登录 / 过期）统一走登录引导，页面里就有「去登录」，
                 // 不再靠全局 Snackbar 一闪而过；其它失败照旧显示具体错误。
                 state.error != null && state.sessionExpired &&

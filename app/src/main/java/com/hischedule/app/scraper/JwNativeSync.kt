@@ -78,14 +78,18 @@ object JwNativeSync {
         return found
     }
 
-    fun take(session: JwNativeSession, term: JwTerm): JwNativeSync.Bundle? =
-        runCatching { load(session, term, fresh = false) }.getOrNull()
+    /**
+     * 取一个学期（优先复用本进程扫描时缓存的课表 JSON）。
+     *
+     * 失败原因**原样抛出**（会话过期 / 网络 / 教务没给课表），不再吞成 null：
+     * 「取数失败」和「这个学期没课」是两回事，调用方要能分别提示、该重新登录就去登录。
+     */
+    fun take(session: JwNativeSession, term: JwTerm): JwNativeSync.Bundle =
+        load(session, term, fresh = false)
 
     /**
      * 「立刻刷新」用：无视本进程扫描留下的课表缓存，强制向教务重新要一次这个学期。
-     *
-     * 和 [take] 不同，失败原因原样抛出（会话过期 / 网络 / 教务没给课表），
-     * 调用方才能区分「该请用户重新登录」还是「只是这一次没成功」。
+     * 与 [take] 一样失败原因原样抛出，区别只是不复用缓存。
      */
     fun takeFresh(session: JwNativeSession, term: JwTerm): JwNativeSync.Bundle =
         load(session, term, fresh = true)
