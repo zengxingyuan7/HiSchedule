@@ -1518,8 +1518,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
             AppConfirmDialog(
                 title = "恢复这份备份？",
                 icon = AppIcons.Restore,
-                // 破坏性动作：标题下面这句是用户唯一会读的一行，必须说清后果。
-                subtitle = "本机现有的课表、考试、成绩与设置都会被替换。",
+                // 破坏性动作：标题下面这句是用户唯一会读的一行，必须说清后果与退路。
+                subtitle = "本机现有的课表、考试、成绩与设置都会被替换。恢复前会自动保留当前数据，可在本页撤销。",
                 destructive = true,
                 // 写库期间不允许再按：连点两次会拿同一份备份覆盖两遍。
                 primaryLabel = if (restoring) "正在恢复…" else "替换本机数据",

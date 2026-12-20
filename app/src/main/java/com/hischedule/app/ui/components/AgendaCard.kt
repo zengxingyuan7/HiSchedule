@@ -70,17 +70,18 @@ fun AgendaCard(
 }
 
 /**
- * 议程卡内的发丝线：一条 1dp 的 [CardDivider]，左端从卡片内缩进 16dp 起。
+ * 议程卡内的发丝线：一条 1dp 的 [CardDivider]，左右两端各内缩 16dp。
  *
  * 为什么不是 `Divider`：卡内这条线是「同一张纸上的一行提示」，全局分割线在白卡上会切成口子；
- * 为什么左缩进：iOS 分组列表就是让线跟内容起始对齐，条目之间的缝不会一路顶到卡片边缘。
+ * 为什么左右都缩进：以前只缩左端，空态卡上方居中的提示和下面这条线一对比就像歪向右边，
+ * 现在与卡内条目共用同一条左右竖线，居中内容下面也对称。
  */
 @Composable
 fun AgendaDivider(modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .padding(start = AgendaContentInset)
+            .padding(horizontal = AgendaContentInset)
             .height(AppSpacing.Hairline)
             .background(CardDivider),
     )

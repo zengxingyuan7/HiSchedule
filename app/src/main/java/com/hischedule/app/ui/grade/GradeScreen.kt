@@ -128,6 +128,7 @@ fun GradeScreen(
     val sessionExpired = accountStatus == AccountStatus.Offline
     val subScoreLoading by vm.subScoreLoading.collectAsState()
     val subScoreFailed by vm.subScoreFailed.collectAsState()
+    val gradesRefreshVersion by vm.gradesRefreshVersion.collectAsState()
     val context = LocalContext.current
     // 明细手风琴：一次只展开一门，切学期换到别的课后旧 key 自然落空。
     var expandedGradeId by remember { mutableStateOf<String?>(null) }
@@ -293,8 +294,12 @@ fun GradeScreen(
                                         onClick = { expandedGradeId = if (expanded) null else grade.id },
                                     )
                                     // 分项不会随成绩刷新变：点开时抓一次、落库缓存，之后直接读本地。
+                                    // 刷新版本变化时也让展开中的行重新判断：已有缓存直接命中，
+                                    // 没缓存 / 之前没明细的自动补拉，不再误显示「教务没有给出分项明细」。
                                     ExpandReveal(visible = expanded) {
-                                        LaunchedEffect(grade.id) { vm.loadGradeSubScores(context, grade) }
+                                        LaunchedEffect(grade.id, gradesRefreshVersion) {
+                                            vm.loadGradeSubScores(context, grade)
+                                        }
                                         // ExpandReveal 用的是顶层 AnimatedVisibility（非 ColumnScope 重载），
                                         // content 里多个 children 会全叠在 (0,0)。空教室、加课页那些调用点
                                         // 要么只放单个根节点，要么自己包了 Column——这里也必须自己包一层，

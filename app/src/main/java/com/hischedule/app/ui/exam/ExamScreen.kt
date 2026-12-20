@@ -105,7 +105,7 @@ fun ExamScreen(
     ScrollPage(
         topBar = {
             PageTopBar(
-                title = "考试安排",
+                title = "考试查询",
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "刷新考试安排",
@@ -146,17 +146,17 @@ fun ExamScreen(
                     // 已确认在线还为空才是真的还没有考试。
                     when (accountStatus) {
                         AccountStatus.Online -> EmptyHint(
-                            icon = AppIcons.ClipboardCheck,
+                            icon = AppIcons.FilePenLine,
                             text = "还没有考试安排",
                         )
                         AccountStatus.Offline -> LoginRequiredHint(
-                            icon = AppIcons.ClipboardCheck,
+                            icon = AppIcons.FilePenLine,
                             verb = "查看考试安排",
                             expired = true,
                             onLogin = onOpenLogin,
                         )
                         else -> LoginRequiredHint(
-                            icon = AppIcons.ClipboardCheck,
+                            icon = AppIcons.FilePenLine,
                             verb = "查看考试安排",
                             expired = false,
                             onLogin = onOpenLogin,

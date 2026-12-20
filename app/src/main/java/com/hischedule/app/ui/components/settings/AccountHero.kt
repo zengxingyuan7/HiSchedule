@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.ui.components.AvatarPresence
 import com.hischedule.app.ui.components.ProfileAvatar
 import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.design.AppSpacing
@@ -35,13 +34,10 @@ private val HeroPaddingV = AppSpacing.Md
  * 取代原来的「我的」大标题和卡内一行的账号行（2026-12-18 用户指定：中间是头像、下面是名字）。
  * 它不是卡片：直接坐在页面灰底上，与下面的设置卡形成「身份区 / 设置区」两段。
  *
- * 姓名之下最多一行副行：在线纯学号（不挂 @）、离线 `WarningInk` 重登提示；
- * **未登录时不显示副行**（2026-12-19 用户要求：只留头像 + 姓名，删掉引导语小字）。
- * **学籍摘要不再出现在这里**
- * （2026-12-18 用户：「字太多了，都有三行字了」）：专业 / 学院 / 年级是账号页的内容，
- * 我的页只要「这是我 + 学号」就够。
- * **正常态不写「在线」**：在线标记只有头像右下角那枚绿点（与 `ProfileAvatar` 的既有约定一致）；
- * 离线时同一位置换灰点（有账号身份就有点，未登录才没有点）。
+ * 姓名之下最多一行副行：在线写「在线」、离线 `WarningInk`「离线 · 需重新登录」；
+ * **未登录时不显示副行**（只留头像 + 姓名，不显示引导语小字）。
+ * 学号不再放在这里，统一收进学生账号页的「学籍信息」最后一行；
+ * 头像右下角的小绿点 / 小灰点也已删除，状态只靠这行文字表达。
  *
  * 离线 / 未登录时不额外放按钮：居中结构里塞一枚主按钮会破坏对称，整块点击本身就是动作
  * （由调用方决定去账号页还是登录页）。
@@ -50,18 +46,16 @@ private val HeroPaddingV = AppSpacing.Md
  * 需要卡内左对齐的账号行不要再回来抄一份，这一页只有这一种账号形态。
  *
  * @param title 姓名；未登录传「未登录」
- * @param subtitle 副行（状态位）：在线纯学号（不挂 @）/ 离线「离线 · 需重新登录」；未登录传 null 不渲染副行
+ * @param subtitle 副行（状态位）：在线「在线」/ 离线「离线 · 需重新登录」；未登录传 null 不渲染副行
  * @param subtitleTone 副行颜色：正常 `TextSecondary`，离线提示传 `WarningInk`
  * @param givenName 姓名去掉姓后的名（`givenNameOf` 取）；null 时头像退回人形占位
- * @param online 是否有有效票据：决定头像右下角是绿点还是灰点
- * @param signedIn 是否已登录：决定标题用主文字色还是次级灰，未登录时头像不叠点
+ * @param signedIn 是否已登录：决定标题用主文字色还是次级灰
  */
 @Composable
 fun AccountHero(
     title: String,
     subtitle: String?,
     givenName: String?,
-    online: Boolean,
     signedIn: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -88,16 +82,9 @@ fun AccountHero(
                 .padding(horizontal = AppSpacing.Lg, vertical = HeroPaddingV),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 72dp 彩底头像按名字稳定取色（2026-12-19 用户嫌白底太单调），不套描边环：
-            // 描边只会压在右下角绿点旁边、把在线标记挤成一粒带边的小点。
-            // 绿点描边由头像组件自己取页面底色，从彩底上干净切出。
+            // 72dp 彩底头像按名字稳定取色，不套描边环，也不再叠在线 / 离线状态点。
             ProfileAvatar(
                 givenName = givenName,
-                presence = when {
-                    !signedIn -> null
-                    online -> AvatarPresence.Online
-                    else -> AvatarPresence.Offline
-                },
                 size = HeroAvatarSize,
             )
 

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,16 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.Course
@@ -70,13 +68,11 @@ import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
-import com.hischedule.app.ui.design.InlineEntry
-import com.hischedule.app.ui.design.InlineEntryRow
-import com.hischedule.app.ui.theme.Accent
-import com.hischedule.app.ui.theme.AppBackground
+import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CardDivider
 import com.hischedule.app.ui.theme.CourseTone
 import com.hischedule.app.ui.theme.CourseTones
@@ -102,24 +98,21 @@ import java.time.temporal.ChronoUnit
  *
  * 版面自上而下：
  * 1. **海报页头**：`12月19日`（`Display` 36sp，月与日同一字号）在上、`周六` 在下，两行随滚动淡出
- *    （`FadeAwayTitle`）；`周六` 同一行右端内联三入口（空教室 / 考试 / 成绩，`InlineEntryRow`，
- *    入口用 `Accent` 系统蓝——HIG「控件要和内容分得开」）。周次不在这里重复写——页脚「每周课量」
- *    右上角已有「第 N / 总周数 周」。
+ *    （`FadeAwayTitle`）；`周六` 下方一行三张等宽白色快捷卡片（空教室 / 考试 / 成绩，图标在上文字在下、
+ *    墨色，`Accent` 只留给今日与选中态）。页头不写教学周次。
  * 2. **议程卡**（`AgendaCard`）：一张白卡收住「此刻」和今天剩下的条目，读成一页日程纸。
  *    焦点格（`FocusCell`）：8dp 课程色圆点 + 13sp 状态字（进行中 / 下一节 / 即将开始）；
  *    右上 13sp 倒计时；44sp 开始时间 + 17sp 结束时间（`10:15 – 11:50`，一眼看出起止）；
  *    22sp 课名；12sp 节次 · 地点 · 老师；底部 3dp 进度条（轨道 `CardDivider`、填充 `tone.ink`）。
- *    卡内其余课走 `AgendaRow`（68dp 行、3dp 色条、发丝线左起 16dp）。
+ *    卡内其余课走 `AgendaRow`（68dp 行、3dp 色条、发丝线左右各 16dp）。
  * 3. **今日小注**：卡下一行 12sp 次级灰「今天 N 节 · HH:mm 结束」。
- * 4. **页脚每周课量**（`WeeklyFoot`）：整学期每周课量柱阵，已过淡灰 14%、本周 `Accent`、未来 6% 淡灰；
- *    钉在页面底部（dock 上方那档）不随内容长短移动——课多时只有页头 / 议程卡 / 小注在滚动区里滚。
  *
  * 为什么从「彩块」改成白卡（2026-12-19，用户选方案 A）：课程色在一块卡上出现四次（胶囊底、彩字、
  * 进度、色条）等于把「这门课的天气」写成了背景；改成白卡后彩色只留在三个小记号上（圆点、色条、
  * 进度），层次靠字号与字重，和设置页 / 我的页同一套系统灰阶语言（Apple HIG：color sparingly）。
  *
  * 已结束的课不再出现在今日页（2026-12-19 用户：「把已经结束的删掉」，数据不动——课表本体仍留着，
- * 只是今日页只回答「此刻」「接下来」；全上完时由空态卡「今天的课都上完了」收尾）。
+ * 只是今日页只回答「此刻」「接下来」；全上完时由空态卡「🎉 + 今天的课都上完啦」收尾）。
  *
  * 考试日（`todayExams` 非空）：焦点格换成暖色（`WarningBg` 底 + `WarningInk` 标记）的考试内容，
  * 其余考试与当天剩余的课退回卡内条目——那天的第一件事是「几点考、在哪考」，课可以让位。
@@ -197,29 +190,16 @@ fun TodayScreen(
     val nextCourse = remember(semester, courses, settings.periodTimes, today) {
         nextCourseAfter(semester, courses, settings.periodTimes, today)
     }
-    // 周次与每周课量：开学日未知就不画（不编假日期），页脚也只在算得出来时出现。
-    val currentWeek = semester?.let { currentTeachingWeek(it, today) }
-    val weeklyCounts = remember(semester, courses) { weeklyLessonCounts(semester, courses) }
     // 学期边界：第 1 周的周一算开学（与 `currentTeachingWeek` 同一口径），第 totalWeeks 周最后一天算结课。
     // 「今天有没有课」和「今天是不是在学期内」是两件事——放假时前者为假，但不能因此说「今天没有课」。
     val termStart = semester?.startDate?.let(::semesterWeekOneMonday)
     val termEnd = semester?.let { termStart?.plusWeeks(it.totalWeeks.toLong())?.minusDays(1) }
 
-    // 页脚「每周课量」钉在底部（dock 上方那一档）：短内容时它本来就在底部，课多时只有中间的
-    // 页头 / 主视觉 / 节目单在滚动区里滚，页脚不再被节目单推下去、也不会挪位置。
-    // 滚动内容的底部按页脚实测高度留白，最后一行能滚到页脚上方不被压住。
-    val footWeek: Int? = currentWeek?.takeIf { weeklyCounts.any { count -> count > 0 } }
-    var footHeight by remember { mutableStateOf(0.dp) }
-    val density = LocalDensity.current
-
     val scrollState = rememberScrollState()
     Box(modifier = Modifier.fillMaxSize()) {
         ScrollPage(
             scrollState = scrollState,
-            contentPadding = PaddingValues(
-                top = 0.dp,
-                bottom = bottomContentPadding + if (footWeek != null) footHeight else 0.dp,
-            ),
+            contentPadding = PaddingValues(top = 0.dp, bottom = bottomContentPadding),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 DayHeader(
@@ -337,7 +317,8 @@ fun TodayScreen(
                                 .padding(top = AppSpacing.Sm),
                         ) {
                             EmptyDayBody(
-                                text = if (slots.isEmpty()) "今天没有课" else "今天的课都上完了",
+                                text = if (slots.isNotEmpty()) "今天的课都上完啦" else "今天没有课",
+                                emoji = "🎉",
                             )
                             if (nextCourse != null) {
                                 AgendaDivider()
@@ -354,42 +335,20 @@ fun TodayScreen(
                 }
             }
         }
-
-        if (footWeek != null) {
-            // 底色一路铺到屏幕底（含给 dock 留的那截空白），滚动内容从页脚下面经过时不会被透出来。
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(AppBackground)
-                    .padding(bottom = bottomContentPadding),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { footHeight = with(density) { it.height.toDp() } },
-                ) {
-                    WeeklyFoot(counts = weeklyCounts, currentWeek = footWeek)
-                }
-            }
-        }
     }
 }
 
 /**
- * 海报页头：`12月19日` 一行 → 下一行左 `周六`、右端三入口同排。
+ * 海报页头：`12月19日` → `周六` → 三张等宽白色快捷卡片。
  *
- * 位置（2026-12-19 用户两轮调整后定）：日期组不再贴死状态栏，上方留 `AppSpacing.Lg`；
- * 三入口与 `周六` 同行（不再单占一行 —— 曾放页头首行占掉 44dp 把日期压下去，也试过挪到
- * `周六` 下一行，用户最终要「周六和功能在同一行」）。仍不另起满宽工具条
- * （满宽三段条 + dock 上下「三条」并列太乱）。
- * `周六` 与三入口同排、都在 `FadeAwayTitle` 之外：只随页面正常上滚，不参与日期大数字的淡出缩放——
- * 贴右的按钮不该在滚动时往左漂。
- * 日期读成一个完整日期：`12月19日` 整串同字号（`Display` 36sp）——用户反馈「月日放成一样大、
- * 现在的日太大了」，原先 72sp 的日和 22sp 的月、以及更早在首行角落当 12sp 灰字的月份都已废；
- * `周六` 单独落第二行。周次不写在页头：页脚「每周课量」右上角已经是「第 N / 总周数 周」。
- * 日期两行随滚动缩小淡出（`FadeAwayTitle`），不钉顶栏、不反白（用户指定）；
- * 入口行只随页面正常滚走。
+ * 位置（2026-12-19 调整）：日期组不再贴死状态栏，上方留 `AppSpacing.Lg`；日期与 `周六`
+ * 两行随滚动淡出（`FadeAwayTitle`），不参与淡化缩放的入口行只随页面正常上滚。
+ * 日期读成一个完整日期：`12月19日` 整串同字号（`Display` 36sp）；页头不写教学周次。
+ *
+ * 三个入口从「周六」右端的一排蓝色小字改成**独立一行三张等宽白卡**：
+ * 白卡给出清楚的边界与点击区，墨色与全页黑白灰统一，`Accent` 蓝只留给今日与选中态；
+ * 每张卡图标在上、文字在下（对应 `FlatIconAction` 的竖排），水平居中，不再连成一条工具条。
+ * 入口与页面左缘对齐，三张卡等宽、间隔 10dp，宽度随屏幕自适应。
  *
  * 三个入口常驻，不跟有没有课表挂钩：考试 / 成绩各有自己的缓存与登录抓取，没课表也能查；
  * 空教室点进去会提示先导入课表。入口是全 App 唯一去处，藏起来就等于没有这一功能。
@@ -421,36 +380,100 @@ private fun DayHeader(
                 softWrap = false,
             )
         }
-        // 周六与三入口同一行：周六随滚动和日期一起淡出，三入口只随页面正常上滚。
+        FadeAwayTitle(scrollState = scrollState) {
+            Text(
+                text = WeekdayLabels[today.dayOfWeek.value - 1],
+                fontSize = AppType.Hero,
+                lineHeight = WeekdayLineHeight,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Spacer(Modifier.height(AppSpacing.Md))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(QuickEntryGap),
         ) {
-            FadeAwayTitle(scrollState = scrollState) {
-                Text(
-                    text = WeekdayLabels[today.dayOfWeek.value - 1],
-                    fontSize = AppType.Hero,
-                    lineHeight = WeekdayLineHeight,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-            InlineEntryRow(
-                entries = listOf(
-                    InlineEntry(AppIcons.DoorOpen, "空教室", onOpenEmptyRooms),
-                    InlineEntry(AppIcons.ClipboardCheck, "考试", onOpenExams),
-                    InlineEntry(AppIcons.ChartColumn, "成绩", onOpenGrades),
-                ),
-                // 系统蓝：这三个是这一页唯一的动作，按 iOS 导航栏按钮的做法与「周六」分家
-                // （2026-12-19 方案 A；HIG：differentiate controls from content）。
-                tint = Accent,
+            QuickEntryCard(
+                icon = AppIcons.DoorOpen,
+                text = "空教室",
+                onClick = onOpenEmptyRooms,
+                modifier = Modifier.weight(1f),
+            )
+            QuickEntryCard(
+                icon = AppIcons.FilePenLine,
+                text = "考试",
+                onClick = onOpenExams,
+                modifier = Modifier.weight(1f),
+            )
+            QuickEntryCard(
+                icon = AppIcons.ChartColumn,
+                text = "成绩",
+                onClick = onOpenGrades,
+                modifier = Modifier.weight(1f),
             )
         }
     }
 }
+
+/**
+ * 今日页页头的快捷入口卡：白底圆角、图标在上文字在下、墨色，按下铺浅灰。
+ *
+ * 三张卡各自独立（不是连成一条的分段控件），边界由白卡 + 页面浅灰底衬出来，
+ * 不再用底色/蓝字强撑存在感；同一行三等分，三个图标落在同一水平线上。
+ */
+@Composable
+private fun QuickEntryCard(
+    icon: ImageVector,
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(QuickEntryHeight)
+            .clip(RoundedCornerShape(AppRadius.Card))
+            .background(AppSurface)
+            .clickable(
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = TextPrimary,
+                modifier = Modifier.size(QuickEntryIconSize),
+            )
+            Spacer(Modifier.height(AppSpacing.Xs))
+            Text(
+                text = text,
+                fontSize = AppType.BodySmall,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 三张快捷卡之间的间距。 */
+private val QuickEntryGap = 10.dp
+
+/**
+ * 快捷卡高度：56dp——图标 22 + 间距 4 + 一行 13sp 文字居中后上下留 6dp 左右，
+ * 和三张等宽卡一起形成横向长方形（宽约 100+dp，接近 2:1），不再是偏方的砖块。
+ */
+private val QuickEntryHeight = 56.dp
+
+/** 快捷卡图标：与全页裸描边图标同一重量，22dp 配 13sp 文字不压字。 */
+private val QuickEntryIconSize = 22.dp
 
 @Composable
 private fun CourseFocusCell(slot: TodaySlot, tone: CourseTone, now: LocalDateTime) {
@@ -572,81 +595,6 @@ private fun DayNote(text: String) {
 }
 
 /**
- * 页脚「每周课量」：一整学期的周课量柱阵（几周就几根柱，不写死 20）。
- *
- * 配色走灰阶降调（方案 A，2026-12-19）：已过周 `TextPrimary` 14% 淡灰柱（不再用 86% 近黑，
- * 整排不压眼）、本周唯一 `Accent`、未来周 6% 更淡——三层只靠深浅拉开，彩色只给「现在」。
- * 柱顶全圆头（`WeekBarShape`）；柱高按当学期最大周课量归一、最矮也留 4dp（0 节的周不消失）。
- * 右上角写「第 N / 总周数 周」（如「第 7 / 20 周」）：N 用 `Accent` Bold 唱主角，
- * 「第」「/ 总周数 周」退到 `TextSecondary` Medium——一眼先落到当前周；它给的是
- * 「整项任务走到哪」的形状，比只写「第 16 周」更能看出学期过了大半。
- */
-@Composable
-private fun WeeklyFoot(
-    counts: List<Int>,
-    currentWeek: Int,
-    modifier: Modifier = Modifier,
-) {
-    val maxCount = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SettingsStyle.ScreenPadding)
-            .padding(top = AppSpacing.Xl),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Text(text = "每周课量", fontSize = AppType.Footnote, color = TextSecondary)
-            Spacer(Modifier.weight(1f))
-            // 重要度分层：当前周数用强调色加粗唱主角（与下方本周柱同色），「第 / 总周数 / 周」
-            // 退到次级灰——一眼先看到「第几周」，总周数只是参照。
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = TextSecondary, fontWeight = FontWeight.Medium)) {
-                        append("第 ")
-                    }
-                    withStyle(SpanStyle(color = Accent, fontWeight = FontWeight.Bold)) {
-                        append("$currentWeek")
-                    }
-                    withStyle(SpanStyle(color = TextSecondary, fontWeight = FontWeight.Medium)) {
-                        append(" / ${counts.size} 周")
-                    }
-                },
-                style = AppTabular,
-                fontSize = AppType.Footnote,
-            )
-        }
-        Spacer(Modifier.height(AppSpacing.Sm))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(WeekBarMaxHeight),
-            horizontalArrangement = Arrangement.spacedBy(WeekBarGap),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            counts.forEachIndexed { index, count ->
-                val week = index + 1
-                val barHeight = (WeekBarMaxHeight * (count.toFloat() / maxCount))
-                    .coerceAtLeast(WeekBarMinHeight)
-                val barColor = when {
-                    week < currentWeek -> TextPrimary.copy(alpha = WeekBarPastAlpha)
-                    week == currentWeek -> Accent
-                    else -> TextPrimary.copy(alpha = WeekBarFutureAlpha)
-                }
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(barHeight)
-                        .background(barColor, WeekBarShape),
-                )
-            }
-        }
-    }
-}
-
-/**
  * 正在上的这一节走到哪了：`0f..1f`。
  *
  * 不是进行中的课、或者缺开始 / 结束时刻（教务没配时段）时返回 null——这时不画进度条，
@@ -663,18 +611,20 @@ private fun TodaySlot.progressAt(now: LocalDateTime): Float? {
 }
 
 /**
- * 「今天没有课 / 今天的课都上完了」那张安静区：细线日历 + 一句 13sp 灰字，居中。
+ * 「今天没有课 / 🎉 今天的课都上完啦」那张安静区：小图 + 一句 13sp 灰字，居中。
  *
+ * 「今天没有课」与「今天的课都上完啦」都用上方彩色 🎉（不再用灰线日历；句尾不重复图标），
+ * 后者文案与桌面挂件同步。
  * 高度与议程卡的状态格一致（[agendaStatusCellHeight]），有课 ↔ 没课切换时卡片不跳；
  * 「下次」不写在这里，交给卡内下面那一条 `AgendaRow`——同一张卡里，一行事一行读。
  */
 @Composable
-private fun EmptyDayBody(text: String) {
+private fun EmptyDayBody(text: String, emoji: String? = null) {
     Box(
         modifier = Modifier.fillMaxWidth().height(agendaStatusCellHeight()),
         contentAlignment = Alignment.Center,
     ) {
-        EmptyScheduleHint(text = text, modifier = Modifier.padding(AppSpacing.Xl))
+        EmptyScheduleHint(text = text, emoji = emoji, modifier = Modifier.padding(AppSpacing.Xl))
     }
 }
 
@@ -930,20 +880,6 @@ private fun durationText(minutes: Long): String {
 }
 
 /**
- * 每周课量：第 1 周到第 `totalWeeks` 周，每周有几门课落在这一天（周次表达式包含该周即算）。
- *
- * 只认显式教学周：开学日未知（`startDate == null`）时返回空——没有校历就不画柱阵，
- * 和「不显示第 X 周」同一口径，不编一个第 1 周出来。
- */
-private fun weeklyLessonCounts(semester: Semester?, courses: List<Course>): List<Int> {
-    if (semester == null || semester.startDate == null) return emptyList()
-    val totalWeeks = semester.totalWeeks
-    if (totalWeeks <= 0) return emptyList()
-    val weekSets = courses.map { WeekExpression.parse(it.weeksExpr, totalWeeks) }
-    return (1..totalWeeks).map { week -> weekSets.count { week in it } }
-}
-
-/**
  * 某一天要上的课：按星期几 + 教学周过滤，再按节次从早到晚排。
  *
  * 开学日未知时周次无从算起，这时不再按周次过滤（宁可多显示，也不让课凭空消失）；
@@ -1000,7 +936,7 @@ private class NextCourse(
     val dayLabel: String,
     val time: String?,
     val name: String,
-    /** 条目副行：`下次 · 第 1–2 节 · 明德楼A1201`（不写老师）。 */
+    /** 条目副行：`第 1–2 节 · 明德楼A1201`（不写「下次」前缀，也不写老师）。 */
     val meta: String,
 )
 
@@ -1028,7 +964,6 @@ private fun nextCourseAfter(
             time = byPeriod[first.startPeriod]?.start?.format(TimeLabel),
             name = first.name,
             meta = listOfNotNull(
-                "下次",
                 coursePeriodLabel(first),
                 shortLocation(first.location).takeIf { it.isNotBlank() },
             ).joinToString(" · "),
@@ -1059,14 +994,6 @@ private val DateLineHeight = 42.sp
 
 /** 第二行星期的行高（`Hero` 22sp）。 */
 private val WeekdayLineHeight = 28.sp
-
-/** 每周课量柱：高 28dp 封顶、最矮 4dp、全圆头、柱间 5dp；已过 14% 灰、未来 6% 灰。 */
-private val WeekBarMaxHeight = 28.dp
-private val WeekBarMinHeight = 4.dp
-private val WeekBarShape = RoundedCornerShape(percent = 50)
-private val WeekBarGap = 5.dp
-private const val WeekBarPastAlpha = 0.14f
-private const val WeekBarFutureAlpha = 0.06f
 
 /** 进度条高度：3dp 圆头（2dp 在染底卡片上太细，看不出走了多少）。 */
 private val ProgressHeight = 3.dp

@@ -59,6 +59,7 @@ import com.hischedule.app.domain.CourseOrigin
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.domain.findCourseConflicts
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedListRow
@@ -381,7 +382,7 @@ fun AddCourseScreen(
         }
     }
     // 删除确认分两种载体，按**触发点在哪**选（同 ConfirmSheet.kt 的说明）：
-    // - 底部胶囊（「删除课程」）→ 贴底面板，`glassSheet.confirm()` 一句话开；
+    // - 表单底部的「删除课程」卡片 → 贴底面板，`glassSheet.confirm()` 一句话开（同「退出登录」）；
     // - 时段行尾那一行（屏幕中部）→ 居中卡片，`ConfirmDialog`。
     //   面板贴底时确认键反而离手指更远，要多倒一手，所以按不下去。
     // 两个状态：要删的时段下标 / 是否要删整门课（只剩一段时行尾那颗删除就是删整门课）。
@@ -427,7 +428,7 @@ fun AddCourseScreen(
 
     /**
      * 删整门课的标题：两处入口必须报同一个名字——
-     * 底部胶囊的「删除课程」、以及只剩一段时行尾那颗「删除」。
+     * 表单底部的「删除课程」卡片、以及只剩一段时行尾那颗「删除」。
      */
     fun deleteCourseTitle(): String =
         "删除「${name.trim().ifBlank { editingCourse?.name.orEmpty() }}」？"
@@ -444,7 +445,8 @@ fun AddCourseScreen(
         }
 
     /**
-     * 删整门课（**贴底面板**版）：只在底部胶囊那一处用。
+     * 删整门课（**贴底面板**版）：只在表单底部那张「删除课程」卡片上用，
+     * 和学生账号页「退出登录」同一套卡片 + 确认逻辑。
      *
      * 行尾那颗「删除」虽然也是删整门课，但触发点在屏幕中部，走的是居中卡片
      * （[ConfirmDialog]，见页面末尾）——载体跟着手指的位置走，动作不变。
@@ -597,38 +599,24 @@ fun AddCourseScreen(
         },
         // 与设置页子页同口径：顶栏下方定距 16dp 起排，返回键到第一张卡的距离一致。
         // 底部留白要给那颗浮层胶囊让位（胶囊 64 + 离底 18 + 手势条），和课表管理页的 160dp 同值。
-        // 两个状态都是一颗或两颗玻璃胶囊：添加页是「添加时段」，详情页是「删除课程 + 添加时段」。
+        // 两个状态都只有一颗居中的「添加时段」；删除整门课改成表单底部的卡片（见 content 末尾）。
         contentPadding = PaddingValues(
             top = SettingsStyle.FirstCardGap,
             bottom = 160.dp,
         ),
         bottomBar = {
-            // 底部两态都用这颗玻璃，只是内容不同：
-            // - 添加课程页：一颗「添加时段」，钉在底部居中；
-            // - 课程详情页：「删除课程」在左、「添加时段」在右，同一行两颗——补齐一门课
-            //   剩下的上课时间正是这一页最常做的事，不该只能回列表重新加一门同名的课。
-            // 两种状态都只有一颗时共用同一位（玻璃带自绘阴影，同位置叠两块会糊成一团）；
-            // 详情页是两颗并排，各占一半宽度，不存在叠影。
+            // 添加课程页与课程详情页共用同一颗「添加时段」，钉在底部居中：
+            // 补齐一门课剩下的上课时间正是这一页最常做的事，不该只能回列表重新加一门同名的课。
+            // 删除整门课不再占底栏——它属于低频危险操作，改放在表单最底部，和「退出登录」同一套卡片。
             val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
             GlassDockSlot(modifier = Modifier.offset(y = imeBottom)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (editingCourse != null) {
-                        GlassDock(
-                            text = "删除课程",
-                            icon = AppIcons.Trash,
-                            contentColor = DangerSoftInk,
-                            modifier = Modifier.width(DockPillWidth),
-                            onClick = { confirmDeleteWholeCourseInSheet() },
-                        )
-                    }
-                    GlassDock(
-                        text = "添加时段",
-                        icon = AppIcons.Plus,
-                        contentColor = InteractionInk,
-                        modifier = Modifier.width(DockPillWidth),
-                        onClick = { appendSlot() },
-                    )
-                }
+                GlassDock(
+                    text = "添加时段",
+                    icon = AppIcons.Plus,
+                    contentColor = InteractionInk,
+                    modifier = Modifier.width(DockPillWidth),
+                    onClick = { appendSlot() },
+                )
             }
         },
     ) {
@@ -887,8 +875,32 @@ fun AddCourseScreen(
             }
         }
 
-        // 「删除课程」不在这里：它已经搬到页面底部那颗浮层胶囊上（见 bottomBar），
-        // 和课表管理的「删除」是同一颗，不再跟着表单滚。
+        // 删除整门课：改成表单最底部的一张卡片，和学生账号页的「退出登录」同一套样式与确认方式。
+        // 不再放进底栏和「添加时段」并排——低频危险操作不占拇指区，误触风险也更低。
+        if (editingCourse != null) {
+            SettingsCard {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(SettingsStyle.RowHeight)
+                        .clickable(
+                            interactionSource = null,
+                            indication = pressHighlight(RowPressed),
+                        ) {
+                            closeIme()
+                            confirmDeleteWholeCourseInSheet()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "删除课程",
+                        fontSize = AppType.Title,
+                        fontWeight = FontWeight.Medium,
+                        color = DangerInk,
+                    )
+                }
+            }
+        }
     }
 
     // 删单个时段：触发点是时段行尾那两个字，在屏幕中部，所以确认用居中卡片
