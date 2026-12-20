@@ -53,6 +53,7 @@ import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
+import java.time.LocalDate
 import com.hischedule.app.ui.theme.OnAccent
 import com.hischedule.app.ui.theme.Accent
 
@@ -76,6 +77,7 @@ import com.hischedule.app.ui.theme.Accent
 fun EmptyRoomFilterBar(
     week: Int,
     dayOfWeek: Int,
+    date: LocalDate?,
     blocks: List<IntRange>,
     lastPeriod: Int,
     selectedBlocks: Set<Int>,
@@ -100,6 +102,7 @@ fun EmptyRoomFilterBar(
             Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Md)) {
                 WeekRow(
                     week = week,
+                    date = date,
                     onPickWeek = onPickWeek,
                 )
                 DayRow(
@@ -251,6 +254,7 @@ fun EmptyRoomLocationSheet(
 @Composable
 private fun WeekRow(
     week: Int,
+    date: LocalDate?,
     onPickWeek: () -> Unit,
 ) {
     Row(
@@ -286,6 +290,18 @@ private fun WeekRow(
                 contentDescription = "选择周次",
                 tint = TextSecondary,
                 modifier = Modifier.size(SelectorIconSize),
+            )
+        }
+        // 周次 + 星期换算出的具体日期：同一行靠右，选周 / 换星期时跟着变；
+        // 开学日未知时不瞎编日期，整段留空（卡片下方已有「周次请手动确认」）。
+        if (date != null) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "${date.year}年${date.monthValue}月${date.dayOfMonth}日",
+                style = AppTabular,
+                fontSize = AppType.Footnote,
+                color = TextSecondary,
+                maxLines = 1,
             )
         }
     }

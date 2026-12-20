@@ -41,7 +41,7 @@ internal data class WidgetState(
     val ongoing: WidgetSlot? = null,
     /** 还没开始的课，按开始时间从早到晚。 */
     val slots: List<WidgetSlot>,
-    /** 一块课都没有时的说明（「今天的课都上完了」/「还没有选择课表」）。 */
+    /** 一块课都没有时的说明（「今天的课都上完啦」/「还没有选择课表」）。 */
     val emptyText: String? = null,
 ) {
     val isEmpty: Boolean get() = ongoing == null && slots.isEmpty()
@@ -205,7 +205,7 @@ internal fun buildState(
             term == WidgetTermState.BEFORE -> "学期还没开始"
             term == WidgetTermState.AFTER -> "学期已结束"
             courses.isEmpty() -> "这张课表还没有课程"
-            todays.isNotEmpty() -> "今天的课都上完了"
+            todays.isNotEmpty() -> "今天的课都上完啦"
             else -> "今天没有课"
         },
     )

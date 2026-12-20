@@ -1,9 +1,7 @@
 package com.hischedule.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -17,38 +15,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppType
-import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.AvatarTone
 import com.hischedule.app.ui.theme.AvatarTones
-import com.hischedule.app.ui.theme.OfflineInk
-import com.hischedule.app.ui.theme.OnlineInk
 import com.hischedule.app.ui.theme.SurfaceContainer
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.avatarTone
-
-/**
- * 头像右下角那枚状态点：在线绿点 / 离线灰点。
- *
- * 有账号身份就一定有状态点——离线只是换成灰点占住绿点的位置，**不是把点拿掉**
- * （2026-12-19 用户指出：无点会让头像在在线 / 离线之间跳一下，也读不出「有账号但掉线」）。
- * 还没有账号身份（未登录 / 读取中占位）才不叠点，传 null。
- */
-enum class AvatarPresence { Online, Offline }
-
-/** 在线状态点：资料页头像 12dp，我的页账号卡头像 9dp。 */
-private val AvatarDotLarge = 12.dp
-private val AvatarDotSmall = 9.dp
-
-/**
- * 在线点沿两个轴往圆心方向收进的量，按点径的比例算。
- *
- * `Alignment.BottomEnd` 把点放在头像**外接方框**的右下角，而那是圆外：72dp 圆在 45°
- * 方向的边界约 (61.5, 61.5)，12dp 点的中心却落在 (66, 66)，只沾边、不重叠，看着像
- * 浮在头像旁边的一粒点。收一半点径（0.5）虽压进圆内，但点中心落到半径以内约 2dp，
- * 用户嫌「太靠头像里面」；0.4 时中心落在 (61.2, 61.2)、距圆心约 35.6dp，正好骑在
- * 72dp 圆的圆周（半径 36dp）上——一半在里、一半探出去，是「徽标咬在头像边上」的观感。
- */
-private const val AvatarDotInsetRatio = 0.4f
 
 /** 头像大字/小字的分界：≥64dp 当作资料页大头像，显示名全字；以下只显示名首字。 */
 private val AvatarLargeThreshold = 64.dp
@@ -93,20 +64,15 @@ fun givenNameOf(fullName: String?): String? {
  * 72dp 圆的内接正方形边长约 51dp：单字 36sp 居中后四周仍留约 18dp，双字 22sp 并排宽约 44dp
  * 也塞得进去，字标饱满但不顶圆边（2026-12-19 用户嫌字小、留白太多后整体上提一档）。
  *
- * 状态标记叠在右下角、压住头像圆周（在线 `OnlineInk` 绿点 / 离线 `OfflineInk` 灰点 +
- * 页面底色 `AppBackground` 描边环）；只有未登录 / 没账号身份（[presence] 为 null）时不叠点。
- * 描边**不取头像色**：彩底上同色描边在头像外那半圈会露成一道彩弧，和页面底色打架
- * （2026-12-19 用户指出）；取页面底色才能把点从彩底上干净切出来。
- * 这是全页**唯一**的状态标记：头像已经叠点时，旁边别再放状态圆点或「在线」文字。
+ * 头像右下角不再叠状态点（在线绿点 / 离线灰点已删除）：账号状态改由姓名下的文字
+ * 「在线 / 离线 · 需重新登录」表达。
  *
  * @param givenName 姓名去掉姓后的名（用 [givenNameOf] 取）；null / 空串走中性灰底占位
- * @param presence 账号状态：在线绿点 / 离线灰点；null 不叠点（未登录、占位）
  * @param size 圆直径：资料页 / 我的页账号区 72dp
  */
 @Composable
 fun ProfileAvatar(
     givenName: String?,
-    presence: AvatarPresence?,
     modifier: Modifier = Modifier,
     size: Dp = 72.dp,
 ) {
@@ -118,48 +84,31 @@ fun ProfileAvatar(
     } else {
         avatarTone(givenName, AvatarTones)
     }
-    Box(modifier = modifier.size(size)) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(tone.background),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (label.isEmpty()) {
-                Icon(
-                    imageVector = AppIcons.User,
-                    contentDescription = null,
-                    tint = tone.ink,
-                    modifier = Modifier.size(size * 0.42f),
-                )
-            } else {
-                Text(
-                    text = label,
-                    fontSize = when {
-                        label.length >= 2 -> AppType.Hero
-                        large -> AppType.Display
-                        else -> AppType.Title
-                    },
-                    fontWeight = FontWeight.SemiBold,
-                    color = tone.ink,
-                    maxLines = 1,
-                )
-            }
-        }
-        if (presence != null) {
-            val dot = if (large) AvatarDotLarge else AvatarDotSmall
-            // 往圆心收半个点径：状态点压在头像圆周上，而不是贴着外接方框浮在外面。
-            // 描边取页面底色：把点从彩底上切出来，探出头像的那半圈也不会露成一道彩弧。
-            val inset = dot * AvatarDotInsetRatio
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = -inset, y = -inset)
-                    .size(dot)
-                    .clip(CircleShape)
-                    .background(if (presence == AvatarPresence.Online) OnlineInk else OfflineInk)
-                    .border(2.dp, AppBackground, CircleShape),
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(tone.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (label.isEmpty()) {
+            Icon(
+                imageVector = AppIcons.User,
+                contentDescription = null,
+                tint = tone.ink,
+                modifier = Modifier.size(size * 0.42f),
+            )
+        } else {
+            Text(
+                text = label,
+                fontSize = when {
+                    label.length >= 2 -> AppType.Hero
+                    large -> AppType.Display
+                    else -> AppType.Title
+                },
+                fontWeight = FontWeight.SemiBold,
+                color = tone.ink,
+                maxLines = 1,
             )
         }
     }
