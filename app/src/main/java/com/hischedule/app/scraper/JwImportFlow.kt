@@ -362,27 +362,27 @@ internal suspend fun resumeJwSession(
     // 缓存为空 = 网络刚切过（HiScheduleApp 的 NetworkCallback 已清）或还没探过：
     // 这时不能凭 authedUser 继续走旧通道，先重新探一次；探到的还是同一条才复用，
     // 不同就换到新通道（下面用它的票据续期），别让校园网→蜂窝后卡死在旧地址上。
-    var probedRoute: JwNativeChannel? = null
     school.routes.firstOrNull { JwNativeSessions.authedUser(it) == account }?.let { authed ->
         val cached = JwNativeRouter.cachedRoute(school.routes)
         if (cached != null) {
             if (cached.key == authed.key) return JwNativeSessions.of(authed) to authed
         } else {
-            probedRoute = withContext(Dispatchers.IO) {
+            val probed = withContext(Dispatchers.IO) {
                 runCatching { JwNativeRouter.resolve(school.routes, JwNativeRouter.AUTO) }.getOrNull()
             }
-            if (probedRoute?.key == authed.key) {
+            if (probed?.key == authed.key) {
                 return JwNativeSessions.of(authed) to authed
             }
         }
     }
-    val route = probedRoute ?: withContext(Dispatchers.IO) {
-        runCatching { JwNativeRouter.resolve(school.routes, JwNativeRouter.AUTO) }.getOrNull()
+    // 票据绑定了认证通道：按票据绑定的那条续期，不按自动探测结果找票。
+    val bound = withContext(Dispatchers.IO) {
+        JwTicketStore.loadBound(context, school, account)
     } ?: return null
+    val route = bound.channel
     val s = JwNativeSessions.of(route)
-    val saved = JwTicketStore.load(context, route.casLoginUrl, account) ?: return null
     onProgress("正在恢复会话…")
-    s.importCookies(saved)
+    s.importCookies(bound.cookies)
     // CAS 对「会话票据换 service 票据」偶尔第一次先弹二次认证页（顺带刷新指纹），
     // 紧接着再换一次就 302 回教务，所以最多试两次，别一次放弃。
     repeat(2) { attempt ->
@@ -391,16 +391,22 @@ internal suspend fun resumeJwSession(
         }
         when (outcome) {
             is JwNativeSession.LoginOutcome.Ok -> {
+                // 续期途中退出登录 / 换人了：不能把票据写回已清空的存储。
+                if (JwAccountStore.currentUser(context) != account) {
+                    s.clearCookies()
+                    JwNativeSessions.reset(route)
+                    return null
+                }
                 JwNativeSessions.setAuthedUser(route, account)
                 // 换票过程会刷新 Cookie，回写一份保持本地票据最新。
-                JwTicketStore.save(context, route.casLoginUrl, account, s.exportCookies())
+                JwTicketStore.save(context, route, account, s.exportCookies())
                 return s to route
             }
 
             is JwNativeSession.LoginOutcome.Failed -> {
                 writeImportLog(context, s, "续期", outcome.message)
                 if (outcome.ticketInvalid) {
-                    JwTicketStore.clear(context, route.casLoginUrl, account)
+                    JwTicketStore.clear(context, route, account)
                     s.clearCookies()
                     JwNativeSessions.reset(route)
                     return null

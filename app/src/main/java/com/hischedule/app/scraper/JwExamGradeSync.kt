@@ -83,11 +83,12 @@ object JwExamGradeSync {
             return block(JwNativeSessions.of(authed))
         }
 
-        val channel = JwNativeRouter.resolve(school.routes)
-        val session = JwNativeSessions.of(channel)
-        val saved = JwTicketStore.load(context, channel.casLoginUrl, account)
+        // 票据绑定了认证通道：按它绑定的那条通道续期，不按自动探测结果找票。
+        val bound = JwTicketStore.loadBound(context, school, account)
             ?: throw JwSessionExpiredException("登录已过期，请重新登录")
-        session.importCookies(saved)
+        val channel = bound.channel
+        val session = JwNativeSessions.of(channel)
+        session.importCookies(bound.cookies)
         // CAS 对「会话票据换 service 票据」偶尔第一次先弹二次认证页（顺带刷新指纹），
         // 紧接着再换一次就 302 回教务，所以最多试两次，别一次放弃。
         var lastOutcome: JwNativeSession.LoginOutcome? = null
@@ -100,9 +101,15 @@ object JwExamGradeSync {
             lastOutcome = outcome
             when (outcome) {
                 is JwNativeSession.LoginOutcome.Ok -> {
+                    // 换票途中退出登录 / 换人了：不能把票据写回已清空的存储。
+                    if (JwAccountStore.currentUser(context) != account) {
+                        session.clearCookies()
+                        JwNativeSessions.reset(channel)
+                        throw JwNotSignedInException("请先在「导入课表」登录")
+                    }
                     JwNativeSessions.setAuthedUser(channel, account)
                     // 换票过程会刷新 Cookie，回写一份保持本地票据最新。
-                    JwTicketStore.save(context, channel.casLoginUrl, account, session.exportCookies())
+                    JwTicketStore.save(context, channel, account, session.exportCookies())
                     return block(session)
                 }
 
@@ -116,7 +123,7 @@ object JwExamGradeSync {
                     // 票被服务端否掉就一起删干净：留着它再去拉登录页只会被 302 回首页。
                     // 网络抖动 / HTTP 5xx 则把票留着，下次还能再试。
                     if (outcome.ticketInvalid) {
-                        JwTicketStore.clear(context, channel.casLoginUrl, account)
+                        JwTicketStore.clear(context, channel, account)
                         session.clearCookies()
                         JwNativeSessions.reset(channel)
                         // 只有票据被否才算「需要重新登录」；网络 / HTTP 错误留着票，不挂按钮。

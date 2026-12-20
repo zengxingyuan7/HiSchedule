@@ -836,12 +836,14 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                     }
                 }
             }
-            _subScoreLoading.value -= grade.id
+            if (epoch == sessionEpoch) _subScoreLoading.value -= grade.id
             result.onSuccess { list ->
+                if (epoch != sessionEpoch) return@onSuccess
                 applyOnlineIfCurrent(epoch)
                 subScoreAttempted += grade.id
                 if (list.isNotEmpty()) repo.saveGradeSubScores(grade.id, list)
             }.onFailure { error ->
+                if (epoch != sessionEpoch) return@onFailure
                 // 会话失效 / 未登录由成绩页顶部的行内横条承载，不发 Snackbar；
                 // 展开某条成绩时才会触发这里，页面本来就有缓存，横条正好挂在那儿。
                 val sessionError = applySessionFailure(epoch, error)
@@ -861,6 +863,28 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private val _gradesSyncing = MutableStateFlow(false)
     val gradesSyncing: StateFlow<Boolean> = _gradesSyncing.asStateFlow()
 
+    // 在途的成绩 / 考试任务：退出登录 / 换会话时取消，别让旧响应在退出后继续写库。
+    private var gradesSyncJob: Job? = null
+    private var examsSyncJob: Job? = null
+    private var quietSyncJob: Job? = null
+
+    private fun cancelSessionSyncJobs() {
+        gradesSyncJob?.cancel()
+        examsSyncJob?.cancel()
+        quietSyncJob?.cancel()
+        gradesSyncJob = null
+        examsSyncJob = null
+        quietSyncJob = null
+        _gradesSyncing.value = false
+        _examsSyncing.value = false
+    }
+
+    private fun resetGradeDetailState() {
+        subScoreAttempted.clear()
+        _subScoreFailed.value = emptySet()
+        _subScoreLoading.value = emptySet()
+    }
+
     /**
      * 账号真实状态（考试 / 成绩 / 空教室 / 我的 / 学生账号共享的唯一一份）。
      *
@@ -876,6 +900,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      */
     private val _accountStatus = MutableStateFlow(AccountStatus.Unknown)
     val accountStatus: StateFlow<AccountStatus> = _accountStatus.asStateFlow()
+
+    /**
+     * 最近一次核验因网络不可达没能得出结论。
+     *
+     * 只在 [AccountStatus.Unknown] 时被页面用来区分「正在确认登录状态」和「无法确认登录状态」：
+     * 冷启动断网时核验返回 Unreachable，状态仍是 Unknown，不能一直显示成还在转圈。
+     */
+    private val _accountCheckUnreachable = MutableStateFlow(false)
+    val accountCheckUnreachable: StateFlow<Boolean> = _accountCheckUnreachable.asStateFlow()
 
     /** 距上次明确核验不足这么久就复用结果：启动核验过，紧接着进页不再重复打一次教务。 */
     private val AccountCheckFreshMs = 20_000L
@@ -916,6 +949,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     /** 实际请求成功：会话可用，记在线并刷新核验时间戳。 */
     private fun markAccountOnlineInternal() {
         _accountStatus.value = AccountStatus.Online
+        _accountCheckUnreachable.value = false
         lastAccountCheckAt = System.currentTimeMillis()
     }
 
@@ -937,7 +971,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             is JwSessionExpiredException -> AccountStatus.Offline
             else -> return false
         }
-        if (epoch == sessionEpoch) _accountStatus.value = status
+        if (epoch == sessionEpoch) {
+            _accountStatus.value = status
+            _accountCheckUnreachable.value = false
+        }
         return true
     }
 
@@ -951,6 +988,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      */
     fun markAccountOnline() {
         sessionEpoch += 1
+        cancelSessionSyncJobs()
+        resetGradeDetailState()
         markAccountOnlineInternal()
         // 换了新会话：允许两个数据页在进页面时再自动补抓一次。
         gradesAutoFetchTried = false
@@ -963,7 +1002,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      */
     fun markAccountSignedOut() {
         sessionEpoch += 1
+        cancelSessionSyncJobs()
+        resetGradeDetailState()
         _accountStatus.value = AccountStatus.NotSignedIn
+        _accountCheckUnreachable.value = false
         lastAccountCheckAt = 0L
         gradesAutoFetchTried = false
         examsAutoFetchTried = false
@@ -983,25 +1025,34 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      */
     fun syncAccountSession(context: Context) {
         viewModelScope.launch {
+            val epoch = sessionEpoch
             val check = accountCheckMutex.withLock {
+                // 等锁期间登录 / 退出过：这次核验已经属于旧会话，直接作废。
+                if (epoch != sessionEpoch) return@withLock null
                 val now = System.currentTimeMillis()
                 // 时间戳在锁内记录，后到的调用直接复用结果，不会在状态回写前再打一次。
                 if (lastAccountCheckAt != 0L && now - lastAccountCheckAt < AccountCheckFreshMs) {
                     return@withLock null
                 }
-                withContext(Dispatchers.IO) {
+                _accountCheckUnreachable.value = false
+                val result = withContext(Dispatchers.IO) {
                     runCatching { JwExamGradeSync.verifyAccount(context) }
                         .getOrDefault(JwExamGradeSync.AccountCheck.Unreachable)
-                }.also {
-                    // 只有明确结论才记时间戳；无法判断（断网 / 超时 / 5xx）不缓存，下次再核。
-                    if (it != JwExamGradeSync.AccountCheck.Unreachable) {
-                        lastAccountCheckAt = System.currentTimeMillis()
-                    }
                 }
+                // 核验途中登录 / 退出过：结论属于旧会话，丢弃且不记时间戳，
+                // 否则会把「未登录」翻回在线 / 离线并卡住 20 秒复用窗口。
+                if (epoch != sessionEpoch) return@withLock null
+                // 只有明确结论才记时间戳；无法判断（断网 / 超时 / 5xx）不缓存，下次再核。
+                if (result != JwExamGradeSync.AccountCheck.Unreachable) {
+                    lastAccountCheckAt = System.currentTimeMillis()
+                }
+                result
             } ?: return@launch
+            if (epoch != sessionEpoch) return@launch
             when (check) {
                 JwExamGradeSync.AccountCheck.Offline -> {
                     _accountStatus.value = AccountStatus.Offline
+                    _accountCheckUnreachable.value = false
                     // 空教室离线时把旧查询结果与加载态一起收掉：页面直接画登录引导，不露旧数据。
                     _emptyRoomState.value = _emptyRoomState.value.copy(
                         loading = false,
@@ -1016,11 +1067,17 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
 
                 JwExamGradeSync.AccountCheck.Online -> markAccountOnlineInternal()
 
-                JwExamGradeSync.AccountCheck.NotSignedIn ->
+                JwExamGradeSync.AccountCheck.NotSignedIn -> {
                     _accountStatus.value = AccountStatus.NotSignedIn
+                    _accountCheckUnreachable.value = false
+                }
 
                 JwExamGradeSync.AccountCheck.Unreachable -> {
-                    // 无法判断：保留已有结论（Unknown 就保持 Unknown），不猜在线也不猜离线。
+                    // 无法判断：保留已有结论（Unknown 就保持 Unknown），不猜在线也不猜离线；
+                    // 若还没确认过，标记出来让页面说「无法确认」而不是一直显示「正在确认」。
+                    if (_accountStatus.value == AccountStatus.Unknown) {
+                        _accountCheckUnreachable.value = true
+                    }
                 }
             }
         }
@@ -1058,7 +1115,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         if (_examsSyncing.value) return
         _examsSyncing.value = true
         val epoch = sessionEpoch
-        viewModelScope.launch {
+        examsSyncJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val terms = examTerms()
@@ -1075,10 +1132,12 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             }
             _examsSyncing.value = false
             result.onSuccess { list ->
+                if (epoch != sessionEpoch) return@onSuccess
                 repo.replaceExams(list)
                 applyOnlineIfCurrent(epoch)
                 // 成功/空结果都不弹提示：列表本身当场更新（2026-12-19 删轻提示）。
             }.onFailure { error ->
+                if (epoch != sessionEpoch) return@onFailure
                 // 会话失效 / 未登录写共享状态，页面挂「登录已过期，去登录」或登录引导，不发 Snackbar。
                 // 其它失败（网络、解析）保持纯文字，别让用户为一次抖动重新登录。
                 if (!applySessionFailure(epoch, error)) {
@@ -1105,7 +1164,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         _examsSyncing.value = true
         _gradesSyncing.value = true
         val epoch = sessionEpoch
-        viewModelScope.launch {
+        quietSyncJob = viewModelScope.launch {
             var sessionError: Throwable? = null
             val synced = withContext(Dispatchers.IO) {
                 val current = selectedSemester.value?.jwTermKey
@@ -1129,6 +1188,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                         exams to grades
                     }
                 }.onFailure { sessionError = it }.getOrNull() ?: return@withContext false
+                // 抓取途中退出登录 / 换会话了：结果不能再写进库。
+                if (epoch != sessionEpoch) return@withContext false
                 val exams = fetched.first
                 val grades = fetched.second
                 exams?.let { repo.replaceExams(it) }
@@ -1142,6 +1203,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             }
             _examsSyncing.value = false
             _gradesSyncing.value = false
+            if (epoch != sessionEpoch) return@launch
             if (synced) {
                 applyOnlineIfCurrent(epoch)
             } else {
@@ -1157,7 +1219,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         if (_gradesSyncing.value) return
         _gradesSyncing.value = true
         val epoch = sessionEpoch
-        viewModelScope.launch {
+        gradesSyncJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     JwExamGradeSync.withSession(context) { session ->
@@ -1167,6 +1229,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             }
             _gradesSyncing.value = false
             result.onSuccess { list ->
+                if (epoch != sessionEpoch) return@onSuccess
                 // 整表覆盖会把 subScores 清空，旧的「抓过但没明细」标记必须一起失效，
                 // 否则刷新完再展开会一直误报「教务没有给出分项明细」。
                 subScoreAttempted.clear()
@@ -1175,6 +1238,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 applyOnlineIfCurrent(epoch)
                 // 同考试页：成功/空结果不弹提示，列表本身更新即可。
             }.onFailure { error ->
+                if (epoch != sessionEpoch) return@onFailure
                 // 同考试页：会话失效 / 未登录写共享状态，其它失败保持纯文字 Snackbar。
                 if (!applySessionFailure(epoch, error)) {
                     MessageCenter.post("获取成绩失败：${error.message ?: "未知错误"}")
