@@ -183,6 +183,18 @@
 正式签名使用 `keystore.properties` 与 `hi-schedule.jks`，两者都不入库；缺失时 release 构建不签名，
 不影响 debug 构建。
 
+### 自动发版
+
+推送 `v*` 格式的 tag 即触发 Release 工作流：校验 tag 与 `versionName` 一致、运行单元测试、
+使用仓库 Secrets 里的签名材料构建正式签名 APK 并创建 GitHub Release，随后同步到 Gitee。
+
+```bash
+# 1. 升级 app/build.gradle.kts 的 versionCode / versionName，提交并推送 main
+# 2. 打 tag 并推送；tag 附注首行会作为 Release 标题，其余作为更新说明（不写则自动生成）
+git tag -a v1.5.2 -m "1.5.2 · 面向用户的功能标题" -m "更新说明..."
+git push origin v1.5.2
+```
+
 ## 开源许可
 
 以 **GNU General Public License v3.0** 发布，全文见 [LICENSE](LICENSE)。
