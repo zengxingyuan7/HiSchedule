@@ -70,6 +70,12 @@ class ScheduleRepository(
 
     suspend fun replaceGrades(grades: List<Grade>) = dao.replaceGrades(grades.map(Grade::toEntity))
 
+    /** 清掉上一个学生的成绩 / 考试缓存（换人登录时调用；课表按学期保留）。 */
+    suspend fun clearStudentResults() {
+        dao.clearGrades()
+        dao.clearExams()
+    }
+
     /** 点开课程行抓到分项明细后只回写这一行，不动成绩本身和汇总。 */
     suspend fun saveGradeSubScores(id: String, subScores: List<GradeSubScore>) =
         dao.updateGradeSubScores(id, encodeSubScores(subScores))

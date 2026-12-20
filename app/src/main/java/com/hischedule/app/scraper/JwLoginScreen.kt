@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.ui.components.AuthField
 import com.hischedule.app.ui.components.DockPillWidth
 import com.hischedule.app.ui.components.GlassDock
@@ -124,13 +125,13 @@ fun JwLoginScreen(
      * 用本地票据静默续会话（免密码、免企业微信码）。成功即视为已登录，[onSuccess] 返回。
      * 失败分两种：票被服务端否掉 → 票和 Cookie 一起删；网络异常 / 还要二次认证 → 留着下次再试。
      */
-    suspend fun resumeWithTicket(account: String, ch: JwNativeChannel): Boolean {
+    suspend fun resumeWithTicket(account: String, bound: JwTicketStore.Bound): Boolean {
         if (account.isBlank()) return false
+        val ch = bound.channel
         val s = JwNativeSessions.of(ch)
         if (JwNativeSessions.authedUser(ch) == account && s.hasTicket()) return true
-        val saved = JwTicketStore.load(context, ch.casLoginUrl, account) ?: return false
         restoring = true
-        s.importCookies(saved)
+        s.importCookies(bound.cookies)
         val outcome = withContext(Dispatchers.IO) {
             runCatching { s.completeService() }.getOrNull()
         }
@@ -144,7 +145,7 @@ fun JwLoginScreen(
             is JwNativeSession.LoginOutcome.Failed -> {
                 writeJwLog(context, s, "续期", outcome.message)
                 if (outcome.ticketInvalid) {
-                    JwTicketStore.clear(context, ch.casLoginUrl, account)
+                    JwTicketStore.clear(context, ch, account)
                     s.clearCookies()
                     JwNativeSessions.reset(ch)
                 }
@@ -155,18 +156,29 @@ fun JwLoginScreen(
         }
     }
 
-    // 进页面：自动定通道，再用本地票据静默续一次。
+    // 进页面：有票据先按票据绑定的通道静默续一次，不跟着自动探测换通道；
+    // 没有票 / 续不上再按当前网络自动选通道，登录成功后票据绑定到新通道。
     LaunchedEffect(school) {
         probing = true
+        val account = JwAccountStore.load(context)?.user.orEmpty()
+        val bound = withContext(Dispatchers.IO) {
+            if (account.isBlank()) null else JwTicketStore.loadBound(context, school, account)
+        }
         val picked = withContext(Dispatchers.IO) {
-            JwNativeRouter.resolve(school.routes, JwNativeRouter.AUTO)
+            bound?.channel ?: JwNativeRouter.resolve(school.routes, JwNativeRouter.AUTO)
         }
         channel = picked
         probing = false
-        val account = JwAccountStore.load(context)?.user.orEmpty()
-        if (account.isNotBlank() && resumeWithTicket(account, picked)) {
+        if (bound != null && resumeWithTicket(account, bound)) {
             JwProfileSync.prefetch(context, school, account)
             onSuccess()
+            return@LaunchedEffect
+        }
+        if (bound != null) {
+            val fallback = withContext(Dispatchers.IO) {
+                JwNativeRouter.resolve(school.routes, JwNativeRouter.AUTO)
+            }
+            channel = fallback
         }
     }
 
@@ -226,15 +238,25 @@ fun JwLoginScreen(
     }
 
     /** 认证成功后的统一收尾：写票 / 记账号 / 报成功。导课与补刷交给调用方。 */
-    fun onAuthenticated(account: String, secret: String) {
+    suspend fun onAuthenticated(account: String, secret: String) {
         captchaBitmap = null
         captchaInput = ""
         reauth = null
         reauthMessage = null
         autoSendPending = false
         JwNativeSessions.setAuthedUser(channel, account)
-        JwTicketStore.save(context, channel.casLoginUrl, account, session.exportCookies())
+        JwTicketStore.save(context, channel, account, session.exportCookies())
+        val previousOwner = JwAccountStore.resultsOwner(context)
         JwAccountStore.save(context, account, secret)
+        JwAccountStore.setResultsOwner(context, account)
+        if (previousOwner != null && previousOwner != account) {
+            // 换人了：成绩 / 考试 / 学籍资料属于上一个学生，不能留给新账号。
+            withContext(Dispatchers.IO) {
+                ScheduleRepository.get(context).clearStudentResults()
+                JwProfileStore.clear(context)
+                JwAccountLogout.clearLog(context)
+            }
+        }
         // 登录成功顺手预热学生资料（姓名 / 学籍），不阻塞回跳；失败静默，资料页可重试。
         JwProfileSync.prefetch(context, school, account)
         onSuccess()

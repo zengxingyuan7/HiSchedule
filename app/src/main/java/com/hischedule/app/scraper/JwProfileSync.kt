@@ -69,6 +69,8 @@ object JwProfileSync {
         val json = runCatching { JSONTokener(text).nextValue() as? JSONObject }.getOrNull()
             ?: return@withLock null
         val profile = parse(json, account) ?: return@withLock null
+        // 拉取途中退出登录 / 换人了：这份资料不能再写回已清空的存储。
+        if (JwAccountStore.currentUser(context) != account) return@withLock null
         JwProfileStore.save(context, profile)
         profile
     }
@@ -86,42 +88,46 @@ object JwProfileSync {
             return JwNativeSessions.of(it)
         }
 
-        for (route in school.routes) {
-            val saved = JwTicketStore.load(context, route.casLoginUrl, account) ?: continue
-            val session = JwNativeSessions.of(route)
-            session.importCookies(saved)
-            // CAS 对「会话票据换 service 票据」偶尔第一次会先弹二次认证页（顺带刷新指纹），
-            // 紧接着再换一次就 302 回教务，所以最多试两次，别一次放弃。
-            repeat(2) { attempt ->
-                val outcome = withContext(Dispatchers.IO) {
-                    runCatching { session.completeService() }.getOrNull()
+        // 票据绑定了认证通道：按它绑定的那条通道续期，不按自动探测结果找票。
+        val bound = JwTicketStore.loadBound(context, school, account) ?: return null
+        val route = bound.channel
+        val session = JwNativeSessions.of(route)
+        session.importCookies(bound.cookies)
+        // CAS 对「会话票据换 service 票据」偶尔第一次会先弹二次认证页（顺带刷新指纹），
+        // 紧接着再换一次就 302 回教务，所以最多试两次，别一次放弃。
+        for (attempt in 0 until 2) {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { session.completeService() }.getOrNull()
+            }
+            when (outcome) {
+                is JwNativeSession.LoginOutcome.Ok -> {
+                    // 续期途中退出登录 / 换人了：不能把票据重新写回已清空的存储。
+                    if (JwAccountStore.currentUser(context) != account) {
+                        session.clearCookies()
+                        JwNativeSessions.reset(route)
+                        return null
+                    }
+                    JwNativeSessions.setAuthedUser(route, account)
+                    // 换票过程会刷新 Cookie，回写一份保持本地票据最新。
+                    JwTicketStore.save(context, route, account, session.exportCookies())
+                    return session
                 }
-                when (outcome) {
-                    is JwNativeSession.LoginOutcome.Ok -> {
-                        JwNativeSessions.setAuthedUser(route, account)
-                        // 换票过程会刷新 Cookie，回写一份保持本地票据最新。
-                        JwTicketStore.save(
-                            context, route.casLoginUrl, account, session.exportCookies(),
-                        )
-                        return session
-                    }
 
-                    is JwNativeSession.LoginOutcome.Failed -> {
-                        if (outcome.ticketInvalid) {
-                            JwTicketStore.clear(context, route.casLoginUrl, account)
-                            session.clearCookies()
-                            JwNativeSessions.reset(route)
-                        }
-                        if (outcome.ticketInvalid || attempt == 1) break
+                is JwNativeSession.LoginOutcome.Failed -> {
+                    if (outcome.ticketInvalid) {
+                        JwTicketStore.clear(context, route, account)
+                        session.clearCookies()
+                        JwNativeSessions.reset(route)
                     }
-
-                    is JwNativeSession.LoginOutcome.NeedReauth -> {
-                        // 第一次被弹二次认证页：再换一次；仍然要二次认证就是票真的需要重登。
-                        if (attempt == 1) break
-                    }
-
-                    else -> break
+                    if (outcome.ticketInvalid || attempt == 1) break
                 }
+
+                is JwNativeSession.LoginOutcome.NeedReauth -> {
+                    // 第一次被弹二次认证页：再换一次；仍然要二次认证就是票真的需要重登。
+                    if (attempt == 1) break
+                }
+
+                else -> break
             }
         }
         return null
@@ -166,11 +172,20 @@ object JwProfileSync {
  */
 object JwAccountLogout {
 
+    /** 清掉登录排障日志（含服务端返回原文），退出 / 换人后不该继续留在本机。 */
+    fun clearLog(context: Context) {
+        runCatching { java.io.File(context.filesDir, "jw-login.log").delete() }
+    }
+
     fun perform(context: Context, school: JwSchool) {
-        val user = JwAccountStore.load(context)?.user.orEmpty()
-        if (user.isNotBlank()) JwTicketStore.clearFor(context, user)
+        clearLog(context)
+        val user = JwAccountStore.currentUser(context).orEmpty()
+        if (user.isNotBlank()) {
+            JwTicketStore.clearFor(context, user)
+            // 课表 / 成绩 / 考试按约定保留：记下它们属于谁，换人登录时据此清掉上一个学生的成绩 / 考试。
+            JwAccountStore.setResultsOwner(context, user)
+        }
         school.routes.forEach { route ->
-            if (user.isNotBlank()) JwTicketStore.clear(context, route.casLoginUrl, user)
             JwNativeSessions.of(route).clearCookies()
             JwNativeSessions.reset(route)
         }
