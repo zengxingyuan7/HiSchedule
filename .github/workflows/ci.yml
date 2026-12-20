@@ -38,7 +38,9 @@ jobs:
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: Run unit tests and build debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
