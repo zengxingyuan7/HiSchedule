@@ -1,0 +1,39 @@
+name: Sync Releases to Gitee
+
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      sync_all:
+        description: "同步全部历史 Release（含 APK 等附件）"
+        type: boolean
+        default: true
+      tag:
+        description: "只同步指定 tag（填写后忽略上面的全部同步）"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-gitee-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync GitHub Releases to Gitee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: zengxingyuan7
+          GITEE_REPO: HiSchedule
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          SYNC_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_all == true }}
+        run: bash .github/scripts/sync-gitee-releases.sh
