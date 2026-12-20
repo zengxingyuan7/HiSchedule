@@ -3,6 +3,9 @@ name: Sync Releases to Gitee
 on:
   release:
     types: [published, edited]
+  schedule:
+    # 每天北京时间 02:00 对账一次：补齐之前因网络抖动漏同步的 Release / APK
+    - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
       sync_all:
@@ -35,6 +38,6 @@ jobs:
           GITEE_REPO: HiSchedule
           GITHUB_REPOSITORY: ${{ github.repository }}
           TARGET_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-          SYNC_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_all == true }}
+          SYNC_ALL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_all == true) }}
           UPLOAD_PARALLEL: "6"
         run: bash .github/scripts/sync-gitee-releases.sh
