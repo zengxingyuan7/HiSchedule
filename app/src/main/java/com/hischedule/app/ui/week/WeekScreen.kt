@@ -113,6 +113,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.hischedule.app.R
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
@@ -1145,20 +1146,23 @@ fun WeekScreen(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = CELL_HEIGHT * 2),
+                                            emojiRes = R.drawable.noto_beach_umbrella,
                                             // 开学日未知时没有「本周」可言，换成「这一周」。
                                             text = if (hasStartDate) "本周没有课" else "这一周没有课",
+                                            subtitle = "给自己放个假",
                                         )
                                     }
 
                                     // 还没有选中课表：周次无从算起，整张表是空的。
                                     // 顶栏已经写了「课表 / 还没有选择」，这里说的是另一件事——
                                     // 这张空表本身没有内容，位置跟着课表一起滚走。
-                                    // 样式直接复用「本周没有课」那套日历线稿，两句话是同一类注解。
+                                    // 样式直接复用「本周没有课」那套 Noto 沙滩伞表情，两句话是同一类注解。
                                     if (semester == null) {
                                         EmptyScheduleHint(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = CELL_HEIGHT * 2),
+                                            emojiRes = R.drawable.noto_beach_umbrella,
                                             // 一张课表都没有 vs 有课表但还没选：两种空态的说法不同，
                                             // 后者不该说自己「没有课表」。
                                             text = if (semesters.orEmpty().isEmpty()) {

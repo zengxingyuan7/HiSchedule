@@ -46,7 +46,8 @@ enum class LicenseDoc(
     GPL_3_0("gpl-3.0", "GPL-3.0 许可证", "licenses/gpl-3.0.txt"),
     APACHE_2_0("apache-2.0", "Apache 许可证 2.0", "licenses/apache-2.0.txt"),
     MIT("mit", "MIT 许可证", "licenses/mit.txt"),
-    LUCIDE_ISC("lucide-isc", "Lucide Icons 许可证（ISC）", "licenses/lucide-isc.txt");
+    LUCIDE_ISC("lucide-isc", "Lucide Icons 许可证（ISC）", "licenses/lucide-isc.txt"),
+    NOTO_OFL("noto-ofl", "Noto Color Emoji 许可证（OFL 1.1）", "licenses/noto-color-emoji-ofl.txt");
 
     companion object {
         /** 路由参数反查。参数被系统回收后可能为空，退回 GPL —— 那是本应用自己的许可，最不会出错。 */
@@ -144,6 +145,13 @@ fun LicenseScreen(
                 subtitle = "界面图标（ISC，部分源自 Feather MIT）",
                 value = "ISC",
                 onClick = { onOpenText(LicenseDoc.LUCIDE_ISC) },
+            )
+            SettingsDivider()
+            SettingsRow(
+                title = "Noto Color Emoji",
+                subtitle = "空态彩色庆祝表情（Google）",
+                value = "OFL-1.1",
+                onClick = { onOpenText(LicenseDoc.NOTO_OFL) },
             )
         }
 
