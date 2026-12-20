@@ -36,4 +36,5 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           TARGET_TAG: ${{ github.event.release.tag_name || inputs.tag }}
           SYNC_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_all == true }}
+          UPLOAD_PARALLEL: "6"
         run: bash .github/scripts/sync-gitee-releases.sh
