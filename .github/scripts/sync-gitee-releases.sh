@@ -181,15 +181,25 @@ sync_one_release() {
   local release_id
   release_id="$(upsert_gitee_release "$gh_json")"
 
-  local asset_names asset_name
-  asset_names="$(jq -r '.assets[].name' "$gh_json")"
-  if [[ -z "$asset_names" ]]; then
+  local asset_count
+  asset_count="$(jq '.assets | length' "$gh_json")"
+  if [[ "$asset_count" -eq 0 ]]; then
     log "Release ${tag} 没有附件"
     return 0
   fi
 
-  while IFS= read -r asset_name; do
+  # 先对账再下载：Gitee 上已有同大小附件时不重复下载 GitHub 资产，
+  # 让每日定时对账保持轻量。
+  local existing_json asset_name gh_size gitee_id gitee_size
+  existing_json="$(api_request GET "${API}/releases/${release_id}/attach_files?access_token=${GITEE_TOKEN}&per_page=100")" || return 1
+  while IFS=$'\t' read -r asset_name gh_size; do
     [[ -z "$asset_name" ]] && continue
+    gitee_id="$(jq -r --arg name "$asset_name" '[.[] | select(.name == $name)][0].id // empty' <<<"$existing_json")"
+    gitee_size="$(jq -r --arg name "$asset_name" '[.[] | select(.name == $name)][0].size // empty' <<<"$existing_json")"
+    if [[ -n "$gitee_id" && "$gitee_size" == "$gh_size" ]]; then
+      log "附件已存在且大小一致，跳过：${asset_name}"
+      continue
+    fi
     gh release download "$tag" \
       --repo "$GITHUB_REPOSITORY" \
       --dir "$asset_dir" \
@@ -197,7 +207,7 @@ sync_one_release() {
       --clobber
     printf '%s\0%s\0' "$release_id" "${asset_dir}/${asset_name}" >>"$UPLOAD_TASKS"
     log "已下载 ${asset_name}，加入上传队列"
-  done <<<"$asset_names"
+  done < <(jq -r '.assets[] | [.name, (.size // 0 | tostring)] | @tsv' "$gh_json")
 }
 
 if [[ "${1:-}" == "--upload-asset" ]]; then
