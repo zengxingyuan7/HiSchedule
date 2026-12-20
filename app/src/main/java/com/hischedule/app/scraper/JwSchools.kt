@@ -14,8 +14,8 @@ data class JwSchool(
     /** 学校名后面的小标签（如「本科生」「校园网」），只用于展示，不参与搜索。 */
     val tags: List<String> = emptyList(),
     /**
-     * 原生登录的候选通道，**顺序即默认优先级**（第一条是校内直连）。
-     * 进登录 / 导课页后由 [JwNativeRouter] 自动选一条；用户也可以手选。
+     * 原生登录的候选通道，**顺序即默认优先级**（第一条是校外 WEBVPN，其次校园网）。
+     * 进登录 / 导课页后由 [JwNativeRouter] 自动选一条（校外优先，探不通再回退校园网）。
      */
     val routes: List<JwNativeChannel> = emptyList(),
 ) {
@@ -42,7 +42,20 @@ object JwSchools {
             subtitle = "正方 / 金智已适配 · 自动选通道",
             tags = listOf("本科生"),
             routes = listOf(
-                // 校内：CAS 在 authserver，票据直接落到 jw，接口也直接打 jw。
+                // 校外：走学校的 WebVPN（深信服微门户 `wfw`），排第一 = 自动选择的优先通道。
+                // CAS 也在微门户里，教务接口要从微门户包一层进（票据的 Location 永远是裸地址，
+                // 由 JwNativeChannel.wrap 包回来）。公网可达，校内校外都能用。
+                // 界面叫「WEBVPN」而不是「微门户」：学生认这个名，也一眼知道「在校外要靠它」。
+                JwNativeChannel(
+                    key = "wfw",
+                    label = "WEBVPN",
+                    casLoginUrl = GDOU_WFW_URL,
+                    serviceUrl = GDOU_SERVICE,
+                    apiBase = "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn",
+                    casBase = "https://wfw.gdou.edu.cn/authserver",
+                    offCampus = true,
+                ),
+                // 校内：CAS 在 authserver，票据直接落到 jw，接口也直接打 jw。WEBVPN 探不通时的回退。
                 // 名字里不写「直连」：那是相对 WebVPN 的技术说法，两项并排时对比已经够了，
                 // 多一个词只会多一个要理解的概念（用户 2026-12-10：「还算直连吗」）。
                 JwNativeChannel(
@@ -57,18 +70,6 @@ object JwSchools {
                     // `/authserver/login/login`（POST 回 405，校内直连登不上）。
                     casBase = CAS_GDOU_BASE,
                     offCampus = false,
-                ),
-                // 校外：走学校的 WebVPN（深信服微门户 `wfw`）。CAS 也在微门户里，教务接口
-                // 要从微门户包一层进（票据的 Location 永远是裸地址，由 JwNativeChannel.wrap 包回来）。
-                // 界面叫「WEBVPN」而不是「微门户」：学生认这个名，也一眼知道「在校外要靠它」。
-                JwNativeChannel(
-                    key = "wfw",
-                    label = "WEBVPN",
-                    casLoginUrl = GDOU_WFW_URL,
-                    serviceUrl = GDOU_SERVICE,
-                    apiBase = "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn",
-                    casBase = "https://wfw.gdou.edu.cn/authserver",
-                    offCampus = true,
                 ),
             ),
         ),
