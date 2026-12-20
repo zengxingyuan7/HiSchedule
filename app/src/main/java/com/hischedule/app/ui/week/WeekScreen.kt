@@ -1,5 +1,6 @@
 package com.hischedule.app.ui.week
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -536,6 +537,9 @@ private val ChangeRowPadding = 9.dp
 private val ChangeKindWidth = 32.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
+// StateFlow.value 是刻意为之（见 showOtherWeeks 处注释，避免切回前台时先画一帧旧课表）；
+// Scaffold 的 contentPadding 由页面内部自行处理，不套用外层。
+@SuppressLint("StateFlowValueCalledInComposition", "UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun WeekScreen(
     vm: ScheduleViewModel,

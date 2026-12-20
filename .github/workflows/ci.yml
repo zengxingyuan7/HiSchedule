@@ -53,6 +53,24 @@ jobs:
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
+      - name: Run Android Lint
+        run: |
+          chmod +x gradlew
+          ./gradlew lintDebug --stacktrace
+
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-reports-${{ github.sha }}
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.sarif
+            backdrop/build/reports/lint-results-debug.html
+            backdrop/build/reports/lint-results-debug.sarif
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:

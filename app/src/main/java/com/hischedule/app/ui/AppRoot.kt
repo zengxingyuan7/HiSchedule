@@ -1,5 +1,6 @@
 package com.hischedule.app.ui
 
+import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -347,6 +348,8 @@ private fun SubPage(content: @Composable () -> Unit) {
  * 捕获局部 state 时实例恒等、只初始化一次；换成捕获参数值的 lambda 后，
  * 每次切 tab 都是新实例，组件内部的 currentIndex 会被反复重置，切页就卡住。
  */
+// 外层 Scaffold 只用来挂 dock 与面板层，内容自己处理系统栏留白，不套用 contentPadding。
+@SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 上次离开时停在哪一页（见 NavStateStore）。
