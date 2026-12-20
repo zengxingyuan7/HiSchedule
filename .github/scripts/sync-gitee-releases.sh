@@ -36,12 +36,12 @@ api_request() {
   local resp="$TMP_DIR/api-resp.json"
   local code
   if [[ -n "$payload" ]]; then
-    code="$(curl -sS --connect-timeout 15 --max-time 120 -o "$resp" -w '%{http_code}' -X "$method" \
+    code="$(curl -sS --retry 3 --retry-delay 3 --retry-all-errors --connect-timeout 15 --max-time 120 -o "$resp" -w '%{http_code}' -X "$method" \
       -H 'Content-Type: application/json; charset=utf-8' \
       -H 'Accept: application/json' \
       --data-binary "@$payload" "$url")"
   else
-    code="$(curl -sS --connect-timeout 15 --max-time 120 -o "$resp" -w '%{http_code}' -X "$method" \
+    code="$(curl -sS --retry 3 --retry-delay 3 --retry-all-errors --connect-timeout 15 --max-time 120 -o "$resp" -w '%{http_code}' -X "$method" \
       -H 'Accept: application/json' "$url")"
   fi
   if [[ "$code" -lt 200 || "$code" -ge 300 ]]; then
