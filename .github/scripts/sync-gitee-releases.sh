@@ -101,13 +101,13 @@ upsert_gitee_release() {
   if [[ -n "$existing_id" ]]; then
     jq -n \
       --arg token "$GITEE_TOKEN" \
+      --arg tag "$tag" \
       --arg name "$name" \
       --arg body "$body" \
       --argjson prerelease "$prerelease" \
-      --arg target "$target" \
-      '{access_token: $token, name: $name, body: $body, prerelease: $prerelease, target_commitish: $target}' \
+      '{access_token: $token, tag_name: $tag, name: $name, body: $body, prerelease: $prerelease}' \
       >"$payload_file"
-    api_request PATCH "${API}/releases/${existing_id}?access_token=${GITEE_TOKEN}" "$payload_file" >"$TMP_DIR/release-resp.json"
+    api_request PATCH "${API}/releases/${existing_id}?access_token=${GITEE_TOKEN}" "$payload_file" >"$TMP_DIR/release-resp.json" || return 1
     log "更新 Gitee 发行版 ${tag}（id=${existing_id}）"
   else
     jq -n \
