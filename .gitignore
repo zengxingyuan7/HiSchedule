@@ -9,7 +9,9 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+/app/build
 /backdrop/build
+/baselineprofile/build
 /captures
 .externalNativeBuild
 .cxx
@@ -30,7 +32,6 @@ keystore.properties
 
 # 调试临时产物（截图、抓包、dump、数据库等，不入库）
 .tmp*
-$null
 
 # Kotlin 编译器缓存/错误日志
 .kotlin/

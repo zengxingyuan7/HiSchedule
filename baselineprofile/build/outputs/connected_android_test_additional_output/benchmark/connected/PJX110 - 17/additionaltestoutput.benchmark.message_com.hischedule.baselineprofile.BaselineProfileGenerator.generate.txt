@@ -1,6 +1,0 @@
-BaselineProfileGenerator_generate
-Total run time Ns: 144377562758.
-Baseline profile [results](file://BaselineProfileGenerator_generate-startup-prof-2026-12-19-17-18-01.txt)
-
-To copy the profile use:
-adb -s 36f654e2 pull "/sdcard/Android/media/com.hischedule.baselineprofile/additional_test_output/BaselineProfileGenerator_generate-startup-prof.txt" .

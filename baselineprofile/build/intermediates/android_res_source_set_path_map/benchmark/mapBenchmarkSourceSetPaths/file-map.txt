@@ -1,8 +1,0 @@
-com.hischedule.baselineprofile-pngs-0 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\generated\res\pngs\benchmark
-com.hischedule.baselineprofile-updated_navigation_xml-1 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\generated\updated_navigation_xml\benchmark
-com.hischedule.baselineprofile-packageBenchmarkResources-2 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\intermediates\incremental\benchmark\packageBenchmarkResources\merged.dir
-com.hischedule.baselineprofile-packageBenchmarkResources-3 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\intermediates\incremental\benchmark\packageBenchmarkResources\stripped.dir
-com.hischedule.baselineprofile-benchmark-4 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\intermediates\merged_res\benchmark\mergeBenchmarkResources
-com.hischedule.baselineprofile-benchmark-5 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\src\benchmark\res
-com.hischedule.baselineprofile-main-6 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\src\main\res
-gradleHome-0 C:\Users\user\.gradle
