@@ -1,7 +1,6 @@
 package com.hischedule.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -18,23 +17,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,7 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.domain.EmptyRoomOption
 import com.hischedule.app.ui.components.settings.SettingsCard
@@ -53,12 +48,9 @@ import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
-import com.hischedule.app.ui.theme.InteractionInk
-import com.hischedule.app.ui.theme.Outline
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
-import java.time.LocalDate
 import kotlin.math.roundToInt
 import com.hischedule.app.ui.theme.OnAccent
 import com.hischedule.app.ui.theme.Accent
@@ -71,27 +63,23 @@ import com.hischedule.app.ui.theme.Accent
  * 什么时候别用：成绩 / 考试这类层级选择用 `TermRailPicker`；普通表单选择用
  * `SettingsRow` / `WheelPickerSheet`。
  *
- * 设计上把三个问题按人的查询顺序排成三条轨道：
+ * 设计上把三个问题按人的查询顺序排成三组：
  * 「哪一天」→「哪几节」→「哪里」。不再有展开 / 收起，改条件不需要先把结果推下去。
  *
- * @param weekDates 当前教学周周一到周日的真实日期；开学日未设置时传七个 null。
+ * 周次与星期只保留最直接的操作：「第 N 周」点开滚轮选周，星期七个字直接点选；
+ * 不再放左右翻周箭头、日期数字和下划线，避免多套交互与多余信息堆在一起。
+ *
  * @param selectedBlocks 已选大节的起始节次（1、3、5…）。
  */
 @Composable
 fun EmptyRoomFilterBar(
     week: Int,
-    totalWeeks: Int,
     dayOfWeek: Int,
-    weekDates: List<LocalDate?>,
     blocks: List<IntRange>,
     lastPeriod: Int,
     selectedBlocks: Set<Int>,
     campusName: String,
     buildingName: String?,
-    canGoPreviousWeek: Boolean,
-    canGoNextWeek: Boolean,
-    onPreviousWeek: () -> Unit,
-    onNextWeek: () -> Unit,
     onPickWeek: () -> Unit,
     onPickDay: (Int) -> Unit,
     onToggleBlock: (Int) -> Unit,
@@ -108,18 +96,13 @@ fun EmptyRoomFilterBar(
                 .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
         ) {
             // 「哪一天」两行贴紧算一组；「哪几节 / 哪里」之间留大一点，靠留白分组。
-            Column(verticalArrangement = Arrangement.spacedBy(WeekDayGap)) {
-                WeekNavigator(
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Md)) {
+                WeekRow(
                     week = week,
-                    canGoPreviousWeek = canGoPreviousWeek,
-                    canGoNextWeek = canGoNextWeek,
-                    onPreviousWeek = onPreviousWeek,
-                    onNextWeek = onNextWeek,
                     onPickWeek = onPickWeek,
                 )
-                WeekDayRail(
+                DayRow(
                     dayOfWeek = dayOfWeek,
-                    weekDates = weekDates,
                     onPickDay = onPickDay,
                 )
             }
@@ -168,10 +151,7 @@ private fun BuildingList(
                     .padding(horizontal = AppSpacing.Xs)
                     .height(BuildingRowHeight)
                     .clip(RoundedCornerShape(AppRadius.Chip))
-                    .clickable(
-                        interactionSource = null,
-                        indication = pressHighlight(RowPressed),
-                    ) { onPick(building.id) }
+                    .noRippleClick { onPick(building.id) }
                     .padding(horizontal = AppSpacing.Sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -188,7 +168,7 @@ private fun BuildingList(
                     Icon(
                         imageVector = AppIcons.Check,
                         contentDescription = null,
-                        tint = InteractionInk,
+                        tint = Accent,
                         modifier = Modifier.size(CheckIconSize),
                     )
                 }
@@ -217,7 +197,6 @@ fun EmptyRoomLocationSheet(
 ) {
     GlassSheet(
         title = "选择校区与楼栋",
-        note = "换校区会刷新楼栋；选中楼栋后开始查询。",
         onDismiss = onDismiss,
         confirmText = null,
         cancelText = "取消",
@@ -269,47 +248,32 @@ fun EmptyRoomLocationSheet(
 }
 
 @Composable
-private fun WeekNavigator(
+private fun WeekRow(
     week: Int,
-    canGoPreviousWeek: Boolean,
-    canGoNextWeek: Boolean,
-    onPreviousWeek: () -> Unit,
-    onNextWeek: () -> Unit,
     onPickWeek: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(WeekNavigatorHeight),
+            .height(PickerRowHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左右各占一半：中间「第 N 周」始终落在正中。
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            WeekStepButton(
-                icon = AppIcons.ChevronLeft,
-                description = "上一周",
-                enabled = canGoPreviousWeek,
-                onClick = onPreviousWeek,
-            )
-        }
+        FilterLabel("周次")
+        Spacer(Modifier.width(AppSpacing.Sm))
         Row(
             modifier = Modifier
-                .heightIn(min = WeekButtonHeight)
+                .height(PickerRowHeight)
                 .clip(RoundedCornerShape(AppRadius.Chip))
                 .clickable(
                     interactionSource = null,
                     indication = pressHighlight(RowPressed),
                     onClick = onPickWeek,
-                )
-                .padding(horizontal = AppSpacing.Md),
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "第 $week 周",
-                fontSize = AppType.RowTitle,
+                fontSize = AppType.Body,
                 fontWeight = FontWeight.Medium,
                 color = TextPrimary,
                 maxLines = 1,
@@ -322,133 +286,59 @@ private fun WeekNavigator(
                 modifier = Modifier.size(SelectorIconSize),
             )
         }
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            WeekStepButton(
-                icon = AppIcons.ChevronRight,
-                description = "下一周",
-                enabled = canGoNextWeek,
-                onClick = onNextWeek,
-            )
-        }
     }
 }
 
 @Composable
-private fun WeekStepButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .size(WeekStepButtonSize)
-            .clip(CircleShape)
-            .then(
-                if (enabled) {
-                    Modifier.clickable(
-                        interactionSource = null,
-                        indication = pressHighlight(RowPressed),
-                        onClick = onClick,
-                    )
-                } else {
-                    Modifier
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = if (enabled) TextPrimary else Outline,
-            modifier = Modifier.size(WeekStepIconSize),
-        )
-    }
-}
-
-@Composable
-private fun WeekDayRail(
+private fun DayRow(
     dayOfWeek: Int,
-    weekDates: List<LocalDate?>,
     onPickDay: (Int) -> Unit,
 ) {
-    BoxWithConstraints(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(WeekDayRailHeight),
+            .height(PickerRowHeight),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val density = LocalDensity.current
-        val segPx = with(density) { (maxWidth / DaysPerWeek.toFloat()).toPx() }
-        val barPx = with(density) { DayUnderlineWidth.toPx() }
-        val barX = remember { Animatable(0f) }
-        var positioned by remember { mutableStateOf(false) }
-        val activeIndex = (dayOfWeek - 1).coerceIn(0, DaysPerWeek - 1)
-
-        LaunchedEffect(activeIndex, segPx, barPx) {
-            val target = segPx * activeIndex + (segPx - barPx) / 2f
-            if (positioned) {
-                barX.animateTo(
-                    targetValue = target,
-                    animationSpec = tween(AppMotion.Expand, easing = FastOutSlowInEasing),
-                )
-            } else {
-                barX.snapTo(target)
-                positioned = true
-            }
-        }
-
-        // 底部留出下划线那一格再居中，字的底边和下划线之间才有呼吸；否则字贴着线。
+        FilterLabel("星期")
+        Spacer(Modifier.width(AppSpacing.Sm))
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = DayUnderlineGap),
+                .weight(1f)
+                .fillMaxHeight(),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
         ) {
-            repeat(DaysPerWeek) { index ->
-                val date = weekDates.getOrNull(index)
-                val selected = index == activeIndex
+            (1..DaysPerWeek).forEach { day ->
+                val selected = day == dayOfWeek
+                val fill by animateColorAsState(
+                    targetValue = if (selected) Accent else Color.Transparent,
+                    animationSpec = tween(AppMotion.Fade),
+                    label = "dayFill",
+                )
+                val ink by animateColorAsState(
+                    targetValue = if (selected) OnAccent else TextSecondary,
+                    animationSpec = tween(AppMotion.Fade),
+                    label = "dayInk",
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(AppSpacing.Sm))
-                        .clickable(
-                            interactionSource = null,
-                            indication = pressHighlight(RowPressed),
-                        ) { onPickDay(index + 1) },
+                        .clip(RoundedCornerShape(AppRadius.Chip))
+                        .background(fill)
+                        .noRippleClick { onPickDay(day) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = weekdayShortLabel(index + 1),
-                            fontSize = AppType.Micro,
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                            color = if (selected) TextPrimary else TextSecondary,
-                            maxLines = 1,
-                        )
-                        if (date != null) {
-                            Text(
-                                text = date.dayOfMonth.toString(),
-                                fontSize = AppType.RowTitle,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) TextPrimary else TextSecondary,
-                                maxLines = 1,
-                            )
-                        }
-                    }
+                    Text(
+                        text = weekdayShortLabel(day),
+                        fontSize = AppType.Body,
+                        fontWeight = FontWeight.Medium,
+                        color = ink,
+                        maxLines = 1,
+                    )
                 }
             }
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset { IntOffset(barX.value.roundToInt(), 0) }
-                .size(DayUnderlineWidth, DayUnderlineHeight)
-                .background(TextPrimary, AppRadius.Capsule),
-        )
     }
 }
 
@@ -467,12 +357,16 @@ private fun SectionRail(
     ) {
         FilterLabel("节次")
         Spacer(Modifier.width(AppSpacing.Sm))
+        // 连续段合并：相邻选中的节次无缝连成一个胶囊，只在整段两端留圆角，
+        // 中间不再出现两个圆角互相顶住的怪形状；单段选中就是一颗完整圆角胶囊。
+        // 不铺轨道底色（未选中透明），按压也不叠矩形高亮（会闪），只靠选中色平滑淡入反馈。
         Row(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(AppRadius.Chip)),
         ) {
-            blocks.forEach { block ->
+            blocks.forEachIndexed { index, block ->
                 val selected = block.first in selectedBlocks
                 val fill by animateColorAsState(
                     targetValue = if (selected) Accent else Color.Transparent,
@@ -484,22 +378,55 @@ private fun SectionRail(
                     animationSpec = tween(AppMotion.Fade),
                     label = "sectionInk",
                 )
+                // 取消选中后、颜色淡出期间仍按圆角胶囊保持外轮廓，不先收成直角：
+                // 只要还看得见（选中或还在淡出）且旁边没有紧接着的选中段，两端就保持圆角。
+                // 只有完全透明后才结束圆角；与仍选中段相邻的接缝保持直角以无缝合并。
+                val visible = selected || fill.alpha > 0f
+                val leftJoined = index > 0 && blocks[index - 1].first in selectedBlocks
+                val rightJoined = index < blocks.lastIndex && blocks[index + 1].first in selectedBlocks
+                val roundStart = visible && !leftJoined
+                val roundEnd = visible && !rightJoined
+                val corner = AppRadius.Chip
+                val cornerSpec = tween<Dp>(AppMotion.Fade)
+                val topStart by animateDpAsState(
+                    targetValue = if (roundStart) corner else 0.dp,
+                    animationSpec = cornerSpec,
+                    label = "sectionTopStart",
+                )
+                val bottomStart by animateDpAsState(
+                    targetValue = if (roundStart) corner else 0.dp,
+                    animationSpec = cornerSpec,
+                    label = "sectionBottomStart",
+                )
+                val topEnd by animateDpAsState(
+                    targetValue = if (roundEnd) corner else 0.dp,
+                    animationSpec = cornerSpec,
+                    label = "sectionTopEnd",
+                )
+                val bottomEnd by animateDpAsState(
+                    targetValue = if (roundEnd) corner else 0.dp,
+                    animationSpec = cornerSpec,
+                    label = "sectionBottomEnd",
+                )
+                val shape = RoundedCornerShape(
+                    topStart = topStart,
+                    bottomStart = bottomStart,
+                    topEnd = topEnd,
+                    bottomEnd = bottomEnd,
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(AppRadius.Chip))
+                        .clip(shape)
                         .background(fill)
-                        .clickable(
-                            interactionSource = null,
-                            indication = pressHighlight(RowPressed),
-                        ) { onToggleBlock(block.first) },
+                        .noRippleClick { onToggleBlock(block.first) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = blockLabel(block, lastPeriod),
                         fontSize = AppType.BodySmall,
-                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                        fontWeight = FontWeight.Medium,
                         color = ink,
                         maxLines = 1,
                     )
@@ -600,10 +527,7 @@ private fun CampusRail(
                                 .width(segmentWidth)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(AppRadius.Chip))
-                                .clickable(
-                                    interactionSource = null,
-                                    indication = pressHighlight(RowPressed),
-                                ) { onPick(campus.id) }
+                                .noRippleClick { onPick(campus.id) }
                                 .padding(horizontal = AppSpacing.Xs),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -665,19 +589,8 @@ private fun blockLabel(block: IntRange, lastPeriod: Int): String {
 
 private const val DaysPerWeek = 7
 
-private val WeekDayGap = 6.dp
-private val WeekNavigatorHeight = 36.dp
-private val WeekButtonHeight = 36.dp
-private val WeekStepButtonSize = 32.dp
-private val WeekStepIconSize = 17.dp
+private val PickerRowHeight = 32.dp
 private val SelectorIconSize = 13.dp
-
-private val WeekDayRailHeight = 48.dp
-private val DayUnderlineWidth = 18.dp
-private val DayUnderlineHeight = 2.dp
-
-/** 星期条底部为下划线让出的高度：字不与线相贴。 */
-private val DayUnderlineGap = 4.dp
 
 private val FilterLabelWidth = 28.dp
 private val SectionRailHeight = 36.dp

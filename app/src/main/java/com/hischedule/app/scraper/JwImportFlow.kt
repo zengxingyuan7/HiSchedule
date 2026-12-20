@@ -356,12 +356,27 @@ internal suspend fun resumeJwSession(
     account: String,
     onProgress: (String) -> Unit = {},
 ): Pair<JwNativeSession, JwNativeChannel>? {
-    // 本进程已经完整认证过这个人：直接复用活会话，不发任何请求。
+    // 本进程已经完整认证过这个人：通道缓存仍然有效、且就是这条时才直接复用活会话。
     // 不能拿 hasTicket()（CASTGC）判断——广海 CAS 不下发这个名字的票。
-    school.routes.firstOrNull { JwNativeSessions.authedUser(it) == account }?.let {
-        return JwNativeSessions.of(it) to it
+    //
+    // 缓存为空 = 网络刚切过（HiScheduleApp 的 NetworkCallback 已清）或还没探过：
+    // 这时不能凭 authedUser 继续走旧通道，先重新探一次；探到的还是同一条才复用，
+    // 不同就换到新通道（下面用它的票据续期），别让校园网→蜂窝后卡死在旧地址上。
+    var probedRoute: JwNativeChannel? = null
+    school.routes.firstOrNull { JwNativeSessions.authedUser(it) == account }?.let { authed ->
+        val cached = JwNativeRouter.cachedRoute(school.routes)
+        if (cached != null) {
+            if (cached.key == authed.key) return JwNativeSessions.of(authed) to authed
+        } else {
+            probedRoute = withContext(Dispatchers.IO) {
+                runCatching { JwNativeRouter.resolve(school.routes, JwNativeRouter.AUTO) }.getOrNull()
+            }
+            if (probedRoute?.key == authed.key) {
+                return JwNativeSessions.of(authed) to authed
+            }
+        }
     }
-    val route = withContext(Dispatchers.IO) {
+    val route = probedRoute ?: withContext(Dispatchers.IO) {
         runCatching { JwNativeRouter.resolve(school.routes, JwNativeRouter.AUTO) }.getOrNull()
     } ?: return null
     val s = JwNativeSessions.of(route)
@@ -390,14 +405,23 @@ internal suspend fun resumeJwSession(
                     JwNativeSessions.reset(route)
                     return null
                 }
-                if (attempt == 1) return null
+                if (attempt == 1) {
+                    // 票据还在、请求却失败：可能是网络切换后这条通道已经不可达。
+                    // 清掉自动判定缓存，下一次登录/导课会重新探测，而不是继续撞旧地址。
+                    JwNativeRouter.invalidate()
+                    return null
+                }
             }
 
             is JwNativeSession.LoginOutcome.NeedReauth -> {
                 if (attempt == 1) return null
             }
 
-            else -> return null
+            else -> {
+                // completeService 抛异常（连接超时 / TLS 失败等）：同样让下一次重新探测。
+                JwNativeRouter.invalidate()
+                return null
+            }
         }
     }
     return null

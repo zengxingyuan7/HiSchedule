@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 35
-        // 1.4.2 正式版：更新检测/更新日志改为 API + Atom 双源并行（代理/直连都不再误报失败）；
-        // 与 1.4.0 / 1.4.1 同签名，覆盖安装不丢数据。
-        versionName = "1.4.2"
+        versionCode = 36
+        // 1.5.0 测试版：今日页/空教室/成绩页改版、教务在线状态统一、Baseline Profile 等；
+        // 与 1.4.x 同签名，覆盖安装不丢数据。
+        versionName = "1.5.0-beta1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,6 +51,19 @@ android {
             // debug 也用正式签名：手机上装的多半是 release 包，默认的调试签名与之冲突，
             // 覆盖安装会 INSTALL_FAILED_UPDATE_INCOMPATIBLE，只能卸载重装（课表数据全丢）。
             // 统一签名后 `adb install -r` 可直接覆盖，验证改动不必反复导课表。
+            if (keystoreProps.isNotEmpty()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        /**
+         * Baseline Profile 采集用的构建类型：和 release 完全一致（含 R8），只多一个
+         * 「可被 shell 剖析」——profile 必须采自真实会发出去的产物，否则被裁掉的类
+         * 出现在 profile 里、真要用的类又没采到。由 `:baselineprofile` 模块驱动。
+         */
+        create("benchmark") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
             if (keystoreProps.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -99,6 +112,8 @@ dependencies {
     // 本地移植的 kyant0/backdrop（见 backdrop/ 模块），不再依赖 Maven 上的 2.0.1。
     implementation(project(":backdrop"))
     implementation(libs.kyant.shapes)
+    // 把 baseline-prof.txt 安装到系统（ART）里；没有它，profile 不会自动生效。
+    implementation(libs.androidx.profileinstaller)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation(libs.junit)
     // android.jar 里的 org.json 是 Stub，JVM 单测里会直接抛异常；引入真实实现供测试用。

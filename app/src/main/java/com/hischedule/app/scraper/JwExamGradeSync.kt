@@ -22,6 +22,14 @@ import java.time.LocalTime
 class JwSessionExpiredException(message: String) : IOException(message)
 
 /**
+ * 本机没存过教务账号（未登录），和「登录已过期」分开。
+ *
+ * 两者都走 [IOException] 的 catch 链，但不能混成一个类型：调用方据此把共享账号状态
+ * 分别落成「未登录」和「离线」，不能把没登录说成登录过期。
+ */
+class JwNotSignedInException(message: String) : IOException(message)
+
+/**
  * 考试安排 / 学生成绩：用**已经登录过的教务会话**直接调正方那两个查询接口。
  *
  * 接口、参数与解析口径都照搬参考实现（`GDOU-haida-schedule` 的 `gdouEndpoints.ts` /
@@ -64,43 +72,65 @@ object JwExamGradeSync {
         // 现在只有广东海洋大学登记了原生通道；别的学校这两页没有入口。
         val school = JwSchools.all.firstOrNull { it.routes.isNotEmpty() }
             ?: throw IOException("当前学校暂不支持考试 / 成绩查询")
-        val channel = JwNativeRouter.resolve(school.routes)
         val account = JwAccountStore.load(context)?.user.orEmpty()
-        if (account.isBlank()) throw JwSessionExpiredException("请先在「导入课表」登录")
+        if (account.isBlank()) throw JwNotSignedInException("请先在「导入课表」登录")
 
-        val session = JwNativeSessions.of(channel)
-        if (JwNativeSessions.authedUser(channel) == account && session.hasTicket()) {
-            return block(session)
+        // 本进程已经完整认证过这个人：直接复用活会话。
+        // 不能再用 hasTicket()（CASTGC）判断——广海 CAS 不下发这个名字的票，判断恒为 false，
+        // 会把刚登录的会话重新推去换票，撞上二次认证就被误判成「登录已过期」。
+        // 与 JwProfileSync.activeSession / JwImportFlow.resumeJwSession 同一口径。
+        school.routes.firstOrNull { JwNativeSessions.authedUser(it) == account }?.let { authed ->
+            return block(JwNativeSessions.of(authed))
         }
+
+        val channel = JwNativeRouter.resolve(school.routes)
+        val session = JwNativeSessions.of(channel)
         val saved = JwTicketStore.load(context, channel.casLoginUrl, account)
             ?: throw JwSessionExpiredException("登录已过期，请重新登录")
         session.importCookies(saved)
-        return when (val outcome = session.completeService()) {
-            is JwNativeSession.LoginOutcome.Ok -> {
-                JwNativeSessions.setAuthedUser(channel, account)
-                block(session)
+        // CAS 对「会话票据换 service 票据」偶尔第一次先弹二次认证页（顺带刷新指纹），
+        // 紧接着再换一次就 302 回教务，所以最多试两次，别一次放弃。
+        var lastOutcome: JwNativeSession.LoginOutcome? = null
+        for (attempt in 0 until 2) {
+            val outcome = try {
+                session.completeService()
+            } catch (e: Exception) {
+                throw IOException(e.message ?: "教务会话恢复失败", e)
             }
+            lastOutcome = outcome
+            when (outcome) {
+                is JwNativeSession.LoginOutcome.Ok -> {
+                    JwNativeSessions.setAuthedUser(channel, account)
+                    // 换票过程会刷新 Cookie，回写一份保持本地票据最新。
+                    JwTicketStore.save(context, channel.casLoginUrl, account, session.exportCookies())
+                    return block(session)
+                }
 
-            is JwNativeSession.LoginOutcome.NeedReauth ->
-                throw JwSessionExpiredException("请重新登录教务")
+                is JwNativeSession.LoginOutcome.NeedReauth,
+                is JwNativeSession.LoginOutcome.NeedCaptcha -> {
+                    // 第一次被弹二次认证页：再换一次；第二次仍要认证才是真的需要重登。
+                    if (attempt == 1) break
+                }
 
+                is JwNativeSession.LoginOutcome.Failed -> {
+                    // 票被服务端否掉就一起删干净：留着它再去拉登录页只会被 302 回首页。
+                    // 网络抖动 / HTTP 5xx 则把票留着，下次还能再试。
+                    if (outcome.ticketInvalid) {
+                        JwTicketStore.clear(context, channel.casLoginUrl, account)
+                        session.clearCookies()
+                        JwNativeSessions.reset(channel)
+                        // 只有票据被否才算「需要重新登录」；网络 / HTTP 错误留着票，不挂按钮。
+                        throw JwSessionExpiredException(outcome.message)
+                    }
+                    throw IOException(outcome.message)
+                }
+            }
+        }
+        throw when (lastOutcome) {
+            is JwNativeSession.LoginOutcome.NeedReauth,
             is JwNativeSession.LoginOutcome.NeedCaptcha ->
-                throw JwSessionExpiredException("请重新登录教务")
-
-            is JwNativeSession.LoginOutcome.Failed -> {
-                // 票被服务端否掉就一起删干净：留着它再去拉登录页只会被 302 回首页。
-                // 网络抖动 / HTTP 5xx 则把票留着，下次还能再试。
-                if (outcome.ticketInvalid) {
-                    JwTicketStore.clear(context, channel.casLoginUrl, account)
-                    session.clearCookies()
-                    JwNativeSessions.reset(channel)
-                }
-                // 只有票据被否才算「需要重新登录」；网络 / HTTP 错误留着票，不挂按钮。
-                if (outcome.ticketInvalid) {
-                    throw JwSessionExpiredException(outcome.message)
-                }
-                throw IOException(outcome.message)
-            }
+                JwSessionExpiredException("请重新登录教务")
+            else -> IOException("教务会话恢复失败")
         }
     }
 

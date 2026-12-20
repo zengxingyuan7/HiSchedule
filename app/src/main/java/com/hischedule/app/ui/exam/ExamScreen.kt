@@ -29,7 +29,9 @@ import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.ExamPhase
 import com.hischedule.app.domain.countdown
 import com.hischedule.app.domain.shortExamType
+import com.hischedule.app.ui.AccountStatus
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.FeatureBadge
 import com.hischedule.app.ui.components.LoginRequiredHint
 import com.hischedule.app.ui.components.PageTopBar
@@ -69,7 +71,9 @@ fun ExamScreen(
 ) {
     val exams by vm.exams.collectAsState()
     val syncing by vm.examsSyncing.collectAsState()
-    val sessionExpired by vm.accountOffline.collectAsState()
+    // 账号状态只读共享的唯一一份（在线 / 离线 / 未登录 / 核验中），本页不再自己猜。
+    val accountStatus by vm.accountStatus.collectAsState()
+    val sessionExpired = accountStatus == AccountStatus.Offline
     val context = LocalContext.current
     // 倒计时在一帧内算一次就够：这一页不是秒表，分钟级变化看得见的就是「还有几天」。
     val now = LocalDateTime.now()
@@ -88,6 +92,13 @@ fun ExamScreen(
     // 进页实际请求一次教务核验会话（20 秒内复用启动结果）：确认过期就画出来就挂过期条，
     // 不必等用户点刷新失败才知道；缓存照常显示。
     LaunchedEffect(Unit) { vm.syncAccountSession(context) }
+    // 已确认在线且缓存为空（首启刚登录 / 换学期）：自动补抓一次。
+    // 只在本进程试一次（见 [ScheduleViewModel.autoFetchExamsIfNeeded]），失败交给右上角刷新。
+    LaunchedEffect(accountStatus) {
+        if (accountStatus == AccountStatus.Online && exams.isEmpty()) {
+            vm.autoFetchExamsIfNeeded(context)
+        }
+    }
 
     ScrollPage(
         topBar = {
@@ -96,7 +107,9 @@ fun ExamScreen(
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "刷新考试安排",
-                actionIconEnabled = sessionExpired != true,
+                // 离线 / 未登录时点刷新也拿不到数据；核验中与在线都允许重试。
+                actionIconEnabled = accountStatus != AccountStatus.Offline &&
+                    accountStatus != AccountStatus.NotSignedIn,
                 actionIconRotating = syncing,
                 onActionIcon = { vm.refreshExams(context) },
             )
@@ -111,18 +124,34 @@ fun ExamScreen(
         val examState = when {
             exams.isNotEmpty() -> "content"
             syncing -> "loading"
+            accountStatus == AccountStatus.Unknown -> "checking"
             else -> "empty"
         }
         StateTransition(state = examState, label = "examState") { state ->
             when (state) {
                 "loading" -> HintSlot { CenteredHint("正在获取考试安排…") }
+                "checking" -> HintSlot { CenteredHint("正在确认登录状态…") }
                 "empty" -> HintSlot {
-                    // 缓存为空不等于「真没考试」：没登录 / 会话过期时说那句是谎报。
-                    LoginRequiredHint(
-                        icon = AppIcons.ClipboardCheck,
-                        verb = "查看考试安排",
-                        onLogin = onOpenLogin,
-                    )
+                    // 缓存为空不等于「真没考试」：没登录 / 会话过期时说那句是谎报；
+                    // 已确认在线还为空才是真的还没有考试。
+                    when (accountStatus) {
+                        AccountStatus.Online -> EmptyHint(
+                            icon = AppIcons.ClipboardCheck,
+                            text = "还没有考试安排",
+                        )
+                        AccountStatus.Offline -> LoginRequiredHint(
+                            icon = AppIcons.ClipboardCheck,
+                            verb = "查看考试安排",
+                            expired = true,
+                            onLogin = onOpenLogin,
+                        )
+                        else -> LoginRequiredHint(
+                            icon = AppIcons.ClipboardCheck,
+                            verb = "查看考试安排",
+                            expired = false,
+                            onLogin = onOpenLogin,
+                        )
+                    }
                 }
                 else -> {
                     // 仓库已按「学期从新到旧、同学期开考时间从早到晚」排好，这里只管分组：
@@ -132,7 +161,7 @@ fun ExamScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
                         // 缓存照常显示；会话失效时在顶部挂一行安静的「登录已过期，去登录」，
                         // 不发 Snackbar——那条一闪而过，用户点过刷新却没变化的困惑消不掉。
-                        if (sessionExpired == true) {
+                        if (sessionExpired) {
                             SessionExpiredBanner(verb = "更新考试安排", onLogin = onOpenLogin)
                         }
                         // 这一行只属于这页：成绩页是「绩点」，考试页是「几场」。

@@ -1,0 +1,421 @@
+package com.hischedule.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hischedule.app.ui.design.AppRadius
+import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTabular
+import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.theme.AppSurface
+import com.hischedule.app.ui.theme.CardDivider
+import com.hischedule.app.ui.theme.RowPressed
+import com.hischedule.app.ui.theme.TextPrimary
+import com.hischedule.app.ui.theme.TextSecondary
+
+/**
+ * 议程卡：**一张白卡收住「此刻 / 下一节」和今天剩下的条目**，读成一页日程纸，
+ * 而不是「一张彩色海报 + 几行游离文字」。
+ *
+ * 2026-12-19 今日页改版（方案 A「白卡日视图」）新增。卡内顺序固定：
+ * 焦点格（调用方自己画）→ [AgendaDivider] → 条目行 [AgendaRow] → 发丝线 → 条目行 …
+ * 卡片本身不带封面、不铺色、不投影：内容包括「此刻」都由调用方放进 [content]。
+ *
+ * 什么时候用：一页的主线是一串**按时间先后**的条目，且其中一件事要比其余更突出
+ * （今日页：正在上 / 下一节在最上，其余课在下面）。条目共用一个时间列、行间只用发丝线。
+ * 什么时候别用：
+ * - 设置类页面 → `SettingsCard` + `SettingsRow`（那套有图标、值、箭头、开关）；
+ * - 需要分组标题、可折叠的卡片 → 用 `SettingsCard` / `ExpandReveal`；
+ * - 只是「几张并列的卡片」→ 直接 `Column` + 每张自己的圆角，别硬塞进一张卡。
+ *
+ * 圆角取 [AppRadius.Card]（20dp）、底色 [AppSurface]，与设置卡同一层语言；卡外的左右
+ * 留白由调用方给（页面自己传 [AppSpacing.Lg]，卡片不替页面决定页边距）。
+ */
+@Composable
+fun AgendaCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(AppRadius.Card))
+            .background(AppSurface),
+        content = content,
+    )
+}
+
+/**
+ * 议程卡内的发丝线：一条 1dp 的 [CardDivider]，左端从卡片内缩进 16dp 起。
+ *
+ * 为什么不是 `Divider`：卡内这条线是「同一张纸上的一行提示」，全局分割线在白卡上会切成口子；
+ * 为什么左缩进：iOS 分组列表就是让线跟内容起始对齐，条目之间的缝不会一路顶到卡片边缘。
+ */
+@Composable
+fun AgendaDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(start = AgendaContentInset)
+            .height(AppSpacing.Hairline)
+            .background(CardDivider),
+    )
+}
+
+/**
+ * 议程卡的「状态格」：一颗小圆点 + 状态字，下面一个大数字 / 时刻 + 单位，再下面标题与说明。
+ *
+ * 今日页三处共用这一格（2026-12-19 方案 A）：
+ * - **有课**：`进行中` / `下一节` + `10:15` + `– 11:50`（大数字=开始，单位=结束），带 3dp 进度；
+ * - **还没开学**：`12` + `天后开学`，没有进度；
+ * - **学期已结束**：`20` + `周`，没有进度。
+ * 三张卡因此等高（[agendaStatusCellHeight]），「有课 ↔ 没课 ↔ 假期」切换时页面不跳。
+ *
+ * 层次只用墨色与字号：圆点 + 状态字用 [accent] 上色（课程 `tone.ink` / 考试 `WarningInk` /
+ * 假期传 `TextSecondary` 保持中性）；大数字 [value] 墨色，单位 [unit] 17sp 次级灰同基线；
+ * 课名 / 标题 22sp 墨色；副行 12sp 次级灰。
+ *
+ * 什么时候用：一张议程卡最上面那一格，且这一页只有一件事值得放大。
+ * 什么时候别用：并列的多组数字 → `HeroMetricCard`；设置类信息 → `SettingsRow`。
+ * 只有一处例外要染底：考试日传 `background = WarningBg`，让白卡里有一格暖色。
+ *
+ * @param value 大数字 / 时刻（44sp，[AppType.Metric]）。
+ * @param unit 紧跟其后的单位或结束时刻（17sp 次级灰，同基线）。课程传 `– 11:50`，假期传 `天后开学`；
+ *   不适用就传 null。
+ * @param trailing 右上角一行小字（倒计时 / 日期），没有就传 null。
+ * @param progress 0..1 才画 3dp 进度条；其余状态传 null，槽位仍占住，卡片高度不变。
+ * @param onClick 非空时整格可点（考试日去考试页）。
+ */
+@Composable
+fun AgendaStatusCell(
+    accent: Color,
+    status: String,
+    value: String,
+    unit: String?,
+    title: String,
+    meta: String,
+    modifier: Modifier = Modifier,
+    trailing: String? = null,
+    progress: Float? = null,
+    background: Color = AppSurface,
+    onClick: (() -> Unit)? = null,
+) {
+    val density = LocalDensity.current
+    val metaSlotHeight = with(density) { StatusMetaLineHeight.toDp() }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            // 先铺底色再挂点击：`pressHighlight` 画在底色之上，按下去才看得见那一层压暗。
+            .background(background)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = pressHighlight(RowPressed),
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(AppSpacing.Lg),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(StatusRowHeight),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(StatusDotSize).background(accent, CircleShape))
+            Spacer(Modifier.width(StatusDotGap))
+            Text(
+                text = status,
+                fontSize = AppType.BodySmall,
+                lineHeight = StatusLineHeight,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.weight(1f))
+            if (trailing != null) {
+                Text(
+                    text = trailing,
+                    style = AppTabular,
+                    fontSize = AppType.BodySmall,
+                    lineHeight = StatusLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        Spacer(Modifier.height(StatusTimeTopGap))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = value,
+                style = AppTabular,
+                fontSize = AppType.Metric,
+                lineHeight = MetricLineHeight,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = MetricTracking,
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.alignByBaseline(),
+            )
+            if (unit != null) {
+                Spacer(Modifier.width(StatusUnitGap))
+                Text(
+                    text = unit,
+                    style = AppTabular,
+                    fontSize = AppType.Title,
+                    lineHeight = StatusUnitLineHeight,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.alignByBaseline(),
+                )
+            }
+        }
+        Spacer(Modifier.height(StatusTitleTopGap))
+        // 标题只占一行：折两行会把格子撑高、状态一换就跳；太长用省略号。
+        Text(
+            text = title,
+            fontSize = AppType.Hero,
+            lineHeight = StatusTitleLineHeight,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(StatusMetaTopGap))
+        // meta 槽位常驻：没地点没老师也占住这一行，不能让「下一节」比「进行中」矮一截。
+        Box(
+            modifier = Modifier.fillMaxWidth().height(metaSlotHeight),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    fontSize = AppType.Footnote,
+                    lineHeight = StatusMetaLineHeight,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.height(StatusProgressTopGap))
+        // 进度槽位常驻：没有进度时只留空，不画空轨道，但高度不变。
+        Box(
+            modifier = Modifier.fillMaxWidth().height(StatusProgressHeight),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (progress != null) {
+                val p = progress.coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth().height(StatusProgressHeight).background(CardDivider, CircleShape)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(p)
+                            .height(StatusProgressHeight)
+                            .background(accent, CircleShape),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * [AgendaStatusCell] 的固定高度（默认字号 170dp）。
+ *
+ * 会随状态伸缩的槽位都已固定：标题单行、meta 槽位常驻、进度槽位常驻；槽位行高写死为 sp，
+ * 这里按当前 fontScale 换算求和，系统放大字号时整格一起变高。今日页空态卡也读它，
+ * 保证「有课 ↔ 今天没课」切换时两张卡等大。
+ */
+@Composable
+fun agendaStatusCellHeight(): Dp {
+    val density = LocalDensity.current
+    val time = with(density) { MetricLineHeight.toDp() }
+    val title = with(density) { StatusTitleLineHeight.toDp() }
+    val meta = with(density) { StatusMetaLineHeight.toDp() }
+    return AppSpacing.Lg * 2 + StatusRowHeight + StatusTimeTopGap + time + StatusTitleTopGap +
+        title + StatusMetaTopGap + meta + StatusProgressTopGap + StatusProgressHeight
+}
+
+// ── 状态格尺寸（只属于这一格，不要扩散到条目行） ──
+
+/** 大数字的行高与字距（44sp 下 `10:15` 收紧 1.9dp）。 */
+private val MetricLineHeight = 46.sp
+private val MetricTracking = (-1.9).sp
+
+/** 状态行 22dp；圆点 8dp，与状态字间距 7dp。 */
+private val StatusRowHeight = 22.dp
+private val StatusLineHeight = 16.sp
+private val StatusDotSize = 8.dp
+private val StatusDotGap = 7.dp
+
+/** 状态行 → 大数字 4dp；大数字 → 标题 2dp；标题 → meta 3dp；meta → 进度 14dp。 */
+private val StatusTimeTopGap = 4.dp
+private val StatusTitleTopGap = 2.dp
+private val StatusMetaTopGap = 3.dp
+private val StatusProgressTopGap = 14.dp
+
+/** 大数字与单位之间 7dp（`10:15 – 11:50`），单位行高 22sp。 */
+private val StatusUnitGap = 7.dp
+private val StatusUnitLineHeight = 22.sp
+
+/** 标题（22sp）行高 27sp；meta（12sp）行高 17sp。 */
+private val StatusTitleLineHeight = 27.sp
+private val StatusMetaLineHeight = 17.sp
+
+/** 进度条 3dp 圆头。 */
+private val StatusProgressHeight = 3.dp
+
+/**
+ * 议程卡里的一行（只读条目）：左起时间列 + 课程色条 + 课名 / 副行。
+ *
+ * 尺寸（2026-12-19 定，行高从旧版 80dp 收到 68dp，满课也能在一屏里看全）：
+ * - 行高 68dp，左右缩进 16dp，与卡内焦点格同一条竖线；
+ * - 时间列 50dp：开始时间 `15sp` SemiBold 等宽、结束时间 `12sp` 次级灰；
+ * - 色条 3dp × 30dp、1.5dp 圆角：小尺寸识别标记用课程的 `ink` 深色（见 `docs/UI_STYLE.md`
+ *   的课程色分工），不是 `header` 粉彩——窄条上粉彩几乎看不见；
+ * - 课名 `17sp` SemiBold 单行省略，副行 `12sp` 次级色单行省略。
+ *
+ * 什么时候用：`AgendaCard` 里的「其余条目」。什么时候别用：可配置的设置行 → `SettingsRow`；
+ * 需要图标 / 值 / 箭头 / 开关的行不在这里。
+ *
+ * @param start 开始时间（`HH:mm`）；没有就传 null，那一行只留结束时间。
+ * @param end 结束时间；没有就不画。
+ * @param barColor 行首色条颜色（课程取 `tone.ink`，考试取 `WarningInk`）。
+ * @param onClick 非空时整行可点（按下铺 `RowPressed`、不跑涟漪）。
+ */
+@Composable
+fun AgendaRow(
+    start: String?,
+    end: String?,
+    barColor: Color,
+    title: String,
+    meta: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(AgendaRowHeight)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = pressHighlight(RowPressed),
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = AgendaContentInset),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.width(AgendaTimeWidth)) {
+            if (start != null) {
+                Text(
+                    text = start,
+                    style = AppTabular,
+                    fontSize = AppType.RowTitle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (end != null) {
+                Text(
+                    text = end,
+                    style = AppTabular,
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        Spacer(Modifier.width(AgendaGap))
+        Box(
+            Modifier
+                .width(AgendaBarWidth)
+                .height(AgendaBarHeight)
+                .background(barColor, RoundedCornerShape(AgendaBarRadius)),
+        )
+        Spacer(Modifier.width(AgendaGap))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = AppType.Title,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(AgendaMetaTopGap))
+                Text(
+                    text = meta,
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 卡内左右缩进：与焦点格、页面左右留白同一条竖线（16dp）。 */
+private val AgendaContentInset = AppSpacing.Lg
+
+/** 一行 68dp：比旧版 80dp 紧一档，满课（6 节）也能一屏看全。 */
+private val AgendaRowHeight = 68.dp
+
+/** 时间列 50dp：`HH:mm` 在 15sp 下的实宽约 42dp，留出余量让每行课名起点对齐。 */
+private val AgendaTimeWidth = 50.dp
+
+/** 时间列 / 色条 / 正文之间的间距（13dp）。 */
+private val AgendaGap = 13.dp
+
+/** 行首课程色条：3dp 宽、30dp 高、1.5dp 圆角（课程色分工里的「小尺寸识别标记」）。 */
+private val AgendaBarWidth = 3.dp
+private val AgendaBarHeight = 30.dp
+private val AgendaBarRadius = 1.5.dp
+
+/** 课名与副行之间的间距（1dp，两行本来就贴得近）。 */
+private val AgendaMetaTopGap = 1.dp

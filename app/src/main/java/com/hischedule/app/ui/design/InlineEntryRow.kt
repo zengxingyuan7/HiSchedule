@@ -15,6 +15,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -39,10 +40,14 @@ data class InlineEntry(
  * `GlassDock`，上下两条「三条」互相打架（2026-12-19 用户反馈「太乱」）。
  *
  * 存在感靠两处，不靠壳：
- * - 图标 18dp + 文字 13sp SemiBold 主文字色（不是 12sp 次级灰的小字，和页眉元信息分得开）；
+ * - 图标 18dp + 文字 13sp SemiBold（不是 12sp 次级灰的小字，和页眉元信息分得开）；
  * - 每个入口是 44dp 高的整块触控区（`pressHighlight` 按下反馈，不跑涟漪）。
  *
- * 排布：条目之间 14dp 间距，最右一条贴内容右缘——和日期、下面色块的右缘在同一条竖线上。
+ * 颜色：默认 [TextPrimary]（入口与标题同墨色）。传 [tint] 可整体换色——今日页 2026-12-19
+ * 方案 A 起传 `Accent`，按 iOS 导航栏按钮的做法让「控件看得出来是控件」；**别拿它按入口
+ * 分色相**（三个入口是同级并列，不是三件不同性质的事）。
+ *
+ * 排布：条目之间 14dp 间距，最右一条贴内容右缘——和日期、议程卡的右缘在同一条竖线上。
  * 调用方放在 `Row` 右端（`End` 或 `SpaceBetween`）即可右对齐。
  *
  * 什么时候用：页头 / 区块头同一行里并列 2–4 个同级「跳去另一页」的入口（今日页「空教室 / 考试 / 成绩」）。
@@ -51,13 +56,14 @@ data class InlineEntry(
  * - 页面内切换视图 / 有选中态 → 这条没有任何选中态，不能当 segmented control / tab；
  * - 全局主导航 → 底栏 `GlassDock`。
  *
- * 图标来自全 App 唯一的 `AppIcons`，18dp 裸描边图标（主文字色，不套底框、不按入口分色相）。
+ * 图标来自全 App 唯一的 `AppIcons`，18dp 裸描边图标（不套底框、不按入口分色相）。
  * 不另写 contentDescription：图标对读屏忽略，避免和文字念两遍。
  */
 @Composable
 fun InlineEntryRow(
     entries: List<InlineEntry>,
     modifier: Modifier = Modifier,
+    tint: Color = TextPrimary,
 ) {
     if (entries.isEmpty()) return
     Row(
@@ -67,14 +73,14 @@ fun InlineEntryRow(
     ) {
         entries.forEach { entry ->
             key(entry.label) {
-                InlineEntryItem(entry)
+                InlineEntryItem(entry = entry, tint = tint)
             }
         }
     }
 }
 
 @Composable
-private fun InlineEntryItem(entry: InlineEntry) {
+private fun InlineEntryItem(entry: InlineEntry, tint: Color) {
     Row(
         modifier = Modifier
             .height(InlineEntryHeight)
@@ -90,7 +96,7 @@ private fun InlineEntryItem(entry: InlineEntry) {
         Icon(
             imageVector = entry.icon,
             contentDescription = null,
-            tint = TextPrimary,
+            tint = tint,
             modifier = Modifier.size(InlineEntryIconSize),
         )
         Spacer(Modifier.width(InlineEntryIconGap))
@@ -98,7 +104,7 @@ private fun InlineEntryItem(entry: InlineEntry) {
             text = entry.label,
             fontSize = AppType.BodySmall,
             fontWeight = FontWeight.SemiBold,
-            color = TextPrimary,
+            color = tint,
             maxLines = 1,
             softWrap = false,
         )

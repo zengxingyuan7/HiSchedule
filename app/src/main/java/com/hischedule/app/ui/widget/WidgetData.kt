@@ -8,6 +8,7 @@ import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.activeSemesterFor
+import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.shortLocation
 import com.hischedule.app.ui.theme.assignCourseColorIndexes
 import kotlinx.coroutines.Dispatchers
@@ -85,9 +86,15 @@ internal suspend fun loadWidgetState(
         val repo = ScheduleRepository.get(context)
         val settings = repo.userSettings.first()
         val semesters = repo.semesters.first()
-        // 和今日页同一口径：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
-        // 挂件不该显示一张早就结束的课表。
-        val semester = semesters.activeSemesterFor(settings.selectedSemesterId, today)
+        // 和今日页同一口径：先取「今天正在上的那张」，取不到再退回用户选中的那张。
+        //
+        // 不能只认 activeSemesterFor：`covers()` 在 startDate == null 时恒 false，
+        // 而导课没拿到校历、或手动建的表没设开学日时 startDate 正是 null。今日页靠
+        // `activeSemester ?: selectedSemester` 照常显示课程，挂件若只认 active，
+        // 会一直显示「还没有选择课表」。假期时退回选中那张后由 buildState 给出
+        // 「学期已结束 / 还没开始」，而不是误报成没选课表。
+        val selected = semesters.firstOrNull { it.id == settings.selectedSemesterId }
+        val semester = semesters.activeSemesterFor(settings.selectedSemesterId, today) ?: selected
             ?: return@runCatching WidgetState(
                 header = dateLabel(today),
                 countLabel = "",
@@ -108,6 +115,28 @@ internal suspend fun loadWidgetState(
     }
 }
 
+/** 挂件对「这一天在学期里的位置」的判断；开学日未知时无法判断。 */
+internal enum class WidgetTermState { UNKNOWN, BEFORE, DURING, AFTER }
+
+/**
+ * 与今日页 `todayCourses` 同一口径：
+ * - `startDate == null` → [WidgetTermState.UNKNOWN]，不按周过滤（宁可多显示，不让课消失）；
+ * - 已知开学日 → 用 `currentTeachingWeek` 判在学期内 / 开学前 / 学期后。
+ *
+ * 不能只看 `currentTeachingWeek == null`：它对「开学前」和「学期结束后」都返回 null，
+ * 挂件会把这两种情况误当成「没有开学日」，继续列出当天所有课。
+ */
+internal fun Semester?.termStateOn(date: LocalDate): WidgetTermState {
+    if (this == null) return WidgetTermState.UNKNOWN
+    val start = startDate ?: return WidgetTermState.UNKNOWN
+    if (currentTeachingWeek(this, date) != null) return WidgetTermState.DURING
+    return if (date.isBefore(semesterWeekOneMonday(start))) {
+        WidgetTermState.BEFORE
+    } else {
+        WidgetTermState.AFTER
+    }
+}
+
 /**
  * 纯计算：某学期的全部课程 → 今天还没上完的那几块。
  *
@@ -123,13 +152,20 @@ internal fun buildState(
     toneCount: Int = 12,
 ): WidgetState {
     val today = now.toLocalDate()
+    val term = semester.termStateOn(today)
     val week = currentTeachingWeek(semester, today)
     val header = if (week != null) "${dateLabel(today)} · 第${week}周" else dateLabel(today)
 
     // 库里一门课是多行（每个上课时段一行）：今天要上的，是「星期对得上、这一周也上」的那些行。
-    val todays = courses.filter { course ->
-        course.dayOfWeek == today.dayOfWeek.value &&
-            (week == null || week in WeekExpression.parse(course.weeksExpr, semester.totalWeeks))
+    // 学期前 / 学期后一律没有课（`week == null` 只表示「算不出周次」，不能绕过周过滤）；
+    // 只有 startDate 未知（UNKNOWN）时才不做周过滤，和今日页一致。
+    val todays = if (term == WidgetTermState.BEFORE || term == WidgetTermState.AFTER) {
+        emptyList()
+    } else {
+        courses.filter { course ->
+            course.dayOfWeek == today.dayOfWeek.value &&
+                (week == null || week in WeekExpression.parse(course.weeksExpr, semester.totalWeeks))
+        }
     }
     // 同一门课排了两段（1-2 节与 3-4 节分开存）就显示成两块：合并要先判断「是否连续」，
     // 很容易把同名但不同段的课并掉。桌面上一块一块反而更好扫。
@@ -163,8 +199,12 @@ internal fun buildState(
         slots = slots,
         // 今天本来就一节课都没有时说「都上完了」，会让人以为弄错了。
         // 只有正在上的那节、没有后续课时不算空：正文有主块，不该说「都上完了」。
+        // 学期前 / 学期后 / 空课表分别给一句准确的话，不能一律「今天没有课」。
         emptyText = when {
             ongoing != null || slots.isNotEmpty() -> null
+            term == WidgetTermState.BEFORE -> "学期还没开始"
+            term == WidgetTermState.AFTER -> "学期已结束"
+            courses.isEmpty() -> "这张课表还没有课程"
             todays.isNotEmpty() -> "今天的课都上完了"
             else -> "今天没有课"
         },

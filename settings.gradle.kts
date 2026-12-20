@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "HiSchedule"
 include(":app")
 include(":backdrop")
+include(":baselineprofile")

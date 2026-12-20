@@ -1,0 +1,8 @@
+com.hischedule.baselineprofile-pngs-0 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\generated\res\pngs\debug
+com.hischedule.baselineprofile-updated_navigation_xml-1 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\generated\updated_navigation_xml\debug
+com.hischedule.baselineprofile-packageDebugResources-2 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\intermediates\incremental\debug\packageDebugResources\merged.dir
+com.hischedule.baselineprofile-packageDebugResources-3 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\intermediates\incremental\debug\packageDebugResources\stripped.dir
+com.hischedule.baselineprofile-debug-4 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\build\intermediates\merged_res\debug\mergeDebugResources
+com.hischedule.baselineprofile-debug-5 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\src\debug\res
+com.hischedule.baselineprofile-main-6 C:\Users\user\StudioProjects\HiSchedule\baselineprofile\src\main\res
+gradleHome-0 C:\Users\user\.gradle
