@@ -10,6 +10,7 @@
 #   SYNC_ALL           true / false
 #   GITEE_OWNER        默认 zengxingyuan7
 #   GITEE_REPO         默认 HiSchedule
+#   UPLOAD_PARALLEL    附件并发上传数，默认 4
 
 set -euo pipefail
 
@@ -35,12 +36,12 @@ api_request() {
   local resp="$TMP_DIR/api-resp.json"
   local code
   if [[ -n "$payload" ]]; then
-    code="$(curl -sS -o "$resp" -w '%{http_code}' -X "$method" \
+    code="$(curl -sS --connect-timeout 15 --max-time 120 -o "$resp" -w '%{http_code}' -X "$method" \
       -H 'Content-Type: application/json; charset=utf-8' \
       -H 'Accept: application/json' \
       --data-binary "@$payload" "$url")"
   else
-    code="$(curl -sS -o "$resp" -w '%{http_code}' -X "$method" \
+    code="$(curl -sS --connect-timeout 15 --max-time 120 -o "$resp" -w '%{http_code}' -X "$method" \
       -H 'Accept: application/json' "$url")"
   fi
   if [[ "$code" -lt 200 || "$code" -ge 300 ]]; then
@@ -147,8 +148,9 @@ upload_asset_to_gitee() {
     api_request DELETE "${API}/releases/${release_id}/attach_files/${attach_id}?access_token=${GITEE_TOKEN}" >/dev/null
   fi
 
+  log "开始上传附件：${filename}（${size} 字节）"
   resp="$TMP_DIR/upload-resp.json"
-  code="$(curl -sS -o "$resp" -w '%{http_code}' -X POST \
+  code="$(curl -sS --connect-timeout 15 --max-time 1800 -o "$resp" -w '%{http_code}' -X POST \
     -H 'Accept: application/json' \
     -F "access_token=${GITEE_TOKEN}" \
     -F "file=@${file}" \
@@ -193,9 +195,18 @@ sync_one_release() {
       --dir "$asset_dir" \
       --pattern "$asset_name" \
       --clobber
-    upload_asset_to_gitee "$release_id" "${asset_dir}/${asset_name}"
+    printf '%s\0%s\0' "$release_id" "${asset_dir}/${asset_name}" >>"$UPLOAD_TASKS"
+    log "已下载 ${asset_name}，加入上传队列"
   done <<<"$asset_names"
 }
+
+if [[ "${1:-}" == "--upload-asset" ]]; then
+  upload_asset_to_gitee "$2" "$3"
+  exit 0
+fi
+
+UPLOAD_TASKS="$TMP_DIR/upload-tasks.bin"
+: >"$UPLOAD_TASKS"
 
 tags=()
 if [[ -n "${TARGET_TAG:-}" ]]; then
@@ -223,5 +234,10 @@ fi
 for tag in "${tags[@]}"; do
   sync_one_release "$tag"
 done
+
+if [[ -s "$UPLOAD_TASKS" ]]; then
+  log "开始上传附件（并发 ${UPLOAD_PARALLEL:-4}）"
+  xargs -0 -n 2 -P "${UPLOAD_PARALLEL:-4}" bash "$0" --upload-asset <"$UPLOAD_TASKS"
+fi
 
 log "全部完成：共同步 ${#tags[@]} 个 Release"
