@@ -105,7 +105,8 @@ object UpdateDownloadManager {
         val appContext = context.applicationContext
         synchronized(stateLock) {
             if (job?.isActive == true) return
-            val url = release.downloadUrl ?: run {
+            val urls = Updater.downloadCandidates(release)
+            if (urls.isEmpty()) {
                 // 没挂 APK 资产的 Release：退回网页让用户手动下。
                 openUrl(appContext, release.releasePageUrl)
                 return
@@ -125,22 +126,36 @@ object UpdateDownloadManager {
             // 后由 ApkInstaller 回调首次进度（0）再切 Downloading；连不上就直接落到 Failed。
             job = scope.launch {
                 try {
-                    val file = ApkInstaller.download(
-                        context = appContext,
-                        url = url,
-                        versionName = release.versionName,
-                        // 发布信息里带的摘要 / 大小：有就校验（GitHub 会给 sha256 摘要）。
-                        expectedSha256 = release.apkSha256,
-                        expectedSize = release.apkSize,
-                    ) { progress ->
-                        // 只认可当前任务：取消后可能还有一次迟到的进度回调，别把已经置回的
-                        // Idle 或紧接着开下的新任务覆盖掉。校验和写入在锁内一次完成。
-                        synchronized(stateLock) {
-                            if (seq == downloadSeq) {
-                                _state.value = State.Downloading(progress)
+                    // 依次尝试候选地址（优先 Gitee，失败回退 GitHub）。每次下载都从头写临时文件，
+                    // 前一个地址失败留下的半截文件由 [ApkInstaller.download] 开下时清掉。
+                    var downloaded: File? = null
+                    var lastFailure: Throwable? = null
+                    for (url in urls) {
+                        try {
+                            downloaded = ApkInstaller.download(
+                                context = appContext,
+                                url = url,
+                                versionName = release.versionName,
+                                // 发布信息里带的摘要 / 大小：有就校验（GitHub 会给 sha256 摘要）。
+                                expectedSha256 = release.apkSha256,
+                                expectedSize = release.apkSize,
+                            ) { progress ->
+                                // 只认可当前任务：取消后可能还有一次迟到的进度回调，别把已经置回的
+                                // Idle 或紧接着开下的新任务覆盖掉。校验和写入在锁内一次完成。
+                                synchronized(stateLock) {
+                                    if (seq == downloadSeq) {
+                                        _state.value = State.Downloading(progress)
+                                    }
+                                }
                             }
+                            break
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            lastFailure = e
                         }
                     }
+                    val file = downloaded ?: throw (lastFailure ?: IllegalStateException("下载失败"))
                     // 取消恰好发生在下完、验包阶段时，withContext 退出前不一定已经抛；再兜一层，
                     // 别让用户点了取消、界面却变成「点击安装」。
                     ensureActive()

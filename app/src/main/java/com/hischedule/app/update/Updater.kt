@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.hischedule.app.domain.UpdateChannel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -38,6 +39,11 @@ import kotlin.math.max
  *
  * 订阅源没有资产大小与摘要，APK 下载地址按发布约定拼（见 [apkDownloadUrl]）；
  * 下完仍做包名与签名校验，见 [ApkInstaller.verify]。
+ *
+ * 第三个源是 Gitee 镜像（国内用户直连 GitHub 困难时兜底）：Gitee 的 Releases 页面
+ * 在 `Accept: application/json` 下直接返回 JSON（带附件地址、更新说明与预发布标记），
+ * 解析失败再退回 Gitee OpenAPI。三个源同样并行请求、谁先成功用谁。
+ * APK 下载优先走 Gitee 附件地址，失败再回退 GitHub（见 [downloadCandidates]）。
  */
 object Updater {
 
@@ -46,9 +52,15 @@ object Updater {
     const val REPO_OWNER = "zengxingyuan7"
     const val REPO_NAME = "HiSchedule"
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
+    const val GITEE_OWNER = "zengxingyuan7"
+    const val GITEE_REPO = "HiSchedule"
+    const val GITEE_REPO_URL = "https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
     private const val RELEASES_API =
         "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=30"
     private const val RELEASES_ATOM = "https://github.com/$REPO_OWNER/$REPO_NAME/releases.atom"
+    private const val GITEE_RELEASES_PAGE = "$GITEE_REPO_URL/releases"
+    private const val GITEE_RELEASES_API =
+        "https://gitee.com/api/v5/repos/$GITEE_OWNER/$GITEE_REPO/releases?per_page=30"
 
     /** 网络请求的最大尝试次数（含首次）。 */
     private const val ATTEMPTS = 2
@@ -122,46 +134,54 @@ object Updater {
             lastError = outcome.exceptionOrNull()
             if (attempt < ATTEMPTS - 1) kotlinx.coroutines.delay(400)
         }
-        Log.w(TAG, "release list 请求失败（两个源都失败，已重试 $ATTEMPTS 次）", lastError)
+        Log.w(TAG, "release list 请求失败（所有源都失败，已重试 $ATTEMPTS 次）", lastError)
         FetchResult.Failed
     }
 
     /**
-     * 两个源并行赛跑，优先取第一个真正成功的结果。
+     * 三个源并行赛跑（GitHub API / GitHub Atom / Gitee），优先取第一个真正成功的结果。
      *
      * 注意 `select` 取的是「第一个完成」，不是「第一个成功」：API 源在代理下 403 秒回时，
-     * 完成的是 [FetchResult.Failed]（不是 `null`）；若直接把它当结果返回，Atom 源即使
-     * 能用也会被取消，双源并行等于没生效。所以只有 `Found` 可以立即返回；其它结果
-     * 必须再等另一个源，最后由 [combineFetchResults] 合并。
+     * 完成的是 [FetchResult.Failed]（不是 `null`）；若直接把它当结果返回，其它源即使
+     * 能用也会被取消，并行等于没生效。所以只有 `Found` 可以立即返回；其它结果
+     * 必须继续等剩下的源，最后由 [combineFetchResults] 合并。
      */
     private suspend fun requestLatestEither(channel: UpdateChannel): FetchResult {
-        val api = ioScope.async { runCatching { requestLatestApi(channel) }.getOrNull() }
-        val atom = ioScope.async { runCatching { requestLatestAtom(channel) }.getOrNull() }
-        return try {
-            val first = select<FetchResult?> {
-                api.onAwait { it }
-                atom.onAwait { it }
+        val jobs = listOf(
+            ioScope.async { runCatching { requestLatestApi(channel) }.getOrNull() },
+            ioScope.async { runCatching { requestLatestAtom(channel) }.getOrNull() },
+            ioScope.async { runCatching { requestLatestGitee(channel) }.getOrNull() },
+        )
+        try {
+            val pending = jobs.toMutableList()
+            val results = mutableListOf<FetchResult?>()
+            while (pending.isNotEmpty()) {
+                val done = select<Deferred<FetchResult?>> {
+                    pending.forEach { job -> job.onAwait { job } }
+                }
+                pending.remove(done)
+                val result = done.await()
+                if (result is FetchResult.Found) return result
+                results += result
             }
-            if (first is FetchResult.Found) return first
-            // 先完成的是失败 / 无发布：继续等另一个源。它可能已经完成，await 会立即返回。
-            val second = if (api.isCompleted) atom.await() else api.await()
-            combineFetchResults(first, second)
+            return combineFetchResults(results)
         } finally {
-            api.cancel()
-            atom.cancel()
+            jobs.forEach { it.cancel() }
         }
     }
 
     /**
-     * 合并两个源的结论（纯函数，方便单测）：
-     * 任一源拿到发布就用它；两边都没有发布才 `NoRelease`；其余（失败 / 异常）算 `Failed`。
-     * 只有两个源都失败才会让用户看到「检查失败」。
+     * 合并多个源的结论（纯函数，方便单测）：
+     * 任一源拿到发布就用它；所有源都没有发布才 `NoRelease`；其余（失败 / 异常）算 `Failed`。
+     * 只有所有源都失败才会让用户看到「检查失败」。
      */
-    internal fun combineFetchResults(first: FetchResult?, second: FetchResult?): FetchResult = when {
-        first is FetchResult.Found -> first
-        second is FetchResult.Found -> second
-        first == FetchResult.NoRelease || second == FetchResult.NoRelease -> FetchResult.NoRelease
-        else -> FetchResult.Failed
+    internal fun combineFetchResults(first: FetchResult?, second: FetchResult?): FetchResult =
+        combineFetchResults(listOf(first, second))
+
+    internal fun combineFetchResults(results: List<FetchResult?>): FetchResult {
+        results.firstOrNull { it is FetchResult.Found }?.let { return it }
+        if (results.any { it == FetchResult.NoRelease }) return FetchResult.NoRelease
+        return FetchResult.Failed
     }
 
     /** API 源：HTTP 非 200 记为失败，列表里没有该通道的发布记为空。 */
@@ -259,6 +279,133 @@ object Updater {
         }
     }
 
+    /** Gitee 镜像源：HTTP 非 200 / 解析失败记为失败，该通道没有发布记为空。 */
+    private fun requestLatestGitee(channel: UpdateChannel): FetchResult {
+        val releases = fetchGiteeReleases() ?: return FetchResult.Failed
+        val release = pickLatest(releases, channel)
+        return if (release != null) {
+            FetchResult.Found(release)
+        } else {
+            Log.w(TAG, "Gitee releases 里没有 ${channel.name} 通道的发布")
+            FetchResult.NoRelease
+        }
+    }
+
+    /**
+     * Gitee Releases 列表：先请求 releases 页面（`Accept: application/json` 时服务端直接返回
+     * JSON，含附件地址且不走 OpenAPI 匿名限额），解析失败或非 200 再退回 OpenAPI。
+     */
+    private fun fetchGiteeReleases(): List<ReleaseInfo>? =
+        fetchGiteeReleasesPage() ?: fetchGiteeReleasesApi()
+
+    private fun fetchGiteeReleasesPage(): List<ReleaseInfo>? {
+        val conn = URL(GITEE_RELEASES_PAGE).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "HiSchedule-App")
+            if (conn.responseCode != 200) {
+                Log.w(TAG, "gitee releases page HTTP ${conn.responseCode}")
+                return null
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            return parseGiteeReleasesPage(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    internal fun parseGiteeReleasesPage(body: String): List<ReleaseInfo>? {
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val array = root.optJSONArray("releases") ?: return null
+        return buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                parseGiteePageRelease(obj)?.let(::add)
+            }
+        }
+    }
+
+    private fun parseGiteePageRelease(json: JSONObject): ReleaseInfo? {
+        val tagObj = json.optJSONObject("tag") ?: return null
+        val rawTag = tagObj.optString("name").trim()
+        if (rawTag.isEmpty()) return null
+        val version = rawTag.removePrefix("v")
+        val rel = json.optJSONObject("release") ?: return null
+
+        var apkUrl: String? = null
+        val attaches = rel.optJSONArray("attach_files")
+        if (attaches != null) {
+            for (i in 0 until attaches.length()) {
+                val file = attaches.optJSONObject(i) ?: continue
+                if (!file.optString("name").endsWith(".apk")) continue
+                val raw = file.optString("cli_download_url")
+                    .ifBlank { file.optString("download_url") }
+                    .ifBlank { giteeApkDownloadUrl(version) }
+                apkUrl = if (raw.startsWith("http")) raw else "https://gitee.com$raw"
+                break
+            }
+        }
+        val pagePath = rel.optString("path")
+        val pageUrl = when {
+            pagePath.startsWith("http") -> pagePath
+            pagePath.isNotEmpty() -> "https://gitee.com$pagePath"
+            else -> "$GITEE_REPO_URL/releases/tag/$rawTag"
+        }
+        return ReleaseInfo(
+            tagName = version,
+            versionName = version,
+            notes = stripVersionHeading(rel.optString("description").trim(), version),
+            // 附件还没同步完的发行版也给出约定地址：下载时若 404 会自动回退 GitHub。
+            downloadUrl = apkUrl ?: giteeApkDownloadUrl(version),
+            releasePageUrl = pageUrl,
+            publishedAt = rel.optString("created_at"),
+            preRelease = rel.optBoolean("is_prerelease"),
+        )
+    }
+
+    private fun fetchGiteeReleasesApi(): List<ReleaseInfo>? {
+        val conn = URL(GITEE_RELEASES_API).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "HiSchedule-App")
+            if (conn.responseCode != 200) {
+                Log.w(TAG, "gitee releases API HTTP ${conn.responseCode}")
+                return null
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            return parseGiteeApiReleases(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    internal fun parseGiteeApiReleases(body: String): List<ReleaseInfo>? {
+        val array = runCatching { JSONArray(body) }.getOrNull() ?: return null
+        return buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val rawTag = obj.optString("tag_name").trim()
+                if (rawTag.isEmpty()) continue
+                val version = rawTag.removePrefix("v")
+                add(
+                    ReleaseInfo(
+                        tagName = version,
+                        versionName = version,
+                        notes = stripVersionHeading(obj.optString("body").trim(), version),
+                        downloadUrl = giteeApkDownloadUrl(version),
+                        releasePageUrl = "$GITEE_REPO_URL/releases/tag/$rawTag",
+                        publishedAt = obj.optString("created_at"),
+                        preRelease = obj.optBoolean("prerelease"),
+                    ),
+                )
+            }
+        }
+    }
+
     /**
      * 拉取更新日志（订阅源按发布时间倒序，GitHub 每页最多给最近 10 条）。
      *
@@ -266,22 +413,29 @@ object Updater {
      * 用空列表兜底会让人以为项目从没发过版。**不按通道过滤**，因为日志是历史记录，
      * 正式版用户也该看见自己将来会升到的那版改了什么。
      *
-     * 两个源（API / Atom）并行请求，谁先成功用谁；这里不重试 —— 页面本身有「重试」
+     * 三个源（GitHub API / Atom / Gitee）并行请求，谁先成功用谁；这里不重试 —— 页面本身有「重试」
      * 按钮，再叠一层 400ms 的自动重试只会让点击到失败之间的等待变长。
      */
     suspend fun fetchReleases(): List<ReleaseInfo>? =
         withContext(Dispatchers.IO) {
-            val api = ioScope.async { runCatching { fetchReleasesApi() }.getOrNull() }
-            val atom = ioScope.async { runCatching { fetchReleasesAtom() }.getOrNull() }
+            val jobs = listOf(
+                ioScope.async { runCatching { fetchReleasesApi() }.getOrNull() },
+                ioScope.async { runCatching { fetchReleasesAtom() }.getOrNull() },
+                ioScope.async { runCatching { fetchGiteeReleases() }.getOrNull() },
+            )
             try {
-                val first = select<List<ReleaseInfo>?> {
-                    api.onAwait { it }
-                    atom.onAwait { it }
+                val pending = jobs.toMutableList()
+                while (pending.isNotEmpty()) {
+                    val done = select<Deferred<List<ReleaseInfo>?>> {
+                        pending.forEach { job -> job.onAwait { job } }
+                    }
+                    pending.remove(done)
+                    val list = done.await()
+                    if (list != null) return@withContext list
                 }
-                first ?: if (api.isCompleted) atom.await() else api.await()
+                null
             } finally {
-                api.cancel()
-                atom.cancel()
+                jobs.forEach { it.cancel() }
             }
         }
 
@@ -407,6 +561,22 @@ object Updater {
      */
     private fun apkDownloadUrl(version: String): String =
         "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/v$version/HiSchedule-v$version.apk"
+
+    private fun giteeApkDownloadUrl(version: String): String =
+        "$GITEE_REPO_URL/releases/download/v$version/HiSchedule-v$version.apk"
+
+    /**
+     * 下载候选地址：优先 Gitee 镜像（国内更快、无需访问 GitHub），失败再回退发布源地址与
+     * GitHub 约定地址。发布信息没有 APK 资产时返回空列表，调用方退回 Release 网页。
+     */
+    internal fun downloadCandidates(release: ReleaseInfo): List<String> {
+        val primary = release.downloadUrl ?: return emptyList()
+        return listOf(
+            giteeApkDownloadUrl(release.versionName),
+            primary,
+            apkDownloadUrl(release.versionName),
+        ).filter { it.isNotBlank() }.distinct()
+    }
 
     /**
      * GitHub 发布正文的 HTML → [ReleaseNotes] 认识的行格式：
