@@ -147,6 +147,9 @@ fun MineScreen(
 
     // 「我的」大标题已删（2026-12-18）：页顶由账号区自己当门面，不再需要标题跟着滚动淡出。
     val scrollState = rememberScrollState()
+    // 未登录（或本机已无账号）时没有可登出的对象，右上角不显示「登出」入口；
+    // 离线（会话过期）仍存有账号，保留登出按钮用于清掉本机账号。
+    val showLogout = accountStatus != AccountStatus.NotSignedIn && jwState?.account != null
     ScrollPage(
         scrollState = scrollState,
         contentPadding = PaddingValues(top = 24.dp, bottom = 112.dp),
@@ -156,38 +159,40 @@ fun MineScreen(
         // 让 ScrollPage 挂上录制层并下发玻璃采样源，圆钮材质和课表页那颗一致。
         topBarHeight = 0.dp,
         topBar = {
-            // 和课表页「+」那颗同一个位置：状态栏下 64dp 高的行、右缘 16dp、垂直居中。
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(64.dp)
-                    .padding(end = 16.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box {
-                    RoundIconButton(onClick = { moreMenuExpanded = true }) {
-                        Icon(
-                            imageVector = AppIcons.MoreVertical,
-                            contentDescription = "更多操作",
-                            modifier = Modifier.size(RoundButtonIconSize),
-                        )
-                    }
-                    if (moreMenuExpanded) {
-                        // 和课表页「+」那颗共用同一套玻璃弹出菜单：点扩散展开、拖动跟随、
-                        // 收起动画播完才执行动作。只有一项「登出」，点一下直接退。
-                        AnimatedPopupMenu(
-                            items = listOf(
-                                PopupMenuItem(
-                                    label = "登出",
-                                    icon = AppIcons.LogOut,
-                                    // 图标与文字同色（黑色墨色），不沿用菜单默认的次级灰。
-                                    iconTint = TextPrimary,
-                                ) { onLogout() },
-                            ),
-                            onDismiss = { moreMenuExpanded = false },
-                        )
+            if (showLogout) {
+                // 和课表页「+」那颗同一个位置：状态栏下 64dp 高的行、右缘 16dp、垂直居中。
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(64.dp)
+                        .padding(end = 16.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        RoundIconButton(onClick = { moreMenuExpanded = true }) {
+                            Icon(
+                                imageVector = AppIcons.MoreVertical,
+                                contentDescription = "更多操作",
+                                modifier = Modifier.size(RoundButtonIconSize),
+                            )
+                        }
+                        if (moreMenuExpanded) {
+                            // 和课表页「+」那颗共用同一套玻璃弹出菜单：点扩散展开、拖动跟随、
+                            // 收起动画播完才执行动作。只有一项「登出」，点一下直接退。
+                            AnimatedPopupMenu(
+                                items = listOf(
+                                    PopupMenuItem(
+                                        label = "登出",
+                                        icon = AppIcons.LogOut,
+                                        // 图标与文字同色（黑色墨色），不沿用菜单默认的次级灰。
+                                        iconTint = TextPrimary,
+                                    ) { onLogout() },
+                                ),
+                                onDismiss = { moreMenuExpanded = false },
+                            )
+                        }
                     }
                 }
             }

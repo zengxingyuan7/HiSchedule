@@ -24,6 +24,7 @@ import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,15 +103,17 @@ fun AboutScreen(
     // 版本号里的渠道后缀统一用英文（Alpha / Beta / RC），和 gradle 里的写法对齐。
     val versionLabel = remember(version) { displayVersion(version) }
 
-    // 手动检查更新的三态：检查中 / 已最新（行尾文字）/ 有更新（弹卡片）。
+    // 手动检查更新的状态：检查中 / 已最新（胶囊文字）/ 当前渠道暂无发布 / 有更新（弹卡片）。
     var checking by remember { mutableStateOf(false) }
-    // 上次检查确认没有新版：结果显示在「当前版本」那一行的行尾，不再弹 Toast ——
+    // 上次检查确认没有新版：结果显示在「检查更新」胶囊上，不再弹 Toast ——
     // 信息就落在刚才点的地方，比屏幕下方的飘条更容易对上。
     var upToDate by remember { mutableStateOf(false) }
+    // 请求成功但该渠道一条发布都没有：不能当成「已是最新版本」，两者含义不同。
+    var noRelease by remember { mutableStateOf(false) }
     var newRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
     // 后台下载更新包的全局状态：卡片关了也继续下，这里随时显示进度 / 安装入口。
     val downloadState by UpdateDownloadManager.state.collectAsState()
-    // 动作行里那颗胶囊的文案就是当前状态，五种取值在下面这一处算清。
+    // 动作行里那颗胶囊的文案就是当前状态，几种取值在下面这一处算清。
     val downloading = downloadState as? UpdateDownloadManager.State.Downloading
     val downloaded = downloadState is UpdateDownloadManager.State.Done
     val updateStatus = when {
@@ -118,29 +121,34 @@ fun AboutScreen(
         downloaded -> "点击安装"
         checking -> "检查中…"
         upToDate -> "已是最新版本"
+        noRelease -> "暂无可更新版本"
         else -> "检查更新"
+    }
+
+    // 换渠道后上一次的「已是最新 / 暂无版本」不再成立，恢复初始文案，等用户重新检查。
+    LaunchedEffect(settings.releaseChannel) {
+        upToDate = false
+        noRelease = false
     }
 
     fun onCheckUpdate() {
         if (checking) return
         checking = true
+        upToDate = false
+        noRelease = false
         scope.launch {
             val result = Updater.fetchLatestRelease(settings.releaseChannel)
             checking = false
             when (result) {
                 is Updater.FetchResult.Found ->
                     if (Updater.isNewer(result.release.versionName, version)) {
-                        upToDate = false
                         newRelease = result.release
                     } else {
-                        // 已经是最新：行尾换成「已是最新版本」即可，不再弹 Toast。
+                        // 已经是最新：胶囊换成「已是最新版本」即可，不再弹 Toast。
                         upToDate = true
                     }
                 // 选了正式版但仓库还没发过正式版：这是通道为空，不是网络挂了。
-                Updater.FetchResult.NoRelease -> {
-                    // 没有可下载的版本：行尾写「已是最新版本」就够，不再弹提示。
-                    upToDate = true
-                }
+                Updater.FetchResult.NoRelease -> noRelease = true
                 Updater.FetchResult.Failed ->
                     MessageCenter.post("检查失败，请检查网络")
             }
@@ -365,6 +373,7 @@ private val UpdateStatusVariants = listOf(
     "检查更新",
     "检查中…",
     "已是最新版本",
+    "暂无可更新版本",
     "下载中 100%",
     "点击安装",
 )
