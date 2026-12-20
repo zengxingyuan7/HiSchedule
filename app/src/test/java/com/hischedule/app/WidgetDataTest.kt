@@ -108,7 +108,7 @@ class WidgetDataTest {
             periodTimes = periodTimes,
             now = LocalDateTime.of(2026, 9, 9, 10, 0),
         )
-        assertEquals("今天的课都上完了", allDone.emptyText)
+        assertEquals("今天的课都上完啦", allDone.emptyText)
 
         val noCourseTable = buildState(
             semester = semester("2026-09-01"),

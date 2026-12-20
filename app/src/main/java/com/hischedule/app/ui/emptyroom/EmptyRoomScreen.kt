@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.EmptyRoom
 import com.hischedule.app.domain.currentTeachingWeek
+import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.ui.AccountStatus
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyHint
@@ -71,7 +72,11 @@ fun EmptyRoomScreen(
     onOpenLogin: () -> Unit,
 ) {
     val context = LocalContext.current
-    val semester by vm.selectedSemester.collectAsState()
+    val activeSemester by vm.activeSemester.collectAsState()
+    val selectedSemester by vm.selectedSemester.collectAsState()
+    // 空教室查的是「真实此刻 / 本周」：跟今天正在上的那张课表走（与今日页 / 挂件同一口径），
+    // 翻看旧课表时不该把周次和学期跟着换成旧的；今天不在任何学期内才退回选中的那张。
+    val semester = activeSemester ?: selectedSemester
     val state by vm.emptyRoomState.collectAsState()
     // 账号状态与考试 / 成绩 / 我的页共享同一份：离线 / 未登录直接进登录引导，不自动发查询去撞失败；
     // 确认在线后才开始查；核验中停在「正在准备查询…」。
@@ -85,6 +90,17 @@ fun EmptyRoomScreen(
 
     val today = LocalDate.now()
     val thisWeek = currentTeachingWeek(semester, today)
+    val semesterStart = semester?.startDate
+    // 放寒假 / 暑假或学期前后的假期：今天不在任何教学周里。这时没有「当前第几周」，
+    // 不能拿旧学期的第 1 周冒充当前周去查空教室，也不给换算出来的旧日期；直接停在假期态、不发查询。
+    // 开学日未知（startDate == null）不在此列：那种情况仍按手填周次查，日期留空。
+    val vacationHint: String? = if (semesterStart != null && thisWeek == null) {
+        val firstMonday = semesterWeekOneMonday(semesterStart)
+        if (today.isBefore(firstMonday)) "还没开学，开学后再来查空教室"
+        else "学期已结束，开学后再来查空教室"
+    } else {
+        null
+    }
 
     // 大节：两节一组，和课表里那块课占据的行数一致（作息是 12 节 → 1-2 … 11-12）。
     val lastPeriod = settings.periodTimes.size.coerceAtLeast(2)
@@ -105,6 +121,15 @@ fun EmptyRoomScreen(
     val defaultWeek = currentTeachingWeek(semester, defaultDate) ?: 1
     var week by remember(semester?.id) { mutableIntStateOf(defaultWeek) }
     var day by remember(semester?.id) { mutableIntStateOf(defaultDate.dayOfWeek.value) }
+    // 当前筛选的周次 + 星期对应的具体年月日：和课表页同一套周一起点换算，
+    // 让用户一眼确认查的是哪一天；开学日未知时给 null（不编日期）。
+    val queryDate: LocalDate? = remember(semester?.startDate, week, day) {
+        semester?.startDate?.let { start ->
+            semesterWeekOneMonday(start)
+                .plusWeeks((week - 1).toLong())
+                .plusDays((day - 1).toLong())
+        }
+    }
     var pickedBlocks by remember(semester?.id) { mutableStateOf(setOf(defaultBlock.first)) }
     // 校区默认值：优先湖光（主校区，绝大多数课在这边），没有就取教务给的第一项。
     // 上次进过这页时状态里已经有校区和楼栋，首帧直接取用：不然会先画一帧
@@ -156,9 +181,9 @@ fun EmptyRoomScreen(
     LaunchedEffect(Unit) { vm.syncAccountSession(context) }
 
     // 进页面先把校区清单读回来；楼栋按校区单独拉（切换校区就刷新）。
-    // 离线 / 未登录 / 还没判定完时不发自动请求：离线直接停在登录引导。
-    LaunchedEffect(semester?.id, sessionReady) {
-        if (semester != null && sessionReady) vm.loadEmptyRoomOptions(context)
+    // 离线 / 未登录 / 还没判定完 / 假期中时不发自动请求。
+    LaunchedEffect(semester?.id, sessionReady, vacationHint) {
+        if (vacationHint == null && semester != null && sessionReady) vm.loadEmptyRoomOptions(context)
     }
 
     // 校区默认值：优先湖光（主校区，绝大多数课在这边），没有就取教务给的第一项。
@@ -171,8 +196,8 @@ fun EmptyRoomScreen(
     }
 
     // 校区一变就读该校区真正有的楼栋（教务移动端切校区调的同一个接口）。
-    LaunchedEffect(campusId, sessionReady) {
-        if (!sessionReady) return@LaunchedEffect
+    LaunchedEffect(campusId, sessionReady, vacationHint) {
+        if (!sessionReady || vacationHint != null) return@LaunchedEffect
         val id = campusId ?: return@LaunchedEffect
         vm.loadEmptyRoomBuildings(context, id)
     }
@@ -198,10 +223,10 @@ fun EmptyRoomScreen(
     // 进页面第一次查询不等：上一回留在状态里的结果可能是别的条件的，晚 200ms 清
     // 掉会先挂在屏幕上闪一下。
     var firstQuery by remember { mutableStateOf(true) }
-    LaunchedEffect(week, day, sections, campusId, buildingId, semester?.id, reloadToken, sessionReady) {
+    LaunchedEffect(week, day, sections, campusId, buildingId, semester?.id, reloadToken, sessionReady, vacationHint) {
         val cid = campusId
         val bid = buildingId
-        if (sessionReady && semester?.id != null && cid != null && bid != null) {
+        if (vacationHint == null && sessionReady && semester?.id != null && cid != null && bid != null) {
             if (!firstQuery) delay(200)
             firstQuery = false
             vm.queryEmptyRooms(
@@ -257,9 +282,11 @@ fun EmptyRoomScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
-            EmptyRoomFilterBar(
+            if (vacationHint == null) {
+                EmptyRoomFilterBar(
                 week = week,
                 dayOfWeek = day,
+                date = queryDate,
                 blocks = blocks,
                 lastPeriod = lastPeriod,
                 selectedBlocks = pickedBlocks,
@@ -345,15 +372,18 @@ fun EmptyRoomScreen(
                     }
                 },
             )
+            }
 
             // 开学日没设置时周次是手填的：写在页面上，不假装知道现在是第几周。
-            if (thisWeek == null) {
+            if (semesterStart == null) {
                 PageNote("开学日未设置，周次请手动确认。")
             }
 
             // 这页有六七种提示态（等楼栋、等查询、没读到、没空教室）和结果列表：
             // 先把当前该显示哪一屏收敛成一个数据，再交给 StateTransition 统一淡入淡出。
             val pane: EmptyRoomPane = when {
+                // 放假期间没有当前教学周：不显示筛选也不发查询，直接说清现在不在学期内。
+                vacationHint != null -> EmptyRoomPane.Hint(vacationHint, asEmpty = true)
                 // 账号离线（与考试 / 成绩页共享）或从未登录：不等自动查询失败，直接给登录引导。
                 sessionBlocked -> EmptyRoomPane.LoginRequired
                 // 本地票据还没判定完：先停在加载态，别抢着发请求；网络不通没得出

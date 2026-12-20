@@ -86,16 +86,17 @@ fun MineScreen(
     onOpenAbout: () -> Unit = {},
     /** 进入「备份与恢复」子页（导出 / 恢复两个动作在里面）。 */
     onOpenBackup: () -> Unit = {},
-    /** 右上角「更多」菜单里的「登出」：清本机登录态并刷新账号区。 */
+    /** 右上角「更多」菜单（已登录时为「登出」）：「登出」清本机登录态并刷新账号区。 */
     onLogout: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
     // 这一页的课表信息跟着「当前课表」走：上面三行（课表管理、开学日期、教学周数）
     // 显示的就是用户选中的那张，改也改在那张上。
     val semester = vm.selectedSemester.collectAsState().value
-    val lastBackupAt = vm.lastBackupAt.collectAsState().value
     // 账号真实状态（全 App 唯一一份，与成绩 / 考试 / 空教室 / 学生账号页共享）。
     val accountStatus by vm.accountStatus.collectAsState()
+    // 核验时网络 / 服务端不可达：Unknown + 这个标记 = 现在连不上教务，不能显示「在线」。
+    val accountCheckUnreachable by vm.accountCheckUnreachable.collectAsState()
 
     // 教务账号状态：本机存没存账号、有没有未过期的登录票据（决定「在线 / 离线」）。
     // 每次回到本页（ON_RESUME）重读一次：从登录页登进来 / 清掉登录缓存后回来，
@@ -112,11 +113,15 @@ fun MineScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 scope.launch { jwState = JwAccountStateCache.refresh(context) }
+                // 回到前台重新核验一次：断网 / 恢复网络后「在线 / 离线」当次就能翻过来。
+                vm.syncAccountSession(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    // 进入「我的」也核验一次（切 tab 不触发 Activity 的 ON_RESUME）。
+    LaunchedEffect(Unit) { vm.syncAccountSession(context) }
     // 登录成功 / 退出登录 / 从学生账号页返回时重读首卡：姓名、在线状态当次就翻过来。
     // 首次组合（refreshSignal == 0）走 warm：缓存已由冷启动预热写好就直接用，不再解密一遍；
     // 预热还在路上时排队等同一次结果，不重复解密。
@@ -147,9 +152,12 @@ fun MineScreen(
 
     // 「我的」大标题已删（2026-12-18）：页顶由账号区自己当门面，不再需要标题跟着滚动淡出。
     val scrollState = rememberScrollState()
-    // 未登录（或本机已无账号）时没有可登出的对象，右上角不显示「登出」入口；
-    // 离线（会话过期）仍存有账号，保留登出按钮用于清掉本机账号。
+    // 右上角「更多」菜单：已登录（在线 / 离线且本机仍存有账号）里是「登出」；
+    // 未登录时也保留这颗按钮，菜单项换成「登录」，点一下去登录页。
+    // 只有核验中且账号缓存还没就绪的那一拍不显示，避免闪出错误的入口。
+    val showLogin = accountStatus == AccountStatus.NotSignedIn
     val showLogout = accountStatus != AccountStatus.NotSignedIn && jwState?.account != null
+    val showAccountMenu = showLogin || showLogout
     ScrollPage(
         scrollState = scrollState,
         contentPadding = PaddingValues(top = 24.dp, bottom = 112.dp),
@@ -159,7 +167,7 @@ fun MineScreen(
         // 让 ScrollPage 挂上录制层并下发玻璃采样源，圆钮材质和课表页那颗一致。
         topBarHeight = 0.dp,
         topBar = {
-            if (showLogout) {
+            if (showAccountMenu) {
                 // 和课表页「+」那颗同一个位置：状态栏下 64dp 高的行、右缘 16dp、垂直居中。
                 Row(
                     modifier = Modifier
@@ -180,15 +188,23 @@ fun MineScreen(
                         }
                         if (moreMenuExpanded) {
                             // 和课表页「+」那颗共用同一套玻璃弹出菜单：点扩散展开、拖动跟随、
-                            // 收起动画播完才执行动作。只有一项「登出」，点一下直接退。
+                            // 收起动画播完才执行动作。只有一项：未登录「登录」、已登录「登出」。
                             AnimatedPopupMenu(
                                 items = listOf(
-                                    PopupMenuItem(
-                                        label = "登出",
-                                        icon = AppIcons.LogOut,
-                                        // 图标与文字同色（黑色墨色），不沿用菜单默认的次级灰。
-                                        iconTint = TextPrimary,
-                                    ) { onLogout() },
+                                    if (showLogin) {
+                                        PopupMenuItem(
+                                            label = "登录",
+                                            icon = AppIcons.Login,
+                                            // 图标与文字同色（黑色墨色），不沿用菜单默认的次级灰。
+                                            iconTint = TextPrimary,
+                                        ) { onOpenLogin() }
+                                    } else {
+                                        PopupMenuItem(
+                                            label = "登出",
+                                            icon = AppIcons.LogOut,
+                                            iconTint = TextPrimary,
+                                        ) { onLogout() }
+                                    },
                                 ),
                                 onDismiss = { moreMenuExpanded = false },
                             )
@@ -199,8 +215,8 @@ fun MineScreen(
         },
     ) {
         // 居中账号区：头像 + 姓名 + 至多一行副行，整块可点。
-        // 副行三态：在线纯学号（不挂 @）；离线「离线 · 需重新登录」；**未登录不渲染**
-        // （2026-12-19 用户要求删掉「登录后可自动导入课表…」那行引导语小字）。
+        // 副行三态：在线「在线」；离线「离线 · 需重新登录」；未登录不渲染（只留头像 + 姓名）。
+        // 学号挪进学生账号页的「学籍信息」最后一行；头像上的在线绿点 / 离线灰点已删掉。
         // 点击去向：在线 → 学生账号页；离线 / 未登录 → 登录页（整块点就是动作，不另放按钮）。
         val accountState = jwState
         if (accountState == null) {
@@ -209,7 +225,6 @@ fun MineScreen(
                 title = "教务账号",
                 subtitle = "正在读取…",
                 givenName = null,
-                online = false,
                 signedIn = false,
                 onClick = {},
             )
@@ -217,13 +232,11 @@ fun MineScreen(
             val account = accountState.account
             val name = accountState.name
             val signedIn = account != null
-            // 以共享账号状态为准：在线 / 未登录直接定论，离线定论为离线；
-            // 只有核验中（Unknown）才用本机票据作为过渡显示，真实结果一到即覆盖。
-            val online = when (accountStatus) {
-                AccountStatus.Online -> true
-                AccountStatus.Offline, AccountStatus.NotSignedIn -> false
-                AccountStatus.Unknown -> accountState.online
-            }
+            // 严格以共享账号状态为准：只有真实请求教务成功过（Online）才写「在线」；
+            // 断网 / 教务不可达（Unknown + Unreachable）不再拿本机票据兜底成「在线」，
+            // 明确写成离线并说明是网络问题；核验中的短暂过渡写「正在确认…」。
+            val online = accountStatus == AccountStatus.Online
+            val unreachable = accountStatus == AccountStatus.Unknown && accountCheckUnreachable
             val title = when {
                 account == null -> "未登录"
                 name.isNotBlank() -> name
@@ -231,19 +244,28 @@ fun MineScreen(
             }
             val subtitle: String? = when {
                 account == null -> null // 未登录：删掉引导语小字，只留头像 + 姓名
-                !online -> "离线 · 需重新登录"
-                else -> account.user // 登录在线：保留学号，不挂 @（2026-12-19 用户要求）
+                accountStatus == AccountStatus.Offline ||
+                    accountStatus == AccountStatus.NotSignedIn -> "离线 · 需重新登录"
+                online -> "在线"
+                unreachable -> "离线 · 请检查网络"
+                else -> "正在确认…"
             }
             AccountHero(
                 title = title,
                 subtitle = subtitle,
                 // 离线提示要能被看见：正常态走次级灰，异常态走语义色。
-                subtitleTone = if (signedIn && !online) WarningInk else TextSecondary,
+                subtitleTone = if (signedIn && !online && subtitle != null) WarningInk else TextSecondary,
                 givenName = if (signedIn) givenNameOf(name) else null,
-                online = online,
                 signedIn = signedIn,
                 onClick = {
-                    if (signedIn && online) onOpenAccount() else onOpenLogin()
+                    // 会话明确过期才去登录；在线 / 核验中 / 断网时本机仍有账号可看学生账号页。
+                    if (signedIn && accountStatus != AccountStatus.Offline &&
+                        accountStatus != AccountStatus.NotSignedIn
+                    ) {
+                        onOpenAccount()
+                    } else {
+                        onOpenLogin()
+                    }
                 },
             )
         }
@@ -316,12 +338,11 @@ fun MineScreen(
         // （[BackupScreen]），子页里仍是「导出备份 / 从备份恢复」两行原样。
         // 不用弹出菜单：这两个动作会调起系统文件选择器，属于「换个地方做事」，
         // 不是就地切换一个值；在子页里各占一行、各带说明比塞进菜单清楚。
-        // 这里只报「上次导出是哪天」——它是这组唯一有时间属性的信息。
+        // 这一行不显示备份时间：子页里的「导出备份」行已经报日期。
         SettingsCard {
             SettingsNavRow(
                 icon = AppIcons.Archive,
                 title = "备份与恢复",
-                value = lastBackupAt?.let(::formatBackupDate),
                 onClick = onOpenBackup,
             )
         }

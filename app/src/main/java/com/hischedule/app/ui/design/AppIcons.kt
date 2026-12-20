@@ -270,13 +270,18 @@ object AppIcons {
         )
     }
 
-    /** 考试：写字板 + 勾（Lucide clipboard-check），读作「答卷 / 核对」，不是「编辑文档」。 */
-    val ClipboardCheck: ImageVector by lazy {
+    /**
+     * 考试：试卷 + 笔（Lucide file-pen-line）。
+     *
+     * 以前用 clipboard-check（写字板 + 勾）：勾是「已完成」语义，考试却是还没考的事，
+     * 也容易被读成待办清单；换成一页卷子 + 一支笔，直接指向「考试作答」。
+     */
+    val FilePenLine: ImageVector by lazy {
         strokeIcon(
-            "clipboardcheck (lucide:clipboard-check)",
-            "M9 2H15A1 1 0 0 1 16 3V5A1 1 0 0 1 15 6H9A1 1 0 0 1 8 5V3A1 1 0 0 1 9 2Z",
-            "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2",
-            "m9 14 2 2 4-4",
+            "filepenline (lucide:file-pen-line)",
+            "M12.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v9.5",
+            "M14 2v4a2 2 0 0 0 2 2h4",
+            "M13.378 15.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z",
         )
     }
 

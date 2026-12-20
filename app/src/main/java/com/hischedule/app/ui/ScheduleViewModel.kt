@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.util.Log
+import com.hischedule.app.data.RestoreRollback
+import com.hischedule.app.data.RollbackStore
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.BackupData
 import com.hischedule.app.domain.BackupJsonException
@@ -487,6 +489,23 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     private val _restoring = MutableStateFlow(false)
     val restoring: StateFlow<Boolean> = _restoring.asStateFlow()
 
+    /**
+     * 恢复前留下的本机快照；非 null 时「备份与恢复」页出现「撤销上次恢复」入口。
+     *
+     * 不设过期：快照只有三种去向——再次恢复时被新快照覆盖、撤销成功后删除、
+     * 恢复失败时还原回恢复前的旧快照。读盘在 IO，页面进入时调 [refreshRestoreRollback]。
+     */
+    private val _restoreRollback = MutableStateFlow<RestoreRollback?>(null)
+    val restoreRollback: StateFlow<RestoreRollback?> = _restoreRollback.asStateFlow()
+
+    /** 进「备份与恢复」页时读一次快照文件，决定是否显示撤销入口。 */
+    fun refreshRestoreRollback(context: Context) {
+        val app = context.applicationContext
+        viewModelScope.launch {
+            _restoreRollback.value = withContext(Dispatchers.IO) { RollbackStore.read(app) }
+        }
+    }
+
     /** 最近一次导出备份的日期（`2026-12-14`），「数据」卡右侧那行灰字。 */
     val lastBackupAt: StateFlow<String?> = repo.lastBackupAt
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -524,33 +543,82 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     /**
      * 确认恢复：整库覆盖 + 重排挂件。
      *
+     * 写库前先把本机现状留一份快照到私有目录，恢复成功后「备份与恢复」页可以撤销；
+     * 留档失败不阻塞恢复（用户已经确认过），只是这次撤销入口为空。
      * 恢复后挂件要按新库重画并重排边界闹钟，否则桌面还是恢复前那张课表的内容。
      */
     fun confirmRestore(context: Context) {
         val data = _pendingRestore.value ?: return
         if (_restoring.value) return
         _restoring.value = true
+        val app = context.applicationContext
         viewModelScope.launch {
+            val currentJson = withContext(Dispatchers.IO) {
+                runCatching { repo.exportBackup().second }.getOrNull()
+            }
+            val previousSnapshot = withContext(Dispatchers.IO) { RollbackStore.readText(app) }
+            val snapshotSaved = currentJson != null &&
+                withContext(Dispatchers.IO) { RollbackStore.save(app, currentJson) }
             runCatching { repo.restoreBackup(data) }
                 .onSuccess {
                     _pendingRestore.value = null
-                    // 内存里的「当前课表」也要跟着换：设置虽然已经写盘，但这一份是 StateFlow，
-                    // 不主动对齐就会停在恢复前那张（恢复出来的那张 id 可能完全不同）。
-                    val restored = data.settings.selectedSemesterId
-                        ?.takeIf { id -> data.semesters.any { it.id == id } }
-                    selectedSemesterId.value = restored
-                    // 挂件按新库重画+重排边界，否则桌面还是恢复前的课。
-                    // 成功不弹提示：整页数据当场换成恢复后的样子（2026-12-19 删轻提示）。
-                    runCatching { com.hischedule.app.ui.widget.WidgetRefresh.refresh(context.applicationContext) }
+                    applyRestoredData(context, data)
+                    if (!snapshotSaved) {
+                        // 这次没留住快照：旧快照也不对应当前恢复前的状态，留着会撤错。
+                        withContext(Dispatchers.IO) { RollbackStore.clear(app) }
+                    }
                 }
                 .onFailure { error ->
                     // 事务回滚过，本机数据保持恢复前的样子——提示要明确说出这一点，
                     // 否则用户会以为「恢复失败 = 数据被清空了」。
+                    // 刚才覆盖掉的旧快照一并放回去，上一次恢复的撤销入口不丢。
+                    if (snapshotSaved) {
+                        withContext(Dispatchers.IO) { RollbackStore.restoreText(app, previousSnapshot) }
+                    }
                     Log.w("HiSchedule", "restore backup failed", error)
                     MessageCenter.post("恢复失败，本机数据没有被改动")
                 }
+            _restoreRollback.value = withContext(Dispatchers.IO) { RollbackStore.read(app) }
             _restoring.value = false
         }
+    }
+
+    /**
+     * 撤销上次恢复：把恢复前留下的快照写回，成功后删掉快照（只能撤一步）。
+     *
+     * 与 [confirmRestore] 共用同一套写库与收尾；失败时事务回滚，本机数据不变、
+     * 快照保留，用户还能再试。
+     */
+    fun undoLastRestore(context: Context) {
+        val rollback = _restoreRollback.value ?: return
+        if (_restoring.value) return
+        _restoring.value = true
+        val app = context.applicationContext
+        viewModelScope.launch {
+            runCatching { repo.restoreBackup(rollback.data) }
+                .onSuccess {
+                    applyRestoredData(context, rollback.data)
+                    withContext(Dispatchers.IO) { RollbackStore.clear(app) }
+                    _restoreRollback.value = null
+                }
+                .onFailure { error ->
+                    Log.w("HiSchedule", "undo restore failed", error)
+                    MessageCenter.post("撤销失败，本机数据没有被改动")
+                }
+            _restoring.value = false
+        }
+    }
+
+    /** 恢复 / 撤销恢复共用的收尾：对齐内存里的当前课表，并让桌面挂件按新库重画。 */
+    private suspend fun applyRestoredData(context: Context, data: BackupData) {
+        // 内存里的「当前课表」也要跟着换：设置虽然已经写盘，但这一份是 StateFlow，
+        // 不主动对齐就会停在恢复前那张（恢复出来的那张 id 可能完全不同）。
+        val restored = data.settings.selectedSemesterId
+            ?.takeIf { id -> data.semesters.any { it.id == id } }
+        selectedSemesterId.value = restored
+        // 挂件按新库重画+重排边界，否则桌面还是恢复前的课。
+        // 成功不弹提示：整页数据当场换成恢复后的样子（2026-12-19 删轻提示）。
+        runCatching { com.hischedule.app.ui.widget.WidgetRefresh.refresh(context.applicationContext) }
     }
 
     private val termKeyRe = Regex("""(20\d{2})\s*[-–—]\s*(20\d{2}).*?([一二两12])\s*学期""")
@@ -815,6 +883,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     // 不能落到「教务没有给出分项明细」——那会把「没拿到」说成「教务没给」。
     private val _subScoreFailed = MutableStateFlow<Set<String>>(emptySet())
     val subScoreFailed: StateFlow<Set<String>> = _subScoreFailed.asStateFlow()
+    // 成绩成功刷新一次就 +1：正在展开的课程行据此重新判断要不要补拉分项
+    // （已有缓存直接命中；之前确认没明细 / 刷新前没拉到的不必让用户手动收起再展开）。
+    private val _gradesRefreshVersion = MutableStateFlow(0)
+    val gradesRefreshVersion: StateFlow<Int> = _gradesRefreshVersion.asStateFlow()
 
     /**
      * 点开课程行才抓平时 / 期末分项，抓到就落库缓存。
@@ -892,7 +964,8 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      *   或存过账号但本机已无任何票据可续）；
      * - [AccountStatus.Online]：实际请求教务成功，或刚登录 / 续期成功；
      * - [AccountStatus.NotSignedIn]：本机没存过账号；
-     * - [AccountStatus.Unknown]：本次进程还没检查过，或网络不通暂时判断不了。
+     * - [AccountStatus.Unknown]：本次进程还没检查过，或网络不通 / 教务不可达暂时判断不了
+     *   （此时 `accountCheckUnreachable` 为 true，页面不能再显示成「在线」）。
      *
      * 任一处确认失效，其它页同步显示「登录已过期，去登录」；任一处请求成功，其它页同步回到在线。
      * 考试 / 成绩页刷新失败时本地缓存照常显示，页面在列表顶部挂一条过期横条；
@@ -1020,8 +1093,9 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      *
      * 启动（[AppRoot]）与进考试 / 成绩 / 空教室页时调用；20 秒内不重复发请求。
      * 只有 [JwExamGradeSync.AccountCheck.Offline] 才置离线并收掉空教室旧结果；
-     * [JwExamGradeSync.AccountCheck.Unreachable]（断网 / 超时 / 5xx）不改变已有状态，
-     * 也不记时间戳（下次进页 / 刷新会再试）——登录修不了网络，也不能因此猜在线或猜离线。
+     * [JwExamGradeSync.AccountCheck.Unreachable]（断网 / 超时 / 5xx）不判离线（登录修不了网络），
+     * 但会把 Online 收回 Unknown 并标不可达——断网后不能继续显示「在线」；也不记时间戳，
+     * 下次进页 / 刷新会再试。
      */
     fun syncAccountSession(context: Context) {
         viewModelScope.launch {
@@ -1032,6 +1106,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 val now = System.currentTimeMillis()
                 // 时间戳在锁内记录，后到的调用直接复用结果，不会在状态回写前再打一次。
                 if (lastAccountCheckAt != 0L && now - lastAccountCheckAt < AccountCheckFreshMs) {
+                    // 刚核验过就断网：不能继续复用「在线」，收回 Unknown 并让页面显示网络不可用；
+                    // 时间戳清零，恢复网络后下一次进页 / 回前台可以立刻重新核验。
+                    if (_accountStatus.value == AccountStatus.Online && !JwExamGradeSync.hasNetwork(context)) {
+                        _accountStatus.value = AccountStatus.Unknown
+                        _accountCheckUnreachable.value = true
+                        lastAccountCheckAt = 0L
+                    }
                     return@withLock null
                 }
                 _accountCheckUnreachable.value = false
@@ -1073,9 +1154,13 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 }
 
                 JwExamGradeSync.AccountCheck.Unreachable -> {
-                    // 无法判断：保留已有结论（Unknown 就保持 Unknown），不猜在线也不猜离线；
-                    // 若还没确认过，标记出来让页面说「无法确认」而不是一直显示「正在确认」。
-                    if (_accountStatus.value == AccountStatus.Unknown) {
+                    // 连不上教务 / 没有网络：不能继续宣称「在线」，也不能武断成会话过期（离线），
+                    // 收回 Unknown 并标记不可达，让页面说「无法确认 / 请检查网络」。
+                    // 已经是 Offline / NotSignedIn 的结论保持不动。
+                    if (_accountStatus.value == AccountStatus.Online ||
+                        _accountStatus.value == AccountStatus.Unknown
+                    ) {
+                        _accountStatus.value = AccountStatus.Unknown
                         _accountCheckUnreachable.value = true
                     }
                 }
@@ -1194,10 +1279,12 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 val grades = fetched.second
                 exams?.let { repo.replaceExams(it) }
                 if (grades != null) {
-                    // 同上：成绩整表覆盖后旧的分项尝试标记要失效。
+                    // 已抓到的分项缓存在 replaceGrades 里保留；旧的「抓过但没明细」标记失效，
+                    // 刷新后仍展开着的课程行会再试一次补拉。
                     subScoreAttempted.clear()
                     _subScoreFailed.value = emptySet()
                     repo.replaceGrades(grades)
+                    _gradesRefreshVersion.value += 1
                 }
                 exams != null || grades != null
             }
@@ -1230,11 +1317,12 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
             _gradesSyncing.value = false
             result.onSuccess { list ->
                 if (epoch != sessionEpoch) return@onSuccess
-                // 整表覆盖会把 subScores 清空，旧的「抓过但没明细」标记必须一起失效，
-                // 否则刷新完再展开会一直误报「教务没有给出分项明细」。
+                // 已抓到的分项缓存在 replaceGrades 里保留（分项不随刷新变）；
+                // 旧的「抓过但没明细」标记失效，正在展开的行会按刷新版本自动补拉一次。
                 subScoreAttempted.clear()
                 _subScoreFailed.value = emptySet()
                 repo.replaceGrades(list)
+                _gradesRefreshVersion.value += 1
                 applyOnlineIfCurrent(epoch)
                 // 同考试页：成功/空结果不弹提示，列表本身更新即可。
             }.onFailure { error ->

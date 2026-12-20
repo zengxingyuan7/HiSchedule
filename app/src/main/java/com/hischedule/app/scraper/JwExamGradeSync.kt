@@ -160,6 +160,17 @@ object JwExamGradeSync {
     private const val PROBE_PATH = "/xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801"
 
     /**
+     * 设备当前有没有可用的默认网络（系统层面）：没有就直接判 Unreachable，
+     * 不去等一次注定超时的 HTTP 请求，避免断网时账号状态长时间停在旧的「在线」。
+     */
+    internal fun hasNetwork(context: Context): Boolean {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /**
      * 真实核验账号是否在线：拿当前票据**实际请求一次教务**，而不是看本地票据猜。
      *
      * 只有教务明确把请求打回登录页 / 票据被拒（[JwSessionExpiredException]）才判 [AccountCheck.Offline]；
@@ -170,6 +181,7 @@ object JwExamGradeSync {
     fun verifyAccount(context: Context): AccountCheck {
         val account = JwAccountStore.load(context)?.user?.takeIf { it.isNotBlank() }
             ?: return AccountCheck.NotSignedIn
+        if (!hasNetwork(context)) return AccountCheck.Unreachable
         return try {
             withSession(context) { session ->
                 val html = session.getPage(PROBE_PATH)

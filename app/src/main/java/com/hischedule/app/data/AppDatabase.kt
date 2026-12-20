@@ -128,6 +128,12 @@ data class GradeEntity(
     val subScores: String = "",
 )
 
+/** 成绩行的分项缓存投影：整表刷新时按 id 找回旧的分项 JSON。 */
+data class GradeSubScoreCache(
+    val id: String,
+    val subScores: String,
+)
+
 /** 一套作息时间表：节次序列化为 "节号|开始|结束;..."。 */
 @Entity(tableName = "schedule_templates", primaryKeys = ["id"])
 data class ScheduleTemplateEntity(
@@ -196,10 +202,26 @@ interface ScheduleDao {
     @Upsert
     suspend fun upsertGrades(grades: List<GradeEntity>)
 
+    /** 只读分项明细缓存：整表刷新成绩时用来按课程 id 保留旧缓存。 */
+    @Query("SELECT id, subScores FROM grades WHERE subScores != ''")
+    suspend fun gradeSubScoreCaches(): List<GradeSubScoreCache>
+
     @Transaction
     suspend fun replaceGrades(grades: List<GradeEntity>) {
+        // 刷新成绩整表覆盖时保留已抓到的分项明细：分项不会随成绩刷新变，
+        // 清掉会让正展开着的课程瞬间变成「教务没有给出分项明细」。
+        val cached = gradeSubScoreCaches().associate { it.id to it.subScores }
         clearGrades()
-        upsertGrades(grades)
+        upsertGrades(
+            grades.map { grade ->
+                val kept = cached[grade.id]
+                when {
+                    grade.subScores.isNotEmpty() -> grade
+                    !kept.isNullOrEmpty() -> grade.copy(subScores = kept)
+                    else -> grade
+                }
+            },
+        )
     }
 
     /** 只回写一行的分项明细缓存：点开课程行抓到后写回，不动成绩本身和汇总。 */

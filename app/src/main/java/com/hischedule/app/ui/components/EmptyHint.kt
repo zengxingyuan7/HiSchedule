@@ -23,7 +23,7 @@ private val EmptyHintIconSize = 22.dp
  * 通用空态：一枚 [com.hischedule.app.ui.design.AppIcons] 的线稿图标 + 一句 13sp 灰字。
  *
  * **什么时候用**：页面确实没有内容，而且有一枚**属于这个页面**的图标——考试页给
- * `AppIcons.ClipboardCheck`、成绩页给 `AppIcons.ChartColumn`。图标用页面自己的那个，
+ * `AppIcons.FilePenLine`、成绩页给 `AppIcons.ChartColumn`。图标用页面自己的那个，
  * 别拿一枚通用图标顶上：空态本来就是这一页唯一一张脸，认错了页等于换个页面。
  *
  * **什么时候别用**：课表类空态（今天没有课、本周没有课）传 [EmptyScheduleHint]——
