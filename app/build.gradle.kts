@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 36
-        // 1.5.0 测试版：今日页/空教室/成绩页改版、教务在线状态统一、Baseline Profile 等；
-        // 与 1.4.x 同签名，覆盖安装不丢数据。
-        versionName = "1.5.0-beta1"
+        versionCode = 37
+        // 1.5.0 正式版：今日页/空教室/成绩页改版、教务在线状态统一、Gitee 更新镜像、
+        // WEBVPN 优先通道等；与 1.4.x 同签名，覆盖安装不丢数据。
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
