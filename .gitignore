@@ -18,9 +18,6 @@ local.properties
 # 本地发布包备份（不入库）
 /release-backup/
 
-# 工作区本地数据
-.workbuddy/
-
 # 素材生成目录（临时产物，不入库）
 /generated-images/
 # 本地截图与设计草稿（临时产物，不入库）
@@ -31,7 +28,7 @@ local.properties
 hi-schedule.jks
 keystore.properties
 
-# AI/调试临时产物（截图、抓包、dump、数据库等，不入库）
+# 调试临时产物（截图、抓包、dump、数据库等，不入库）
 .tmp*
 $null
 
