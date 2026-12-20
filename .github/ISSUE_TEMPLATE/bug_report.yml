@@ -1,0 +1,73 @@
+name: Bug 反馈
+description: 使用中遇到异常、崩溃或功能失效
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先查看 [常见问题](https://github.com/zengxingyuan7/HiSchedule/blob/main/docs/FAQ.md)。
+        **请勿填写学号、密码、验证码、Cookie、票据或未打码的成绩等个人信息。**
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 发生了什么？出现在哪个页面？
+      placeholder: 简要说明问题现象
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 看到 ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果 / 实际结果
+  - type: input
+    id: app_version
+    attributes:
+      label: 应用版本
+      description: 在「我的 → 关于」查看，例如 1.5.0-beta1
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 手机型号与系统版本
+      placeholder: 例如 PJX110 / Android 15（ColorOS 15）
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: 网络环境
+      options:
+        - 校园网
+        - 校外流量 / 校外 Wi-Fi
+        - 不清楚
+  - type: dropdown
+    id: channel
+    attributes:
+      label: 更新通道
+      options:
+        - 正式版
+        - 预览版（beta）
+        - 不清楚
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 错误提示原文、出现频率、截图等；截图请先打码个人信息与成绩。
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我没有在 Issue 中包含密码、验证码、Cookie、票据、学号等敏感信息
+          required: true

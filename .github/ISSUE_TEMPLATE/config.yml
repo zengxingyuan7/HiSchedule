@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 常见问题
+    url: https://github.com/zengxingyuan7/HiSchedule/blob/main/docs/FAQ.md
+    about: 登录、导课、桌面挂件、备份恢复、更新等问题请先看这里
+  - name: Gitee 镜像 Issues
+    url: https://gitee.com/zengxingyuan7/HiSchedule/issues
+    about: 国内访问 GitHub 不便时，可以在 Gitee 镜像仓库反馈
+  - name: 私密报告安全问题
+    url: https://github.com/zengxingyuan7/HiSchedule/security/advisories/new
+    about: 请勿公开提交漏洞利用细节或真实凭据
