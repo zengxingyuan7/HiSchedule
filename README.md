@@ -155,6 +155,13 @@
 - 部分国产系统的后台限制会影响桌面挂件的边界刷新，建议将应用加入电池优化白名单。
 - 空教室查询依赖教务在线，且一次只查一个楼栋。
 
+## 常见问题与反馈
+
+- 登录、二次认证、导课、桌面挂件、备份恢复、更新等使用问题见 [常见问题](docs/FAQ.md)。
+- Bug 反馈与功能建议：[GitHub Issues](https://github.com/zengxingyuan7/HiSchedule/issues) 或
+  [Gitee 镜像 Issues](https://gitee.com/zengxingyuan7/HiSchedule/issues)。
+- 安全问题请按 [安全政策](SECURITY.md) 私下报告，不要在公开 Issue 中写利用细节或真实凭据。
+
 ## 从源码构建
 
 - JDK 25（未安装时 Gradle 会通过 foojay 工具链自动下载；CI 使用 Temurin 25）
@@ -164,6 +171,9 @@
 ```bash
 ./gradlew assembleDebug
 # 产物：app/build/outputs/apk/debug/app-debug.apk
+
+./gradlew assembleRelease
+# R8 / 混淆构建校验；正式签名需要本地 keystore.properties 与 hi-schedule.jks
 
 ./gradlew testDebugUnitTest
 ```
