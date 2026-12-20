@@ -8,13 +8,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import com.hischedule.app.scraper.JwAccountStore
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
@@ -31,6 +28,9 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 加载中 / 失败用 [HintSlot] + [com.hischedule.app.ui.design.CenteredHint]。
  *
  * @param verb 拼进文案的动作短句：「查看考试安排」/「查看成绩」/「查询空教室」。
+ * @param expired 调用方按**真实会话态**传入：确认会话失效（请求被打回登录页 / 票据被拒）才传 true。
+ *   **不要**用「本机存过账号」来推断——刚登录成功时账号已经落盘、但缓存还没拉回来，
+ *   那种情况说「登录已过期」是谎报（2026-12-20 用户反馈：首启登录后成绩 / 考试页仍显示已过期）。
  * @param onLogin 由调用方接 `openLogin(ROUTE_XXX)`；登录成功后 AppRoot 按 origin 回来源页并补刷。
  */
 @Composable
@@ -38,20 +38,16 @@ fun LoginRequiredHint(
     icon: ImageVector,
     verb: String,
     onLogin: () -> Unit,
+    expired: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    // 「有没有存过账号」是本机唯一可靠的登录态信号：会话只在内存、广海 CAS 也不下发
-    // 名字规范的 CASTGC 票据，都没法同步判断。存过 → 提示会话过期；没存过 → 从没登录。
-    // 两档点进去都是同一张登录页，它会先拿本地票据静默续票，成功就无感回本页补刷。
-    val signedInBefore = remember(context) { JwAccountStore.load(context) != null }
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         EmptyHint(
             icon = icon,
-            text = if (signedInBefore) {
+            text = if (expired) {
                 "登录已过期，重新登录后可$verb"
             } else {
                 "登录教务后可$verb"
@@ -79,7 +75,8 @@ fun LoginRequiredHint(
  * 什么时候别用：缓存为空时用 [LoginRequiredHint]（那档整页都是引导，没有列表可挂）。
  * 网络 / 解析失败仍走 Snackbar 报具体原因，别用本组件把真错误也说成登录问题。
  *
- * 两档文案规则同 [LoginRequiredHint]：本机存过账号=「已过期」，没存过=「登录后可」。
+ * 只在**已确认会话失效**时调用（调用点都判过共享账号状态为 `Offline`），
+ * 文案固定写「已过期」，不再用「本机存过账号」反推。
  *
  * @param verb 拼进文案的动作短句：「更新考试安排」/「更新成绩」。
  * @param onLogin 由调用方接 `openLogin(ROUTE_XXX)`。
@@ -90,8 +87,6 @@ fun SessionExpiredBanner(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val signedInBefore = remember(context) { JwAccountStore.load(context) != null }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -99,11 +94,7 @@ fun SessionExpiredBanner(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = if (signedInBefore) {
-                "登录已过期，重新登录可$verb"
-            } else {
-                "登录教务后可$verb"
-            },
+            text = "登录已过期，重新登录可$verb",
             fontSize = AppType.BodySmall,
             color = TextSecondary,
             modifier = Modifier.weight(1f),

@@ -55,7 +55,9 @@ import com.hischedule.app.domain.GradeSummary
 import com.hischedule.app.domain.ScoreDistribution
 import com.hischedule.app.domain.scoreDistribution
 import com.hischedule.app.domain.summarizeGrades
+import com.hischedule.app.ui.AccountStatus
 import com.hischedule.app.ui.ScheduleViewModel
+import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.ExpandReveal
 import com.hischedule.app.ui.components.LoginRequiredHint
 import com.hischedule.app.ui.components.PageTopBar
@@ -86,7 +88,6 @@ import com.hischedule.app.ui.design.PageNote
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.Divider
-import com.hischedule.app.ui.theme.InteractionFill
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.ScoreAverage
 import com.hischedule.app.ui.theme.ScoreExcellent
@@ -120,7 +121,9 @@ fun GradeScreen(
 ) {
     val grades by vm.grades.collectAsState()
     val syncing by vm.gradesSyncing.collectAsState()
-    val sessionExpired by vm.accountOffline.collectAsState()
+    // 账号状态只读共享的唯一一份（在线 / 离线 / 未登录 / 核验中），本页不再自己猜。
+    val accountStatus by vm.accountStatus.collectAsState()
+    val sessionExpired = accountStatus == AccountStatus.Offline
     val subScoreLoading by vm.subScoreLoading.collectAsState()
     val subScoreFailed by vm.subScoreFailed.collectAsState()
     val context = LocalContext.current
@@ -141,6 +144,13 @@ fun GradeScreen(
     // 进页实际请求一次教务核验会话（20 秒内复用启动结果）：确认过期就画出来就挂过期条，
     // 不必等用户点刷新失败才知道；缓存照常显示。
     LaunchedEffect(Unit) { vm.syncAccountSession(context) }
+    // 已确认在线且缓存为空（首启刚登录 / 换学期）：自动补抓一次。
+    // 只在本进程试一次（见 [ScheduleViewModel.autoFetchGradesIfNeeded]），失败交给右上角刷新。
+    LaunchedEffect(accountStatus) {
+        if (accountStatus == AccountStatus.Online && grades.isEmpty()) {
+            vm.autoFetchGradesIfNeeded(context)
+        }
+    }
 
     ScrollPage(
         topBar = {
@@ -149,7 +159,9 @@ fun GradeScreen(
                 onBack = onBack,
                 actionIcon = AppIcons.Refresh,
                 actionIconDescription = "刷新成绩",
-                actionIconEnabled = sessionExpired != true,
+                // 离线 / 未登录时点刷新也拿不到数据；核验中与在线都允许重试。
+                actionIconEnabled = accountStatus != AccountStatus.Offline &&
+                    accountStatus != AccountStatus.NotSignedIn,
                 actionIconRotating = syncing,
                 onActionIcon = { vm.refreshGrades(context) },
             )
@@ -164,23 +176,39 @@ fun GradeScreen(
         val gradeState = when {
             grades.isNotEmpty() -> "content"
             syncing -> "loading"
+            accountStatus == AccountStatus.Unknown -> "checking"
             else -> "empty"
         }
         StateTransition(state = gradeState, label = "gradeState") { state ->
             when (state) {
                 "loading" -> HintSlot { CenteredHint("正在获取成绩…") }
+                "checking" -> HintSlot { CenteredHint("正在确认登录状态…") }
                 "empty" -> HintSlot {
-                    // 缓存为空不等于「真没成绩」：没登录 / 会话过期时说那句是谎报。
-                    LoginRequiredHint(
-                        icon = AppIcons.ChartColumn,
-                        verb = "查看成绩",
-                        onLogin = onOpenLogin,
-                    )
+                    // 缓存为空不等于「真没成绩」：没登录 / 会话过期时说那句是谎报；
+                    // 已确认在线还为空才是真的还没有成绩。
+                    when (accountStatus) {
+                        AccountStatus.Online -> EmptyHint(
+                            icon = AppIcons.ChartColumn,
+                            text = "还没有成绩",
+                        )
+                        AccountStatus.Offline -> LoginRequiredHint(
+                            icon = AppIcons.ChartColumn,
+                            verb = "查看成绩",
+                            expired = true,
+                            onLogin = onOpenLogin,
+                        )
+                        else -> LoginRequiredHint(
+                            icon = AppIcons.ChartColumn,
+                            verb = "查看成绩",
+                            expired = false,
+                            onLogin = onOpenLogin,
+                        )
+                    }
                 }
                 else -> Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
                     // 缓存照常显示；会话失效时在顶部挂一行安静的「登录已过期，去登录」，
                     // 不发 Snackbar——那条一闪而过，用户点过刷新却没变化的困惑消不掉。
-                    if (sessionExpired == true) {
+                    if (sessionExpired) {
                         SessionExpiredBanner(verb = "更新成绩", onLogin = onOpenLogin)
                     }
                     // 顶部只留一张卡：「汇总」和「成绩分布」同卡左右滑（也可以点卡上方的文字标签切），
@@ -203,7 +231,6 @@ fun GradeScreen(
                             // 卡内不再有长得像科目的切换行（那会被读成第一门课），
                             // 整卡也没有图标行，分隔线从文字左缘起笔。
                             SettingsCard(
-                                title = "课程 · ${currentTerm.courses.size} 门",
                                 dividerStart = SettingsStyle.DividerStartNoIcon,
                             ) {
                                 currentTerm.courses.forEachIndexed { index, grade ->
@@ -354,6 +381,8 @@ private fun GradeSummaryCard(
                 EqualHeightPager(
                     pagerState = pagerState,
                     pageCount = pageCount,
+                    // 分布页底部那句「等级制成绩没有数值分…」会多一行，量高缓存要跟着区分。
+                    heightKey = if (distribution.scoredCourses < summary.totalCourses) 1 else 0,
                 ) { page ->
                     when (page) {
                         0 -> SummaryPage(summary)
@@ -537,16 +566,28 @@ private fun EqualHeightPager(
     pagerState: PagerState,
     pageCount: Int,
     modifier: Modifier = Modifier,
+    /** 影响页高的「额外内容」标量（同一宽度、同一字号下高度只跟它有关，例如有没有那一句注解）。 */
+    heightKey: Int = 0,
     pageContent: @Composable (Int) -> Unit,
 ) {
     val density = LocalDensity.current
     SubcomposeLayout(modifier = modifier.fillMaxWidth()) { constraints ->
         val width = constraints.maxWidth
-        val measureConstraints = Constraints(maxWidth = width)
-        val height = (0 until pageCount).maxOfOrNull { page ->
-            subcompose("measure-$page") { pageContent(page) }
-                .maxOfOrNull { it.measure(measureConstraints).height } ?: 0
-        } ?: 0
+        // 量高要把两页内容各组合一次，是进页最重的一步；高度只由宽度、字号和那句注解决定，
+        // 所以量过一次就记下来，之后进页面直接复用（2026-12-19 用户反馈「第一次进成绩页卡一下」）。
+        val key = width * 31 + (density.density * 1000).toInt() * 17 + heightKey
+        val height = if (PagerHeightCache.key == key) {
+            PagerHeightCache.height
+        } else {
+            val measureConstraints = Constraints(maxWidth = width)
+            val measured = (0 until pageCount).maxOfOrNull { page ->
+                subcompose("measure-$page") { pageContent(page) }
+                    .maxOfOrNull { it.measure(measureConstraints).height } ?: 0
+            } ?: 0
+            PagerHeightCache.key = key
+            PagerHeightCache.height = measured
+            measured
+        }
         val heightDp = with(density) { height.toDp() }
         val pagerPlaceables = subcompose("pager") {
             HorizontalPager(
@@ -561,6 +602,15 @@ private fun EqualHeightPager(
             pagerPlaceables.forEach { it.place(0, 0) }
         }
     }
+}
+
+/**
+ * 「汇总 / 成绩分布」卡的量高缓存：宽度 + 字号 + 有没有那句注解决定页高，
+ * 这三样不变时不必每进一次页面就把两页各组合一遍再量。
+ */
+private object PagerHeightCache {
+    var key: Int = -1
+    var height: Int = 0
 }
 
 /** 已获学分：一般只有一个数字，挂过科才显示「已获 / 尝试」。 */
@@ -603,26 +653,24 @@ private fun shortScoreText(value: Double): String =
     else String.format(Locale.US, "%.1f", value)
 
 /**
- * 已展开课程的分项明细：不另起面板，直接在白卡的细分割线下排一条「成绩构成条」。
+ * 已展开课程的分项明细：不另起面板，直接在白卡的细分割线下排两列分项。
  *
- * 自上而下：4dp 占比细条（左侧黑段是项占总权重比例，余下为浅灰轨道；权重未知时不画）
- * → 两列分项，中间 1dp 竖线隔开。每项两行：第一行项名（主色）与权重（次灰）同行，
- * 第二行 22sp 加粗分数（不及格用 [DangerInk]）。没有灰底、没有第二层圆角，
- * 和整页白卡 + 细线的语言一致；整块高度约 72dp，只有原灰面板的六成。
+ * 各项按占比从大到小排列（占比相同的期末优先；占比缺失的排最后并保持教务原顺序）；
+ * 中间 1dp 竖线隔开。每项两行：第一行项名（主色）与权重（次灰）同行，
+ * 第二行 22sp 加粗分数（不及格用 [DangerInk]）。
+ * 没有占比进度条、没有灰底、没有第二层圆角，和整页白卡 + 细线的语言一致。
  *
- * 只有一项时不画竖线；三项及以上每两项一行折下去。占比缺失（`-`）时不画细条、
- * 行内只剩项名；分数非数值（优秀 / 合格）照原文显示。
+ * 只有一项时不画竖线；仅有两项时两列一行，三项及以上每行三列、多出的折行。
+ * 分数非数值（优秀 / 合格）照原文显示。
  */
 @Composable
 private fun SubScoreSummary(subScores: List<GradeSubScore>) {
-    val fractions = subScores.map { weightPercent(it.weightText) }
-    val hasWeightBar = fractions.isNotEmpty() && fractions.all { it != null }
-    val totalWeight = fractions.filterNotNull().sum()
-    val fillFraction = if (hasWeightBar && totalWeight > 0f) {
-        ((fractions.first() ?: 0f) / totalWeight).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val ordered = subScores.sortedWith(
+        compareByDescending<GradeSubScore> { weightPercent(it.weightText) ?: -1f }
+            .thenByDescending { it.itemName.contains("期末") },
+    )
+    val perRow = if (ordered.size > 2) 3 else ordered.size.coerceAtLeast(1)
+    val gutter = if (perRow == 3) AppSpacing.Sm else AppSpacing.Md
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -633,52 +681,41 @@ private fun SubScoreSummary(subScores: List<GradeSubScore>) {
                 bottom = AppSpacing.Md,
             ),
     ) {
-        if (hasWeightBar && fillFraction > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(AppSpacing.Xs)
-                    .clip(AppRadius.Capsule)
-                    .background(InteractionFill),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fillFraction)
-                        .fillMaxHeight()
-                        .background(InteractionInk),
-                )
-            }
-            Spacer(Modifier.height(AppSpacing.Sm))
-        }
-        subScores.chunked(2).forEachIndexed { rowIndex, rowItems ->
+        ordered.chunked(perRow).forEachIndexed { rowIndex, rowItems ->
             if (rowIndex > 0) Spacer(Modifier.height(AppSpacing.Md))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
             ) {
-                rowItems.forEachIndexed { index, sub ->
-                    if (index > 0) {
-                        Box(
+                repeat(perRow) { slot ->
+                    val sub = rowItems.getOrNull(slot)
+                    if (sub == null) {
+                        // 末行不足三列时用空位占住列宽，剩下的分项不被拉宽。
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        if (slot > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(AppSpacing.Hairline)
+                                    .background(Divider),
+                            )
+                        }
+                        SubScoreColumn(
+                            sub = sub,
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .width(AppSpacing.Hairline)
-                                .background(Divider),
+                                .weight(1f)
+                                .then(
+                                    when {
+                                        perRow == 1 -> Modifier
+                                        slot == 0 -> Modifier.padding(end = gutter)
+                                        slot == perRow - 1 -> Modifier.padding(start = gutter)
+                                        else -> Modifier.padding(horizontal = gutter)
+                                    },
+                                ),
                         )
                     }
-                    SubScoreColumn(
-                        sub = sub,
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                when {
-                                    rowItems.size == 1 -> Modifier
-                                    index == 0 -> Modifier.padding(end = AppSpacing.Md)
-                                    index == rowItems.lastIndex -> Modifier.padding(start = AppSpacing.Md)
-                                    else -> Modifier.padding(horizontal = AppSpacing.Md)
-                                },
-                            ),
-                    )
                 }
             }
         }

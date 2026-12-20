@@ -765,6 +765,10 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 用户的要求是「登录账号就自动把所有学期导进来，不需要确认」。刷新那条已有自己明确的
     // 单学期动作，再并发一次全量会互相打架，所以唯独它不触发。
     val finishLogin: () -> Unit = {
+        // 认证刚成功：会话一定可用，先把共享离线态落成在线并刷新核验时间戳。
+        // 否则登录前那次核验结论会在 20 秒复用窗口内继续生效，
+        // 刚登录完进成绩 / 考试页会看到假的「登录已过期」。
+        vm.markAccountOnline()
         when (val origin = loginOrigin) {
             ROUTE_EXAMS, ROUTE_GRADES, ROUTE_EMPTY_ROOMS -> {
                 loginOrigin = null
@@ -1106,6 +1110,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     // 账号区当次翻成未登录。已经在「我的」页，不用再导航。
                                     onLogout = {
                                         JwAccountLogout.perform(context, schoolForJw())
+                                        // 共享账号状态同步落成未登录，所有读它的页面一起翻过去。
+                                        vm.markAccountSignedOut()
                                         accountRefresh += 1
                                     },
                                     refreshSignal = accountRefresh,
@@ -1256,10 +1262,13 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                         subPage(ROUTE_ACCOUNT) {
                             // 学生账号页：身份头 + 学籍信息 + 退出登录。
                             StudentAccountScreen(
+                                vm = vm,
                                 onBack = popBack,
                                 onOpenLogin = { openLogin(ROUTE_ACCOUNT) },
                                 onLogout = {
                                     JwAccountLogout.perform(context, schoolForJw())
+                                    // 共享账号状态同步落成未登录，所有读它的页面一起翻过去。
+                                    vm.markAccountSignedOut()
                                     accountRefresh += 1
                                     navController.popBackStack(ROUTE_TABS, inclusive = false)
                                     selectTab(TAB_MINE)

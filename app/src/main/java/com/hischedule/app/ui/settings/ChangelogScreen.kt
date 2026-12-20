@@ -1,6 +1,5 @@
 package com.hischedule.app.ui.settings
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,11 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.update.Updater
-import com.hischedule.app.update.openUrl
 import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ReleaseNotes
@@ -57,8 +54,7 @@ import com.hischedule.app.ui.theme.TextSecondary
  *
  * 版式只讲**当前版本**：装的是哪一版，就只显示这一版的说明，历史版本不在页内铺开。
  * 用户点进「更新日志」几乎只想确认「我这一版多了什么」，而一个 Release 的正文动辄二十来行，
- * 六个版本全铺开就是四屏，半年前的改动和这一版一样重。要翻历史就去 GitHub Releases，
- * 页尾留了一个出口，页内不再自己造第二个目录。
+ * 六个版本全铺开就是四屏，半年前的改动和这一版一样重。所以页内不再另造版本目录。
  */
 @Composable
 fun ChangelogScreen(onBack: () -> Unit) {
@@ -113,22 +109,6 @@ fun ChangelogScreen(onBack: () -> Unit) {
                     HintSlot { CenteredHint("这一版还没有发布说明") }
                 }
 
-                // 少数说明里带图片和链接，这里只渲染文字；要原样看就去网页。
-                // 页内只剩这一版，历史全在 GitHub，所以这是唯一的「看别的版本」出口，居中。
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "在 GitHub 上查看历史版本",
-                        fontSize = 13.sp,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .noRippleClick { openUrl(context, "${Updater.REPO_URL}/releases") }
-                            .padding(vertical = 6.dp),
-                    )
-                }
             }
         }
     }

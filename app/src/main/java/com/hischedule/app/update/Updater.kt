@@ -127,9 +127,12 @@ object Updater {
     }
 
     /**
-     * 两个源并行赛跑，取第一个成功的结果（[FetchResult.Found] / [FetchResult.NoRelease]）。
-     * 先完成的若是失败（例如 API 的 403 秒回），会继续等另一个源的结果；拿到结果就返回，
-     * 不等输掉的那个超时。
+     * 两个源并行赛跑，优先取第一个真正成功的结果。
+     *
+     * 注意 `select` 取的是「第一个完成」，不是「第一个成功」：API 源在代理下 403 秒回时，
+     * 完成的是 [FetchResult.Failed]（不是 `null`）；若直接把它当结果返回，Atom 源即使
+     * 能用也会被取消，双源并行等于没生效。所以只有 `Found` 可以立即返回；其它结果
+     * 必须再等另一个源，最后由 [combineFetchResults] 合并。
      */
     private suspend fun requestLatestEither(channel: UpdateChannel): FetchResult {
         val api = ioScope.async { runCatching { requestLatestApi(channel) }.getOrNull() }
@@ -139,12 +142,26 @@ object Updater {
                 api.onAwait { it }
                 atom.onAwait { it }
             }
-            val result = first ?: if (api.isCompleted) atom.await() else api.await()
-            result ?: FetchResult.Failed
+            if (first is FetchResult.Found) return first
+            // 先完成的是失败 / 无发布：继续等另一个源。它可能已经完成，await 会立即返回。
+            val second = if (api.isCompleted) atom.await() else api.await()
+            combineFetchResults(first, second)
         } finally {
             api.cancel()
             atom.cancel()
         }
+    }
+
+    /**
+     * 合并两个源的结论（纯函数，方便单测）：
+     * 任一源拿到发布就用它；两边都没有发布才 `NoRelease`；其余（失败 / 异常）算 `Failed`。
+     * 只有两个源都失败才会让用户看到「检查失败」。
+     */
+    internal fun combineFetchResults(first: FetchResult?, second: FetchResult?): FetchResult = when {
+        first is FetchResult.Found -> first
+        second is FetchResult.Found -> second
+        first == FetchResult.NoRelease || second == FetchResult.NoRelease -> FetchResult.NoRelease
+        else -> FetchResult.Failed
     }
 
     /** API 源：HTTP 非 200 记为失败，列表里没有该通道的发布记为空。 */

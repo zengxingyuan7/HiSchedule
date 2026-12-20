@@ -65,6 +65,9 @@ object ApkInstaller {
             if (conn.responseCode != 200) {
                 throw IllegalStateException("下载失败：HTTP ${conn.responseCode}")
             }
+            // 连上了、HTTP 200 才报首帧进度（0）：上层据此才切到「下载中」显示进度条。
+            // 连不上在这里之前就抛异常，界面不会先闪一下进度条再消失。
+            onProgress(0)
             val total = conn.contentLengthLong
             conn.inputStream.use { input ->
                 target.outputStream().use { output ->

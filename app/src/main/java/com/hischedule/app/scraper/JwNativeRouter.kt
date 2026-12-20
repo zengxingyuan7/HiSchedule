@@ -42,10 +42,24 @@ object JwNativeRouter {
         "Mozilla/5.0 (Linux; Android 14; PJX110) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/120.0 Mobile Safari/537.36"
 
-    /** 进程内缓存：`routes 的 key 串` → 自动判定出来的通道。 */
+    /**
+     * 进程内缓存：`routes 的 key 串` → 自动判定出来的通道。
+     *
+     * 跨线程读写（探测在 IO、[invalidate] 可能来自网络回调线程），所以 `@Volatile`。
+     * 网络切换时必须清掉，否则校园网 → 蜂窝后还会向旧通道发请求，直到杀进程才恢复。
+     */
+    @Volatile
     private var cached: Pair<String, JwNativeChannel>? = null
 
+    /**
+     * 失效代数：[invalidate] 递增，[resolve] 探测前记下代数、写缓存前比对。
+     * 防止「探测过程中网络已经切走、探测完又把旧结论写回缓存」。
+     */
+    @Volatile
+    private var generation = 0L
+
     /** 上次自动判定是不是「校外」。UI 拿它显示「自动（校外）」这类小字。 */
+    @Volatile
     var lastProbeOffCampus: Boolean? = null
         private set
 
@@ -61,6 +75,9 @@ object JwNativeRouter {
         val cacheKey = list.joinToString(",") { it.key }
         cached?.let { if (it.first == cacheKey) return it.second }
 
+        // 探测会阻塞几秒：先记下代数，回来再比对。探测期间网络变了（invalidate 递增）
+        // 就不能把这次基于旧网络的结论写回缓存。
+        val probeGeneration = generation
         val campus = list.firstOrNull { !it.offCampus }
         val wfw = list.firstOrNull { it.offCampus }
         val picked = when {
@@ -69,14 +86,38 @@ object JwNativeRouter {
             isOffCampus(campus) -> wfw
             else -> campus
         }
-        cached = cacheKey to picked
+        if (probeGeneration == generation) {
+            cached = cacheKey to picked
+        }
         return picked
     }
 
-    /** 清掉自动判定缓存（用户点了「重新探测」，或者刚从校外回到校园网）。 */
+    /**
+     * 只读当前缓存，不触发探测。
+     *
+     * 给「本进程刚认证过、准备直接复用活会话」的调用方用：缓存为空说明网络刚变过
+     * （或还没探过），这时不能凭 [JwNativeSessions.authedUser] 继续走旧通道，
+     * 应先重新 [resolve] 一次。
+     */
+    fun cachedRoute(routes: List<JwNativeChannel>): JwNativeChannel? {
+        if (routes.isEmpty()) return null
+        val cacheKey = routes.joinToString(",") { it.key }
+        return cached?.takeIf { it.first == cacheKey }?.second
+    }
+
+    /**
+     * 清掉自动判定缓存。
+     *
+     * 调用点：
+     * - [com.hischedule.app.HiScheduleApp] 注册的网络回调（Wi‑Fi ↔ 蜂窝、VPN 开关）；
+     * - 续票/登录请求因网络失败收尾时（[com.hischedule.app.scraper.resumeJwSession]）。
+     *
+     * 只清缓存、不做探测：下一次 [resolve] 会在 IO 线程重新探。
+     */
     fun invalidate() {
         cached = null
         lastProbeOffCampus = null
+        generation++
     }
 
     // ---------------------------------------------------------------- 探针
