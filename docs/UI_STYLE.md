@@ -118,18 +118,17 @@ Text("08:00", style = AppTabular, fontSize = AppType.Footnote)
 
 - 12 个粉彩色相（天蓝、薰衣草、玫粉、长春花、杏黄、橙、薄荷青、珊瑚红、嫩绿、雾蓝、藕紫、陶土），
   深浅各一套 `(header, body, ink)`，按课程创建顺序分配。
-- **小尺寸识别标记 → `ink`（深）**：今日页节目单行首 4dp 色条、进度条「已过」那一段、详情卡左色带
+- **小尺寸识别标记 → `ink`（深）**：今日页议程条目行首 3dp 色条、进度条「已过」那一段、详情卡左色带
   （`courseBarBand`）。`header` 是 pastel，压在浅底上只有约 1.4:1，窄条几乎看不见；
   `ink` 是这门课自己的文字色，一眼就能把「这条颜色」和「这节课的文字」对起来。已结束退成
   `DimmedCourseTone.ink`。
 - **大面积的柔和面 → `body` / `header`（浅）**：课表格子的底色（`body`）、格子顶部的横色带
-  （`header`，单节 6dp / 连堂 9dp）、**今日页主视觉整块（`body` 整块染底 + `ink` 彩字，无顶带无边框）**、
-  `AppTag` 的底（`body` + `ink` 字）、欢迎页迷你课表。
-- **今日页主视觉（`SongHero`）**：整块 `tone.body` 染底、全部文字 `tone.ink`（倒计时 / meta 降到
-  78% / 76%）；左上角胶囊 `tone.header` 底 + `tone.ink` 字；进行中进度条 3dp，轨道 `ink` 16%、已过 `ink`。
-  不再整块铺 `header`（2026-12-19 改：浅色刺眼、深色发闷、黑字压粉彩发灰）。考试日同骨架换
-  `WarningBg` 底 + `WarningInk` 字，胶囊 `WarningInk` 16% 底。
-- **进度条轨道**保持 `header`（白卡内）／主视觉里是 `ink` 16% 透明：它是背景面，不是标记。
+  （`header`，单节 6dp / 连堂 9dp）、`AppTag` 的底（`body` + `ink` 字）、欢迎页迷你课表。
+- **今日页 2026-12-19 晚改「白卡日视图」（方案 A）后不再有整块染底的课程色**：主视觉退回白卡
+  （`AgendaCard`），课程色只留三处小记号——焦点格左上 8dp 实心圆点（`ink`）、进度条填充（`ink`）、
+  条目行首 3dp 色条（`ink`）。状态字、大钟点、课名、meta 一律墨色 / 次级灰，层次靠字号与字重。
+  考试日例外：焦点格铺 `WarningBg` + `WarningInk` 标记，是白卡里唯一染底的一格。
+- **进度条轨道**：焦点格里用 `CardDivider`（白卡上的一层淡提示，不是标记），填充用 `ink`。
 - 非本周灰块用 `DimmedCourseTone`（`header` / `body` / `ink` 中性灰三件套），课名与地点仍跟着
   `ink`（地点 70% 透明度）。
 - 同一份 `CourseTone` 被课表页、今日页、详情卡、桌面挂件（`blockFills` = `body`、`blockBars` = `ink`，
@@ -177,6 +176,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `SettingsCard` | `components/settings/SettingsCard.kt` | 唯一的分组卡片（白底 20dp 圆角 + 可选组标题）。标题要能切本组取值时传 `titleAction`（标题整行可点 + 右侧双尖角）与 `titlePopup`（菜单锚在标题行）；不传则标题仍是静态灰字。卡内分割线走 `CardDivider`（比全局 `Divider` 淡一档，2 物理像素不变） |
 | `SettingsStyle` | 同上 | 卡片 / 行 / 图标的全部尺寸常量 |
 | `SettingsRow` | `components/settings/SettingsRow.kt` | 唯一的行（图标 + 标题 + 副标题 + 值 + 徽章 + 尾部 + 箭头）。图标是一枚**裸描边图标**（20dp、与标题同色，不套任何底框、不按行分色相）；行高 58dp / 双行 82dp（2026-12-18 与 WorkBuddy 对比后放宽）；`SettingsCard` 用默认 `dividerStart = SettingsStyle.DividerStart` 让分割线对齐标题。`titlePrefix` 是标题前同字号次级色的一段（考试页的 `12-10` 日期），**长度必须固定**才排得成一列，别拿它当第二段标题。值默认单行、最宽 170dp（防学期名挤掉标题）；学籍卡的长学院名传 `valueMaxWidth = 240.dp` |
+| `AgendaCard` / `AgendaStatusCell` / `AgendaDivider` / `AgendaRow` | `components/AgendaCard.kt` | **一张白卡收住「此刻 + 接下来」**的议程纸（今日页，2026-12-19 方案 A）。卡内顺序：`AgendaStatusCell`（状态格：圆点 + 状态字、右上小字、44sp 数值 + 17sp 单位同基线、22sp 标题、12sp meta、底部进度槽；`agendaStatusCellHeight()` 给固定高度，空态卡读它保持等大）→ `AgendaDivider`（1dp `CardDivider`、左缩进 16dp）→ `AgendaRow`（68dp 行；50dp 时间列 + 3dp×30 `ink` 色条 + 课名 17sp SemiBold / 副行 12sp）→ 发丝线 → 下一条。状态格兼容有课 / 还没开学 / 学期已结束三种内容：假期传 `accent = TextSecondary`、`progress = null`，只有考试日传 `background = WarningBg` 染底。卡本身不带封面、不铺色、不投影；左右页边距由页面给。**别拿来当设置卡**（那是 `SettingsCard`），也**别把并列的几张卡硬塞进一张** |
 | `AccountHero` | `components/settings/AccountHero.kt` | **我的页顶部居中账号区**（2026-12-18 取代 `AccountStatusRow`）：72dp 彩底字标头像（`ProfileAvatar`，按名字稳定取色，与账号页身份头同尺寸，不套描边环）+ 姓名 22sp SemiBold + **至多一行副行** 13sp（状态位：在线纯学号（不挂 @，2026-12-19 用户要求）/ 离线 `WarningInk`「离线 · 需重新登录」/ 未登录传 `null` 不渲染——2026-12-19 删掉引导语小字；**不显示学籍摘要**）。**不套白卡**，直接坐页面灰底、占原「我的」标题位置；点击热区只包内容、不通栏（`BoxWithConstraints` + `widthIn` 收宽、居中）；**按下不给底色反馈**（`noRippleClick`，2026-12-18 用户去掉卡片式按压块——这块区域本来就不是卡片，浮出一块圆角灰块像凭空插了张卡），在线点进账号页、离线/未登录点进登录页；正常态不写「在线」（绿点唯一）、异常态不另放按钮 |
 | `SettingsSwitchRow` | 同上 | 带开关的行（不要自己拼 `Text` + `AppSwitch`） |
 | `SettingsDivider` | 同上 | 组内细线，2 物理像素（比发丝线粗一点），缩进由卡片下发 |
@@ -203,7 +203,7 @@ subPage(ROUTE_X) { XScreen(onBack = { navController.popBackStack() }) }
 | `TextActionButton` | `components/TextActionButton.kt` | 玻璃容器**内部**的「取消 / 确定」（glass on glass 禁止，退成纯文字） |
 | `RoundIconButton` | `components/RoundIconButton.kt` | 圆形玻璃图标按钮（返回 / 更多 / 导入），默认填 `GlassButtonFill`。「更多」菜单的竖三点符用 `AppIcons.MoreVertical`（Lucide ellipsis-vertical 官方三圆几何）+ `AnimatedPopupMenu`（我的页右上角「登出」即此样式，点一下直接退、不走确认面板；菜单项 `iconTint = TextPrimary` 让图标与文字同色加黑） |
 | `FlatIconAction` | `design/FlatIconAction.kt` | 页面正文里的扁平入口：**图标在上、文字在下**。竖排是为了让并排几个的图标落在同一水平线上，名字长短不齐也不会把图标推开。整格可点用 `pressHighlight`。图标是 22dp **裸描边图标**（主文字色，不套底框、不按入口分色相）。今日页「空教室 / 考试 / 成绩」2026-12-19 起改用页头 `InlineEntryRow`（与 `周六` 同一行右端），本组件保留给正文阅读流里的入口。玻璃层 / 主要动作别用它，见 KDoc |
-| `InlineEntryRow` | `design/InlineEntryRow.kt` | **页头右侧的内联入口**（2–4 个同级跳页入口，如今日页「空教室 / 考试 / 成绩」，2026-12-19 起与 `周六` 同一行右端，`Row(SpaceBetween)` 左侧周六 / 右侧三入口）：图标 + 文字横排，不套壳、不分隔线。18dp 裸描边图标 + 13sp SemiBold 主文字色（不是次级灰小字），每个入口 44dp 触控高、`pressHighlight` 按压；条目间距 14dp，最右一条贴内容右缘。**不另起满宽工具条**（那会和底栏 `GlassDock` 形成上下两根「三条」，2026-12-19 用户反馈太乱）。没有选中态，不当 segmented control / tab |
+| `InlineEntryRow` | `design/InlineEntryRow.kt` | **页头右侧的内联入口**（2–4 个同级跳页入口，如今日页「空教室 / 考试 / 成绩」，2026-12-19 起与 `周六` 同一行右端，`Row(SpaceBetween)` 左侧周六 / 右侧三入口）：图标 + 文字横排，不套壳、不分隔线。18dp 裸描边图标 + 13sp SemiBold；每个入口 44dp 触控高、`pressHighlight` 按压；条目间距 14dp，最右一条贴内容右缘。颜色默认 `TextPrimary`，传 `tint = Accent` 让入口按 iOS 导航栏按钮的做法「看得出是控件」（今日页 2026-12-19 方案 A 起）；**别按入口分色相**。**不另起满宽工具条**（那会和底栏 `GlassDock` 形成上下两根「三条」，2026-12-19 用户反馈太乱）。没有选中态，不当 segmented control / tab |
 | `PillStyle` | `components/PillStyle.kt` | 胶囊尺寸（40dp 高 / 18dp 圆角），供上面两个复用 |
 | `SoftPillHeight` / `SoftPillPaddingH` | `design/SoftPillButton.kt` | 需要给胶囊**定宽**时用来算宽度（换字不横移） |
 
@@ -441,6 +441,7 @@ Main 通道是子先父后，第一段位移会白丢一帧。
 
 - 文案不重复同一件事（页脚不再重复卡片里已有的许可名、版本号等）。
 - 空状态用克制线稿，不用拟人笑脸。
+- **今日页空态按「为什么空」分四种，不能一律说「今天没有课」**（2026-12-19）：① 没有课表 / 没选课表 / 这张表没课 → 说明 + 一句去处（**不放按钮**，真入口在「我的」）；② 还没开学 → 状态格报 `距开学 N 天` + 学期名 + 开学第一天几节；③ 学期已结束 → `共 N 周` + 开学 / 结课日 + 一句「新学期课表导入后…」；④ 学期中今天没课 / 今天的课都上完了 → 线稿 + 卡内一行「下次」（`AgendaRow`，往后找 14 天）。②③ 页脚不画（没有「本周」）。
 - **空状态下不给「点了必然失败」的入口**：「+」菜单里的「手动添课」在没有课表时不出现。
   宁可少一个按钮，也不要留一个点完只能弹「还没有课表」的按钮。
 - 深色模式只翻颜色，**不改布局数值**；WebView 一律按网页原样，不做深色。

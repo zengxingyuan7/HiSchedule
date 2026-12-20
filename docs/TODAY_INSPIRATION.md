@@ -1,8 +1,10 @@
 # 今日页 · 网上灵感参考与重做 v2
 
-> 状态：**方向探索（2026-12-19）**。只出参考 + 原型，不改 App 代码。
+> 状态：**已落地（2026-12-19 晚，方案 A「白卡日视图」）**，见 §10。§2–§9 是当天的探索流水，
+> 其中「大字节目单 / 彩块主视觉」已被方案 A 取代，**不得再作为现状依据**。
 >
-> 原型：`design/today-redesign-v2.html`（四台 412×915dp：A 浅 / A 深 / B 浅 / B 深，同一份数据）
+> 原型：`design/today-redesign-v2.html`（历史）；方案 A 的原型为系统临时目录里的
+> `hisched-today/mock.html`（四台 412×915：现状 / A 浅 / B 浅 / A 深），未入库。
 > 旧方案 v1（`docs/TODAY_REDESIGN_PLAN.md`）作为历史保留，不再作为定稿依据。
 
 ---
@@ -64,7 +66,7 @@
 3. **已结束行**：灰点 + `大学英语` + 右侧 `08:10 – 09:45 · 已结束`，40dp 高，不画块。
 4. **主视觉块**：`tone.header` 整块铺底（#C6DCFB）+ 白胶囊「下一节」+ 右上「还有 26 分钟」+ 60sp `10:15` + 21sp `高等数学A` + 第 3–4 节/地点/老师。浅色黑字、深色用深 header 底反白字。
 5. **节目单**：两行透明底行，72–80dp 高，行间发丝线；左侧 19sp 起始时间 + 11.5sp 结束时间；4dp `tone.header` 色条；17sp 课名 + 12.5sp 副标。
-6. **底部**：`每周课量` + `第 16 周`，20 根周柱（已过墨色、本周 `Accent`、未来 `pale`，柱高按周课时），压在 dock 上方收尾。
+6. **底部**：`每周课量` + `第 16 周`，20 根周柱（已过淡灰 14%、本周 `Accent`、未来 6% 淡灰，柱高按周课时），压在 dock 上方收尾。
 
 **为什么成立**：字号对比最强（108 / 60 / 19 / 17），天然出片；只有一个彩色主视觉，其余克制；既有刊物的气质，又不是手帐/衬线那种和 App 体系打架的路线。
 
@@ -178,3 +180,49 @@
 - 字号：`AppType.Metric = 44.sp`（同日 60→44）；`Poster` 104→72 之后仍被用户否「现在的日太大」，月日同字号退回 `Display` 36sp，**`Poster` 档已删**（AppType 回到九档）。
 - 与原型的两处有意偏差：① 节目单行首 4dp 色条用 `tone.ink`（按「小尺寸识别标记用深色」的课程色规矩；原型是浅色 `header`）；② 主视觉「进行中」态大钟点报下课时间（原型只画了下一节态）。
 - `docs/UI_STYLE.md` 已同步字号表（九档）、课程色分工与组件目录（`InlineEntryRow`）。
+
+---
+
+## 10. 定稿（2026-12-19 晚）：方案 A「白卡日视图」
+
+> 用户在 §9 的「彩块 + 大字节目单」与两套新稿里选了 **方案 A**。§9 的 `SongHero` 彩底主视觉、
+> 80dp 无卡节目单、`AppTag` 彩胶囊**已从代码删除**，不再作为现状描述。
+
+- 结构：页头（不动）→ `AgendaCard` 一张白卡收住「此刻 + 今天剩下的课」→ 卡下一行
+  「今天 N 节 · HH:mm 结束」→ 页脚每周课量（仍钉底）。
+- 焦点格（`FocusCell`，课程 / 考试共用）：8dp `ink` 圆点 + 13sp SemiBold 状态字（同色）；
+  右上 13sp 次级倒计时；`44sp 开始时间 – 17sp 结束时间` 基线对齐（大钟点改成报**开始**，
+  修掉旧版「进行中时报下课时间却只有一个进行中标签」的歧义）；22sp 课名单行；12sp meta；
+  底部 3dp 进度条（轨道 `CardDivider`、填充 `ink`）。高度固定 `focusCellHeight()` = 170dp，
+  与空态卡等大，状态切换不跳。
+- 条目（`AgendaRow`）：68dp 行（旧 80）、50dp 时间列、3dp×30 `ink` 色条、课名 17sp SemiBold、
+  副行 12sp；行间 `AgendaDivider`（1dp `CardDivider`、左缩进 16dp、不再从屏幕边到边）。
+- 考试日：焦点格铺 `WarningBg` + `WarningInk` 标记（白卡里唯一染底的一格），其余考试与课程走条目；
+  当日不再显示「今天 N 节」小注。
+- 入口：`InlineEntryRow` 新增 `tint` 参数，今日页传 `Accent`（iOS 导航栏按钮口径，控件与内容分家）。
+- 课程色收敛为三处小记号：圆点 / 进度填充 / 条目色条；容器色全部退回白卡与系统灰阶。
+- 新增公共组件 `components/AgendaCard.kt`（`AgendaCard` / `AgendaDivider` / `AgendaRow`），
+  已登记 `docs/UI_STYLE.md` 组件目录；`SongHero` / `CourseHero` / `ExamFocusHero` / `ProgramList` /
+  `ProgramRowItem` 及其尺寸常量整段删除。
+
+---
+
+## 11. 空态与假期（2026-12-19 晚，用户「照画」①②③、④ 不要按钮）
+
+老写法一律说「今天没有课」，学期前 / 结课后会说错话（数据层算不出周次 → 课程为空 → 落到最后的 else）。
+现在按「为什么空」分四支（`TodayScreen` 空态 `when`）：
+
+| 场景 | 判定 | 卡内容 | 页脚 |
+|---|---|---|---|
+| 没课表 / 没选表 / 表里没课 | `semester == null \|\| courses.isEmpty()` | `EmptyScheduleHint` + 一行去处说明，不放按钮 | 无 |
+| 还没开学 | `today < 第 1 周周一` | `还没开学` + 右上开学日；`12` + `天后开学`；学期名；`周几 · 第 1 周 · 共 N 周`；卡下「开学第一天 N 节 · HH:mm 开始」 | 不画 |
+| 学期已结束 | `today > 第 totalWeeks 周最后一天` | `学期已结束` + 右上结课日；`20` + `周`；学期名；`开学日 · 结课日`；卡下「新学期课表导入后…」 | 不画 |
+| 今天没课 / 课上完了 | 其余 | 170dp 安静区（`EmptyDayBody`）+ `AgendaDivider` + 一行「下次」`AgendaRow` | 保留 |
+
+- 口径：`termStart = semesterWeekOneMonday(startDate)`（与 `currentTeachingWeek` 同源），
+  `termEnd = termStart + totalWeeks 周 - 1 天`；开学日未知时不判假期，仍按「今天有没有课」走。
+- `nextCourseAfter` 搜索窗口 7 天 → 14 天（长假后仍能取到「下次」）。
+- 组件：`FocusCell` 提升为公共 `AgendaStatusCell`（+ `agendaStatusCellHeight()`），有课 / 没开学 / 已结课
+  共用一格，三张卡等高 170dp；`ThinProgress`、`EmptyTodayCard`、`nextCourseLine` 整段删除。
+- 未做：学期已结束但已有下一张表时自动改报「距开学」；法定节假日识别（无数据源）。
+- 原型：`empty-states.html`（系统临时目录，未入库）。

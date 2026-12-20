@@ -69,5 +69,7 @@ adb -s <序列号> install -r app/build/outputs/apk/debug/app-debug.apk
 ## 提交前
 
 - `./gradlew assembleDebug` 通过 + `./gradlew uiGuard` 0 错误。
+- **改完必须装真机**：`adb -s 36f654e2 install -r app/build/outputs/apk/debug/app-debug.apk`，不用问；
+  设备没连就明说没装，其余照常交付。装机是默认交付动作。
 - 不代用户跑真机点击 / 截图验证；构建只用来确认编译过。
 - 改完在 `.workbuddy/memory/YYYY-MM-DD.md` 追加一条工作日志。

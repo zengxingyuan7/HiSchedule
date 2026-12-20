@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 检查当前有没有可用网络：断网时点「重试」直接提示，不必先发起必败的请求。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 应用内下载更新后交给系统安装器：声明后系统才会在安装时引导用户授权
          「允许安装未知应用」（授权结果由用户在系统页里给，不用运行时请求）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -30,6 +32,9 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.HiSchedule">
+        <!-- Macrobenchmark / baseline profile 要能对 release 包做 shell 性能剖析。
+             shell profiling 不开放调试能力，正式包也保留。 -->
+        <profileable android:shell="true" />
         <!-- uiMode 不重建 Activity：切暗色时重建会把导入页的 WebView、当前 tab、导航栈
              一起打回出生点（WebView 变空白页）。深浅状态由 MainActivity 的
              onConfigurationChanged 自己接，见那里的 systemDark 说明。 -->

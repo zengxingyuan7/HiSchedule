@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="1" failures="0" errors="0" skipped="0" time="0.000" timestamp="2026-12-19T17:18:03" hostname="localhost">
+  <testsuite name="com.hischedule.baselineprofile.BaselineProfileGenerator" tests="1" failures="0" errors="0" skipped="0" time="144.539" timestamp="2026-12-19T17:18:03" hostname="localhost">
+    <properties>
+      <property name="device" value="36f654e2" />
+    </properties>
+    <testcase name="generate" classname="com.hischedule.baselineprofile.BaselineProfileGenerator" time="144.539" />
+  </testsuite>
+</testsuites>

@@ -33,6 +33,7 @@ import com.hischedule.app.ui.components.RoundIconButton
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.hischedule.app.ui.AccountStatus
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.scraper.JwAccount
 import com.hischedule.app.scraper.JwAccountStore
@@ -93,8 +94,8 @@ fun MineScreen(
     // 显示的就是用户选中的那张，改也改在那张上。
     val semester = vm.selectedSemester.collectAsState().value
     val lastBackupAt = vm.lastBackupAt.collectAsState().value
-    // 真实核验结果（启动 / 功能页实际请求教务得出）：判定离线时头像与副行同步显示离线。
-    val accountOffline by vm.accountOffline.collectAsState()
+    // 账号真实状态（全 App 唯一一份，与成绩 / 考试 / 空教室 / 学生账号页共享）。
+    val accountStatus by vm.accountStatus.collectAsState()
 
     // 教务账号状态：本机存没存账号、有没有未过期的登录票据（决定「在线 / 离线」）。
     // 每次回到本页（ON_RESUME）重读一次：从登录页登进来 / 清掉登录缓存后回来，
@@ -211,8 +212,13 @@ fun MineScreen(
             val account = accountState.account
             val name = accountState.name
             val signedIn = account != null
-            // 本机有票据只说明「可能有会话」，真正离线由实际请求教务的核验结果覆盖。
-            val online = accountState.online && accountOffline != true
+            // 以共享账号状态为准：在线 / 未登录直接定论，离线定论为离线；
+            // 只有核验中（Unknown）才用本机票据作为过渡显示，真实结果一到即覆盖。
+            val online = when (accountStatus) {
+                AccountStatus.Online -> true
+                AccountStatus.Offline, AccountStatus.NotSignedIn -> false
+                AccountStatus.Unknown -> accountState.online
+            }
             val title = when {
                 account == null -> "未登录"
                 name.isNotBlank() -> name

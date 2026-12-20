@@ -24,8 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.EmptyRoom
 import com.hischedule.app.domain.currentTeachingWeek
-import com.hischedule.app.domain.semesterWeekOneMonday
-import com.hischedule.app.scraper.JwAccountStore
+import com.hischedule.app.ui.AccountStatus
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.EmptyHint
 import com.hischedule.app.ui.components.EmptyRoomFilterBar
@@ -71,17 +70,16 @@ fun EmptyRoomScreen(
     onOpenLogin: () -> Unit,
 ) {
     val context = LocalContext.current
-    // 只在「本机从没存过账号」时把读不到校区判成「要先登录」；存过账号但读不到，
-    // 可能是网络或教务临时抽风，保留原来的「点刷新重试」，别把人也赶去登录页。
-    val neverSignedIn = remember(context) { JwAccountStore.load(context) == null }
     val semester by vm.selectedSemester.collectAsState()
     val state by vm.emptyRoomState.collectAsState()
-    // 账号离线态与考试 / 成绩页共享：实际请求教务确认会话不可用就直接进登录引导，不自动发查询去撞失败。
-    val accountOffline by vm.accountOffline.collectAsState()
+    // 账号状态与考试 / 成绩 / 我的页共享同一份：离线 / 未登录直接进登录引导，不自动发查询去撞失败；
+    // 确认在线后才开始查；核验中停在「正在准备查询…」。
+    val accountStatus by vm.accountStatus.collectAsState()
     val settings by vm.settings.collectAsState()
     val sheetHost = LocalGlassSheetHost.current
-    val sessionBlocked = neverSignedIn || accountOffline == true
-    val sessionReady = !sessionBlocked && accountOffline == false
+    val sessionBlocked = accountStatus == AccountStatus.Offline ||
+        accountStatus == AccountStatus.NotSignedIn
+    val sessionReady = accountStatus == AccountStatus.Online
 
     val today = LocalDate.now()
     val thisWeek = currentTeachingWeek(semester, today)
@@ -141,17 +139,6 @@ fun EmptyRoomScreen(
     /** 地点面板里的草稿校区：选中楼栋前不改已生效校区，也不动当前结果。 */
     var draftCampusId by remember { mutableStateOf<String?>(null) }
 
-    // 周历必须和课表共用「第 1 周周一」这个锚点：教务给的开学日可能不是周一，
-    // 直接从开学日加天数会把周三算成周一。开学日未知时只写星期，不假装有日期。
-    val weekOneMonday = semester?.startDate?.let(::semesterWeekOneMonday)
-    val weekDates = remember(weekOneMonday, week) {
-        val first = weekOneMonday?.plusWeeks((week - 1).toLong())
-        if (first != null) {
-            List(7) { offset -> first.plusDays(offset.toLong()) }
-        } else {
-            List(7) { null }
-        }
-    }
     // 刷新按钮：条件没变也要重查一次，靠这个记数把 LaunchedEffect 再点一次火。
     var reloadToken by remember { mutableIntStateOf(0) }
 
@@ -270,18 +257,12 @@ fun EmptyRoomScreen(
         Column(verticalArrangement = Arrangement.spacedBy(SettingsStyle.CardGap)) {
             EmptyRoomFilterBar(
                 week = week,
-                totalWeeks = totalWeeks,
                 dayOfWeek = day,
-                weekDates = weekDates,
                 blocks = blocks,
                 lastPeriod = lastPeriod,
                 selectedBlocks = pickedBlocks,
                 campusName = campusName,
                 buildingName = appliedBuildingName,
-                canGoPreviousWeek = week > 1,
-                canGoNextWeek = week < totalWeeks,
-                onPreviousWeek = { week = (week - 1).coerceAtLeast(1) },
-                onNextWeek = { week = (week + 1).coerceAtMost(totalWeeks) },
                 onPickWeek = {
                     sheetHost?.show { close ->
                         WheelPickerSheet(
@@ -292,7 +273,6 @@ fun EmptyRoomScreen(
                                     initialIndex = (week - 1).coerceIn(0, totalWeeks - 1),
                                 ),
                             ),
-                            note = "只换周次，${weekdayLabel(day)}不变。",
                             onDismiss = close,
                             onConfirm = { picked ->
                                 week = (picked.firstOrNull() ?: week - 1) + 1
@@ -390,7 +370,7 @@ fun EmptyRoomScreen(
                 // 那句话是假的，其实什么都没在跑（教务没登录、会话过期、网络不通都会走这里）。
                 // 说清事实并给出下一步，用户才知道是去登录还是点刷新。
                 campusId == null && !state.optionsLoading && state.campuses.isEmpty() &&
-                    (neverSignedIn || state.sessionExpired) ->
+                    state.sessionExpired ->
                     EmptyRoomPane.LoginRequired
                 campusId == null && !state.optionsLoading && state.campuses.isEmpty() ->
                     EmptyRoomPane.Hint("没读到校区，点右上角刷新重试")
@@ -432,6 +412,8 @@ fun EmptyRoomScreen(
                         LoginRequiredHint(
                             icon = AppIcons.DoorOpen,
                             verb = "查询空教室",
+                            // 离线才说「登录已过期」，未登录说「登录教务后可…」。
+                            expired = accountStatus == AccountStatus.Offline,
                             onLogin = onOpenLogin,
                         )
                     }
@@ -445,9 +427,15 @@ fun EmptyRoomScreen(
                                 .entries
                                 .sortedByDescending { it.value.size }
                         }
-                        // 结果头：先回答「有几间、什么时候查的」，再往下读楼栋。
-                        // 改条件时不再整屏清空结果（那会让人以为查询失败），
-                        // 只在右侧把时间换成「查询中…」，新结果回来原地替换。
+                        // 结果头：先回答「哪里、有几间、什么时候查的」。
+                        // 正常只有一栋，楼栋名和总数合成一行（「博文楼 · 41 间空教室」），
+                        // 卡片不再重复写楼栋标题；兜底混入多栋时才单独报总数，各卡片标自己的楼栋与间数。
+                        val headline = if (grouped.size == 1) {
+                            val building = grouped.first().key.ifBlank { null }
+                            listOfNotNull(building, "${roomsInCampus.size} 间空教室").joinToString(" · ")
+                        } else {
+                            "${roomsInCampus.size} 间空教室"
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -455,7 +443,7 @@ fun EmptyRoomScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "${roomsInCampus.size} 间空教室",
+                                text = headline,
                                 fontSize = AppType.RowTitle,
                                 fontWeight = FontWeight.Medium,
                                 color = TextPrimary,
@@ -475,12 +463,10 @@ fun EmptyRoomScreen(
                         }
                         grouped.forEach { (building, rooms) ->
                             SettingsCard(
-                                // 只有一栋时标题不写数字：上面那行「41 间空教室」已经报了总数，
-                                // 再写一次「博文楼 · 41 间」是同一个数字说两遍（用户指出的）。
                                 title = if (grouped.size > 1) {
                                     "$building · ${rooms.size} 间"
                                 } else {
-                                    building.ifBlank { null }
+                                    null
                                 },
                                 dividerStart = SettingsStyle.DividerStartNoIcon,
                             ) {
@@ -492,10 +478,6 @@ fun EmptyRoomScreen(
                         }
                     }
                 }
-            }
-
-            if (roomsInCampus.isNotEmpty()) {
-                PageNote("来自教务「空闲教室查询」，需要教务在线；只代表查询这一秒的状态。")
             }
         }
     }
@@ -514,9 +496,6 @@ private fun EmptyRoomRow(room: EmptyRoom) {
 }
 
 // ---------------------------------------------------------------- 文案与小工具
-
-private fun weekdayLabel(day: Int): String =
-    listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日").getOrNull(day - 1) ?: "周一"
 
 /**
  * 勾选的大节 → 连续的节次区间（含端点）。

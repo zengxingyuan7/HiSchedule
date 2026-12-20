@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,8 @@ import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.JwSchools
 import com.hischedule.app.scraper.JwStudentProfile
 import com.hischedule.app.scraper.JwTicketStore
+import com.hischedule.app.ui.AccountStatus
+import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AvatarPresence
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PageTopBar
@@ -76,12 +79,16 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun StudentAccountScreen(
+    vm: ScheduleViewModel,
     onBack: () -> Unit,
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
     refreshSignal: Int = 0,
 ) {
     val context = LocalContext.current
+    // 账号真实状态：全 App 唯一一份，和成绩 / 考试 / 空教室 / 我的页同步。
+    val accountStatus by vm.accountStatus.collectAsState()
+    LaunchedEffect(Unit) { vm.syncAccountSession(context) }
     val school = remember {
         JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
     }
@@ -111,7 +118,12 @@ fun StudentAccountScreen(
     val account = state.account
     val user = account?.user.orEmpty()
     val profile = state.profile
-    val online = state.online && account != null
+    // 以共享账号状态为准；只有核验中（Unknown）才用本机票据作为过渡显示。
+    val online = account != null && when (accountStatus) {
+        AccountStatus.Online -> true
+        AccountStatus.Offline, AccountStatus.NotSignedIn -> false
+        AccountStatus.Unknown -> state.online
+    }
     val name = profile?.name?.takeIf { it.isNotBlank() }
     val displayName = name ?: user.ifBlank { "未登录" }
     val missingProfile = profile == null || profile.name.isBlank()

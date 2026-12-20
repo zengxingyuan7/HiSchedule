@@ -158,6 +158,7 @@ import com.hischedule.app.ui.theme.DimmedCourseTone
 import com.hischedule.app.ui.theme.CourseTones
 import com.hischedule.app.ui.theme.LocalAppColors
 import com.hischedule.app.ui.theme.LocalDarkTheme
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.OnInteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
@@ -381,7 +382,7 @@ private fun SemesterSwitchSheet(
                         Icon(
                             imageVector = AppIcons.Check,
                             contentDescription = "当前学期",
-                            tint = InteractionInk,
+                            tint = Accent,
                             modifier = Modifier.size(SwitchCheckSize),
                         )
                     }
@@ -2045,7 +2046,14 @@ private fun buildWeekGridModel(
                 // 同格压着的课都算进这一叠：本周课和其他周的非本周课撞在同一格时，
                 // 点开也要能看到那门这周不上的课（它有自己单独的「非本周」小标），
                 // 只是不能把它当成「本周还在上的一门」——所以每门课各自带上非本周状态。
-                val others = groups.filter { g -> g !== members && g.any { drawn.overlaps(it) } }
+                val others = groups.filter { group ->
+                    group !== members &&
+                        // 同名不同时段是这门课的另一段，不是「同格压着的另一门课」：
+                        // 带进这一叠，详情卡会按课名把它们并回去，又把别的周次摊进来
+                        // （2026-12-19 用户报「点开的卡里出现了别的周」）。
+                        group.first().name != drawn.name &&
+                        group.any { drawn.overlaps(it) }
+                }
                 // 点中的这门排第一：详情卡按这个顺序显示，不能让它被周次排序顶下去。
                 val stack = (listOf(anchor) + members.filter { it.id != anchor.id } + others.flatten())
                     .distinctBy { it.id }
@@ -2081,17 +2089,21 @@ private fun buildWeekGridModel(
 }
 
 /**
- * 同一天里同名且节次相交的课并成一组。
+ * 同一天里同名、且**起止节次完全一样**的课并成一组。
  *
- * 教务导出来的课常常一课多行：单周一条、双周一条，节次完全一样。
- * 它们本来就是同一门课，画成两块只会互相盖住、点开又是一堆同名卡片。
+ * 教务导出来的课常常一课多行：单周一条、双周一条，节次完全一样，那是同一段课。
+ * **不能按「节次相交」并**：手动建的两条同名课（5-6 节 第 7 周、6-8 节 第 8 周）只相交一节，
+ * 是两段不同的课；按相交并会画出一个 5-8 节的假块，点开还会把另一段的周次摊进同一张卡
+ * （2026-12-19 用户报的问题）。
  */
-private fun mergeSameNameBlocks(courses: List<Course>): List<MutableList<Course>> {
+internal fun mergeSameNameBlocks(courses: List<Course>): List<MutableList<Course>> {
     val groups = mutableListOf<MutableList<Course>>()
     courses.forEach { course ->
         val target = groups.firstOrNull { group ->
-            group.first().name == course.name &&
-                group.any { it.startPeriod <= course.endPeriod && it.endPeriod >= course.startPeriod }
+            val head = group.first()
+            head.name == course.name &&
+                head.startPeriod == course.startPeriod &&
+                head.endPeriod == course.endPeriod
         }
         if (target != null) target.add(course) else groups.add(mutableListOf(course))
     }
@@ -2101,12 +2113,13 @@ private fun mergeSameNameBlocks(courses: List<Course>): List<MutableList<Course>
 /**
  * 点中的这一叠课 → 详情卡要显示的课程列表。
  *
- * 「同名 + 同一天 + 节次相交」的行算同一门课的同一段：把它们都带上，详情卡把周次并起来，
- * 单周 / 双周两条并完正好是「第1-16周」，而不是只显示这周真正上的那一条。
- * 只并这一段：这门课在别的星期、别的节次的段不拉进来——点周一 1-2 节，卡片就只讲周一 1-2 节，
- * 不再把整周三门课的时段全摊开。课名不同的各成一门，点中的那门排第一。
+ * 「同名 + 同一天 + **同一时段**」的行算同一门课的同一段（单周 / 双周两条）：把它们都带上，
+ * 详情卡按「星期 + 节次 + 钟点」去重后仍是一行时间，周次取并集。
+ * 只并这一段：这门课在别的星期、别的节次的段不拉进来——点周一 1-2 节，卡片就只讲周一 1-2 节。
+ * **节次只是相交（5-6 与 6-8）不算同一段**：那是两段不同的课，并起来会把别的周次摊进这张卡
+ * （2026-12-19 用户报的问题）。课名不同的各成一门，点中的那门排第一。
  */
-private fun expandSameSlotRows(
+internal fun expandSameSlotRows(
     stack: List<Course>,
     semesterCourses: List<Course>,
     totalWeeks: Int,
@@ -2119,8 +2132,8 @@ private fun expandSameSlotRows(
             course.name == anchor.name &&
                 course.semesterId == anchor.semesterId &&
                 course.dayOfWeek == anchor.dayOfWeek &&
-                course.startPeriod <= anchor.endPeriod &&
-                course.endPeriod >= anchor.startPeriod
+                course.startPeriod == anchor.startPeriod &&
+                course.endPeriod == anchor.endPeriod
         }
         result += anchor
         result += sortCoursesForDetail(sameSlot.filter { it.id != anchor.id }, totalWeeks)

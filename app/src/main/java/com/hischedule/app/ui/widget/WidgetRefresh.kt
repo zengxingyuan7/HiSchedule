@@ -60,8 +60,11 @@ object WidgetRefresh {
         val repo = ScheduleRepository.get(context)
         val settings = repo.userSettings.first()
         val semesters = repo.semesters.first()
-        // 和挂件内容同一口径：选中的那张今天还在范围内就用它，否则用今天正在上的那张。
-        val semester = semesters.activeSemesterFor(settings.selectedSemesterId)
+        // 和挂件内容同一口径：先取今天正在上的那张，取不到再退回用户选中的那张。
+        // `activeSemesterFor` 在 startDate == null 时恒 null（covers 要求开学日），
+        // 只认它会让没拿到校历的课表完全排不上边界闹钟。
+        val selected = semesters.firstOrNull { it.id == settings.selectedSemesterId }
+        val semester = semesters.activeSemesterFor(settings.selectedSemesterId) ?: selected
         val courses = semester?.let { repo.courses(it.id).first() }.orEmpty()
 
         val now = LocalDateTime.now()
@@ -75,16 +78,21 @@ object WidgetRefresh {
         // 只看今天与明天：更远的边界由明天的闹钟响应时再往后排，避免一次挂上百个。
         repeat(2) { offset ->
             val date: LocalDate = today.plusDays(offset.toLong())
-            val week = currentTeachingWeek(semester, date)
-            courses.filter { course ->
-                course.dayOfWeek == date.dayOfWeek.value &&
-                    (week == null || week in WeekExpression.parse(course.weeksExpr, totalWeeks))
-            }.forEach { course ->
-                settings.periodTimes.firstOrNull { it.period == course.startPeriod }?.start?.let {
-                    moments += LocalDateTime.of(date, it)
-                }
-                settings.periodTimes.firstOrNull { it.period == course.endPeriod }?.end?.let {
-                    moments += LocalDateTime.of(date, it)
+            val term = semester?.termStateOn(date)
+            // 学期前 / 学期后不排课程边界；`week == null` 只表示「算不出周次」，
+            // 不能当成「没有开学日」去绕过周过滤（否则假期里也会按星期几排闹钟）。
+            if (term != WidgetTermState.BEFORE && term != WidgetTermState.AFTER) {
+                val week = currentTeachingWeek(semester, date)
+                courses.filter { course ->
+                    course.dayOfWeek == date.dayOfWeek.value &&
+                        (week == null || week in WeekExpression.parse(course.weeksExpr, totalWeeks))
+                }.forEach { course ->
+                    settings.periodTimes.firstOrNull { it.period == course.startPeriod }?.start?.let {
+                        moments += LocalDateTime.of(date, it)
+                    }
+                    settings.periodTimes.firstOrNull { it.period == course.endPeriod }?.end?.let {
+                        moments += LocalDateTime.of(date, it)
+                    }
                 }
             }
         }
