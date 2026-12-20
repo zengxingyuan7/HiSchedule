@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
@@ -57,6 +58,9 @@ private val MinBarHeight = 6.dp
 
 /** 只圆柱顶，柱底落平在共同基线上。 */
 private val BarShape = RoundedCornerShape(topStart = AppRadius.Tag, topEnd = AppRadius.Tag)
+
+/** 区间标签的行高：不显式指定会继承 Material 默认 24sp 行高，视觉上把标签推离柱子。 */
+private val AxisLabelLineHeight = 16.sp
 
 /** 单根柱子从 0 长到目标高度的时长。 */
 private const val BarGrowMs = 360
@@ -171,13 +175,14 @@ fun ScoreDistributionBar(
                 }
             }
         }
-        Spacer(Modifier.height(AppSpacing.Sm))
+        Spacer(Modifier.height(AppSpacing.Xs))
         // 区间行：和上方柱居中对应，不再让标签落在与色块无关的等分格子里。
         Row(modifier = Modifier.fillMaxWidth()) {
             segments.forEach { segment ->
                 Text(
                     text = segment.label,
                     fontSize = AppType.Footnote,
+                    lineHeight = AxisLabelLineHeight,
                     color = TextSecondary,
                     maxLines = 1,
                     softWrap = false,

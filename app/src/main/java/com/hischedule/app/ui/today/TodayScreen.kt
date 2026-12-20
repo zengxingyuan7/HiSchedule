@@ -1,5 +1,6 @@
 package com.hischedule.app.ui.today
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,11 +39,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.R
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.ExamPhase
@@ -72,6 +77,8 @@ import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.AccentPale
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CardDivider
 import com.hischedule.app.ui.theme.CourseTone
@@ -97,9 +104,10 @@ import java.time.temporal.ChronoUnit
  * 这一页只回答「今天是什么日子、此刻最该看哪节课、接下来还有哪些」。
  *
  * 版面自上而下：
- * 1. **海报页头**：`12月19日`（`Display` 36sp，月与日同一字号）在上、`周六` 在下，两行随滚动淡出
- *    （`FadeAwayTitle`）；`周六` 下方一行三张等宽白色快捷卡片（空教室 / 考试 / 成绩，图标在上文字在下、
- *    墨色，`Accent` 只留给今日与选中态）。页头不写教学周次。
+ * 1. **日历页头**：顶部 28dp 留白 + 小字眉题 `2026年`，下方大号日号 `19`（`Metric` 44sp）在左，
+ *    右侧一列 `12月`（13sp 次级灰）+ Accent 蓝小胶囊 `周六`（全页唯一强调色点缀），整体随滚动淡出
+ *    （`FadeAwayTitle`）；留 20dp 后是一行三张等宽白色快捷卡片（空教室 / 考试 / 成绩，图标在上
+ *    文字在下、墨色）。页头不写教学周次。
  * 2. **议程卡**（`AgendaCard`）：一张白卡收住「此刻」和今天剩下的条目，读成一页日程纸。
  *    焦点格（`FocusCell`）：8dp 课程色圆点 + 13sp 状态字（进行中 / 下一节 / 即将开始）；
  *    右上 13sp 倒计时；44sp 开始时间 + 17sp 结束时间（`10:15 – 11:50`，一眼看出起止）；
@@ -318,7 +326,11 @@ fun TodayScreen(
                         ) {
                             EmptyDayBody(
                                 text = if (slots.isNotEmpty()) "今天的课都上完啦" else "今天没有课",
-                                emoji = "🎉",
+                                emojiRes = if (slots.isNotEmpty()) {
+                                    R.drawable.noto_partying_face
+                                } else {
+                                    R.drawable.noto_party_popper
+                                },
                             )
                             if (nextCourse != null) {
                                 AgendaDivider()
@@ -339,11 +351,12 @@ fun TodayScreen(
 }
 
 /**
- * 海报页头：`12月19日` → `周六` → 三张等宽白色快捷卡片。
+ * 日历数字块页头：年份眉题 + 大号日号 `19` + 右侧 `12月` / `周六` 胶囊，下方三张等宽白色快捷卡片。
  *
- * 位置（2026-12-19 调整）：日期组不再贴死状态栏，上方留 `AppSpacing.Lg`；日期与 `周六`
- * 两行随滚动淡出（`FadeAwayTitle`），不参与淡化缩放的入口行只随页面正常上滚。
- * 日期读成一个完整日期：`12月19日` 整串同字号（`Display` 36sp）；页头不写教学周次。
+ * 参考 Apple 大标题页的呼吸节奏（2026-12-21 再调）：状态栏下方留 28dp，日期块上方加 12sp 灰色
+ * 眉题 `2026年`，日期块与快捷卡之间留 20dp；`周六` 做成 `AccentPale` 底 + `Accent` 字的小胶囊，
+ * 是全页唯一强调色点缀。整个日期块随滚动淡出（`FadeAwayTitle`），入口行只随页面正常上滚。
+ * 日号用 `Metric` 44sp 等宽数字做视觉重心，月份退为 13sp 次级灰，页头不写教学周次。
  *
  * 三个入口从「周六」右端的一排蓝色小字改成**独立一行三张等宽白卡**：
  * 白卡给出清楚的边界与点击区，墨色与全页黑白灰统一，`Accent` 蓝只留给今日与选中态；
@@ -366,32 +379,73 @@ private fun DayHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = SettingsStyle.ScreenPadding)
-            .padding(top = AppSpacing.Lg),
+            .padding(top = DayHeaderTopPadding),
     ) {
         FadeAwayTitle(scrollState = scrollState) {
-            Text(
-                text = "${today.monthValue}月${today.dayOfMonth}日",
-                style = AppTabular,
-                fontSize = AppType.Display,
-                lineHeight = DateLineHeight,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-            )
+            val weekday = WeekdayLabels[today.dayOfWeek.value - 1]
+            Column {
+                Text(
+                    text = "${today.year}年",
+                    fontSize = AppType.Footnote,
+                    lineHeight = MonthLineHeight,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Row(
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = "${today.year}年${today.monthValue}月${today.dayOfMonth}日 $weekday"
+                    },
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        text = today.dayOfMonth.toString(),
+                        style = AppTabular,
+                        fontSize = AppType.Metric,
+                        lineHeight = DayNumberLineHeight,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.width(DayMetaGap))
+                    Column(modifier = Modifier.padding(bottom = DayMetaLift)) {
+                        Text(
+                            text = "${today.monthValue}月",
+                            fontSize = AppType.BodySmall,
+                            lineHeight = MonthLineHeight,
+                            fontWeight = FontWeight.Medium,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Spacer(Modifier.height(DayMetaInnerGap))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(AccentPale)
+                                .padding(
+                                    horizontal = DayPillHPadding,
+                                    vertical = DayPillVPadding,
+                                ),
+                        ) {
+                            Text(
+                                text = weekday,
+                                fontSize = AppType.Footnote,
+                                lineHeight = WeekdayLineHeight,
+                                fontWeight = FontWeight.Medium,
+                                color = Accent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
         }
-        FadeAwayTitle(scrollState = scrollState) {
-            Text(
-                text = WeekdayLabels[today.dayOfWeek.value - 1],
-                fontSize = AppType.Hero,
-                lineHeight = WeekdayLineHeight,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        Spacer(Modifier.height(AppSpacing.Md))
+        Spacer(Modifier.height(AppSpacing.Xl))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(QuickEntryGap),
@@ -444,17 +498,23 @@ private fun QuickEntryCard(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            // 文字字形的下沿比行框收得更紧，整体下移 0.5dp 做光学居中，上下留白才一样宽。
+            modifier = Modifier.padding(top = QuickEntryOpticalShift),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // 三个入口统一 22dp、同一套尺寸与排版，不做任何单独放大或光学补偿。
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = TextPrimary,
-                modifier = Modifier.size(QuickEntryIconSize),
+                modifier = Modifier.requiredSize(QuickEntryIconSize),
             )
             Spacer(Modifier.height(AppSpacing.Xs))
             Text(
                 text = text,
                 fontSize = AppType.BodySmall,
+                lineHeight = QuickEntryLabelLineHeight,
                 fontWeight = FontWeight.Medium,
                 color = TextPrimary,
                 maxLines = 1,
@@ -474,6 +534,15 @@ private val QuickEntryHeight = 56.dp
 
 /** 快捷卡图标：与全页裸描边图标同一重量，22dp 配 13sp 文字不压字。 */
 private val QuickEntryIconSize = 22.dp
+
+/**
+ * 快捷卡文字行高：必须显式指定 16sp。
+ * 不写时会继承 Material 默认的 24sp 行高，文字下方多出一大截行距，整组内容看着偏上。
+ */
+private val QuickEntryLabelLineHeight = 16.sp
+
+/** 视差补偿：Column 顶部加 1dp 内边距，经父级垂直居中后内容净下移 0.5dp。 */
+private val QuickEntryOpticalShift = 1.dp
 
 @Composable
 private fun CourseFocusCell(slot: TodaySlot, tone: CourseTone, now: LocalDateTime) {
@@ -611,20 +680,21 @@ private fun TodaySlot.progressAt(now: LocalDateTime): Float? {
 }
 
 /**
- * 「今天没有课 / 🎉 今天的课都上完啦」那张安静区：小图 + 一句 13sp 灰字，居中。
+ * 「今天没有课 / 今天的课都上完啦」那张安静区：小图 + 一句 13sp 灰字，居中。
  *
- * 「今天没有课」与「今天的课都上完啦」都用上方彩色 🎉（不再用灰线日历；句尾不重复图标），
- * 后者文案与桌面挂件同步。
+ * 两张空态都用上方随包自带的 Noto 彩色表情（不用系统 emoji，避免各手机长相不一）：
+ * 「今天没有课」用礼花，「今天的课都上完啦」用派对脸，更贴「上完了、放松了」的语气；
+ * 句尾不重复图标，后者文案与桌面挂件同步。
  * 高度与议程卡的状态格一致（[agendaStatusCellHeight]），有课 ↔ 没课切换时卡片不跳；
  * 「下次」不写在这里，交给卡内下面那一条 `AgendaRow`——同一张卡里，一行事一行读。
  */
 @Composable
-private fun EmptyDayBody(text: String, emoji: String? = null) {
+private fun EmptyDayBody(text: String, @DrawableRes emojiRes: Int) {
     Box(
         modifier = Modifier.fillMaxWidth().height(agendaStatusCellHeight()),
         contentAlignment = Alignment.Center,
     ) {
-        EmptyScheduleHint(text = text, emoji = emoji, modifier = Modifier.padding(AppSpacing.Xl))
+        EmptyScheduleHint(text = text, emojiRes = emojiRes, modifier = Modifier.padding(AppSpacing.Xl))
     }
 }
 
@@ -649,7 +719,7 @@ private fun NoScheduleCard(hint: String, subtitle: String) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            EmptyScheduleHint(text = hint)
+            EmptyScheduleHint(text = hint, emojiRes = R.drawable.noto_beach_umbrella)
             Spacer(Modifier.height(AppSpacing.Sm))
             Text(
                 text = subtitle,
@@ -989,11 +1059,30 @@ private fun minutesUntil(from: LocalDateTime, to: LocalDateTime): Long {
 
 // ── 尺寸与文案 ─────────────────────────────────────────────────────────────
 
-/** 日期行 `12月19日` 的行高（`Display` 36sp）。 */
-private val DateLineHeight = 42.sp
+/** 大号日号（`Metric` 44sp）的行高。 */
+private val DayNumberLineHeight = 46.sp
 
-/** 第二行星期的行高（`Hero` 22sp）。 */
-private val WeekdayLineHeight = 28.sp
+/** 年份眉题与月份小字的行高（12sp / 13sp）。 */
+private val MonthLineHeight = 18.sp
+
+/** 星期胶囊文字的行高（12sp）。 */
+private val WeekdayLineHeight = 18.sp
+
+/** 页头距状态栏下方的顶部留白：参考 iOS 大标题页，给足呼吸空间。 */
+private val DayHeaderTopPadding = 28.dp
+
+/** 日号与右侧月份/星期列之间的间距。 */
+private val DayMetaGap = 10.dp
+
+/** 右侧信息列整体上提 2dp，让底部的星期胶囊更贴近大号日号。 */
+private val DayMetaLift = 2.dp
+
+/** 月份与星期胶囊之间留 2dp，紧收成一列。 */
+private val DayMetaInnerGap = 2.dp
+
+/** 星期胶囊的内边距：12sp 字配上下 2dp、左右 9dp，圆润但不臃肿。 */
+private val DayPillHPadding = 9.dp
+private val DayPillVPadding = 2.dp
 
 /** 进度条高度：3dp 圆头（2dp 在染底卡片上太细，看不出走了多少）。 */
 private val ProgressHeight = 3.dp
