@@ -7,15 +7,9 @@ import java.net.URL
  * 通道选择：进导课页时自己判断现在该走「校园网」还是「WEBVPN」（学校校外入口）。
  *
  * 用户不该为了导课先搞清楚自己连的是校园网还是流量——这件事几百毫秒就能问出来。
- * 判定顺序照抄参考实现（`GDOU-haida-schedule` 的 `probeGdouNetworkRoute`，GPL-3.0，
- * 原项目 © aoligei233666）：本文件是对其行为的 Kotlin 重写，许可同为 GPL-3.0。
- *
- *  1. `GET netcheck.gdou.edu.cn/go.php?code=jw`，**不跟随重定向**：
- *     - `Location` 指向 `wfw.gdou.edu.cn` → 直接判校外（一两百毫秒就出结果，
- *       校园网地址压根不用去试，校外的流量也就不会卡在连不通的 `jw` 上等超时）；
- *     - `Location` 指向 `jw.gdou.edu.cn` → 再验一次直连可达性，连不上照样判校外。
- *  2. `netcheck` 不可用（超时 / 不是 3xx / 域名解析失败）→ 直接探 `jw.gdou.edu.cn`
- *     能不能连上（3.5s 硬上限），连不上就是校外。
+ * 自动判定**校外通道（WEBVPN）优先，校园网其次**：WEBVPN 是公网可达的反代，校内校外都能用，
+ * 所以先探它能不能连上；连不上（微门户故障 / 网络受限）再回退探校园网直连。
+ * 探针超时 3.5s：校外流量探的是 WEBVPN，不会卡在连不通的校内地址上等超时。
  *
  * 结果在进程内缓存一份：同一所学校反复进出导课页不再重新探。
  * 用户手选过通道时以手选为准（见 [resolve] 的 `pref`），自动值只作为「下次默认」。
@@ -28,14 +22,7 @@ object JwNativeRouter {
     /** 自动（默认）。其余取值是 [JwNativeChannel.key]，表示用户手选。 */
     const val AUTO = "auto"
 
-    private const val NETCHECK_URL = "https://netcheck.gdou.edu.cn/go.php?code=jw"
-
-    /**
-     * 探针超时。两个都刻意压得比较短：
-     *  - `netcheck` 正常情况下就是个 302，三秒已经是「它挂了」的量级；
-     *  - 直连可达性上限 3.5s 与参考实现一致，**校外流量最多等这么久**就会切到微门户。
-     */
-    private const val NETCHECK_TIMEOUT_MS = 3_000
+    /** 可达性探针超时：3.5s 硬上限，避免网络异常时在登录页干等。 */
     private const val DIRECT_TIMEOUT_MS = 3_500
 
     private const val UA =
@@ -58,7 +45,7 @@ object JwNativeRouter {
     @Volatile
     private var generation = 0L
 
-    /** 上次自动判定是不是「校外」。UI 拿它显示「自动（校外）」这类小字。 */
+    /** 上次自动判定选中的是不是校外通道。UI 拿它显示「自动（校外）」这类小字。 */
     @Volatile
     var lastProbeOffCampus: Boolean? = null
         private set
@@ -78,17 +65,20 @@ object JwNativeRouter {
         // 探测会阻塞几秒：先记下代数，回来再比对。探测期间网络变了（invalidate 递增）
         // 就不能把这次基于旧网络的结论写回缓存。
         val probeGeneration = generation
+        val offCampus = list.firstOrNull { it.offCampus }
         val campus = list.firstOrNull { !it.offCampus }
-        val wfw = list.firstOrNull { it.offCampus }
         val picked = when {
-            campus == null -> wfw ?: list.first()
-            wfw == null -> campus
-            isOffCampus(campus) -> wfw
-            else -> campus
+            offCampus == null -> campus ?: list.first()
+            campus == null -> offCampus
+            // 校外通道优先：WEBVPN 校内外都可达；只有探不通时才回退校园网直连。
+            reachable(offCampus) -> offCampus
+            reachable(campus) -> campus
+            else -> offCampus
         }
         if (probeGeneration == generation) {
             cached = cacheKey to picked
         }
+        lastProbeOffCampus = picked.offCampus
         return picked
     }
 
@@ -122,44 +112,9 @@ object JwNativeRouter {
 
     // ---------------------------------------------------------------- 探针
 
-    /**
-     * 现在是不是在校外。
-     *
-     * 判定只依赖「`jw.gdou.edu.cn` 连不连得上」这一个事实：`netcheck` 只是让我们
-     * 在校外时**不必**去等那 3.5s——它给不出结论时，结论由直连探针来给。
-     */
-    private fun isOffCampus(campus: JwNativeChannel): Boolean {
-        netcheckLocation()?.let { location ->
-            if (location.contains("wfw.gdou.edu.cn")) {
-                lastProbeOffCampus = true
-                return true
-            }
-            // 指向教务就直接信它，但还要确认教务真的能连上：
-            // 有些网络下 netcheck 仍返回校内入口，实际却连不进去。
-        }
-        val direct = directReachable(campus)
-        lastProbeOffCampus = !direct
-        return !direct
-    }
-
-    /** `netcheck` 的 302 落地地址；不是重定向（或失败）返回 null。 */
-    private fun netcheckLocation(): String? {
-        val conn = open(NETCHECK_URL, NETCHECK_TIMEOUT_MS) ?: return null
-        return try {
-            val code = runCatching { conn.responseCode }.getOrDefault(-1)
-            if (code in 300..399) {
-                conn.getHeaderField("Location")?.trim()?.takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
-        } finally {
-            runCatching { conn.disconnect() }
-        }
-    }
-
-    /** 教务登录页能不能连上。**只看响应码**，不读 body——body 在校外可能是一整个超时。 */
-    private fun directReachable(campus: JwNativeChannel): Boolean {
-        val url = campus.apiBase.trimEnd('/') + "/xtgl/login_slogin.html"
+    /** 这条通道的教务登录页能不能连上。**只看响应码**，不读 body——不可达时 body 可能是一整个超时。 */
+    private fun reachable(channel: JwNativeChannel): Boolean {
+        val url = channel.apiBase.trimEnd('/') + "/xtgl/login_slogin.html"
         val conn = open(url, DIRECT_TIMEOUT_MS) ?: return false
         return try {
             runCatching { conn.responseCode in 1..499 }.getOrDefault(false)
