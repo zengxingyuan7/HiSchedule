@@ -68,7 +68,8 @@ Text("08:00", style = AppTabular, fontSize = AppType.Footnote)
 ```
 
 **什么时候用**：数字成列、或数字会原地改写的地方——课表时间轴起止时间、日期列、
-今日页倒计时与列表时间列、成绩页汇总卡的绩点与指标、统计数字。
+上课时间页的节次起止时刻、今日页倒计时与列表时间列、考试页日期列与时段、
+课程详情卡钟点、成绩页汇总卡的绩点与指标及列表分数列、空教室结果数量与更新时间、统计数字。
 **什么时候别用**：正文、标题、带中文的整句。等宽只对阿拉伯数字生效，套在整段上会让字距发松。
 在已有 `TextStyle`（如 `MaterialTheme.typography.labelSmall`）里合并时用
 `.copy(fontFeatureSettings = TabularDigits)`。

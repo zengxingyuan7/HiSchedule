@@ -45,6 +45,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.splitTermKey
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
@@ -73,6 +74,7 @@ fun ExamScreen(
     val syncing by vm.examsSyncing.collectAsState()
     // 账号状态只读共享的唯一一份（在线 / 离线 / 未登录 / 核验中），本页不再自己猜。
     val accountStatus by vm.accountStatus.collectAsState()
+    val accountCheckUnreachable by vm.accountCheckUnreachable.collectAsState()
     val sessionExpired = accountStatus == AccountStatus.Offline
     val context = LocalContext.current
     // 倒计时在一帧内算一次就够：这一页不是秒表，分钟级变化看得见的就是「还有几天」。
@@ -130,7 +132,15 @@ fun ExamScreen(
         StateTransition(state = examState, label = "examState") { state ->
             when (state) {
                 "loading" -> HintSlot { CenteredHint("正在获取考试安排…") }
-                "checking" -> HintSlot { CenteredHint("正在确认登录状态…") }
+                "checking" -> HintSlot {
+                    CenteredHint(
+                        if (accountCheckUnreachable) {
+                            "无法确认登录状态，请检查网络后重试"
+                        } else {
+                            "正在确认登录状态…"
+                        },
+                    )
+                }
                 "empty" -> HintSlot {
                     // 缓存为空不等于「真没考试」：没登录 / 会话过期时说那句是谎报；
                     // 已确认在线还为空才是真的还没有考试。
@@ -235,6 +245,7 @@ private fun ExamListRow(exam: Exam, now: LocalDateTime) {
             if (date != null) {
                 Text(
                     text = date.format(MONTH_DAY_FORMAT),
+                    style = AppTabular,
                     fontSize = AppType.BodySmall,
                     fontWeight = FontWeight.Medium,
                     color = TextSecondary,
@@ -285,6 +296,7 @@ private fun ExamListRow(exam: Exam, now: LocalDateTime) {
                 Spacer(Modifier.height(AppSpacing.Xs))
                 Text(
                     text = time,
+                    style = AppTabular,
                     fontSize = AppType.BodySmall,
                     color = TextSecondary,
                     maxLines = 1,
