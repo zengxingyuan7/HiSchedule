@@ -72,6 +72,7 @@ import com.hischedule.app.domain.DEFAULT_SEMESTER_WEEKS
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
+import com.hischedule.app.ui.design.TabularDigits
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTag
 import com.hischedule.app.ui.design.AppType
@@ -438,6 +439,8 @@ private fun CourseDetailCard(
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = AppType.BodySmall,
                                 lineHeight = 18.sp,
+                                // 多时段逐行往下排时，等宽数字让冒号与短横上下对齐。
+                                fontFeatureSettings = TabularDigits,
                                 color = TextSecondary,
                             ),
                         )

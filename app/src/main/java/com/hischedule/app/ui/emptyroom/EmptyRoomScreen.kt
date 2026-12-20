@@ -42,6 +42,7 @@ import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
@@ -75,6 +76,7 @@ fun EmptyRoomScreen(
     // 账号状态与考试 / 成绩 / 我的页共享同一份：离线 / 未登录直接进登录引导，不自动发查询去撞失败；
     // 确认在线后才开始查；核验中停在「正在准备查询…」。
     val accountStatus by vm.accountStatus.collectAsState()
+    val accountCheckUnreachable by vm.accountCheckUnreachable.collectAsState()
     val settings by vm.settings.collectAsState()
     val sheetHost = LocalGlassSheetHost.current
     val sessionBlocked = accountStatus == AccountStatus.Offline ||
@@ -354,8 +356,15 @@ fun EmptyRoomScreen(
             val pane: EmptyRoomPane = when {
                 // 账号离线（与考试 / 成绩页共享）或从未登录：不等自动查询失败，直接给登录引导。
                 sessionBlocked -> EmptyRoomPane.LoginRequired
-                // 本地票据还没判定完：先停在加载态，别抢着发请求。
-                !sessionReady -> EmptyRoomPane.Hint("正在准备查询…")
+                // 本地票据还没判定完：先停在加载态，别抢着发请求；网络不通没得出
+                // 结论时（仍是 Unknown）说清「无法确认」而不是一直转圈。
+                !sessionReady -> EmptyRoomPane.Hint(
+                    if (accountCheckUnreachable) {
+                        "无法确认登录状态，请检查网络后重试"
+                    } else {
+                        "正在准备查询…"
+                    },
+                )
                 // 会话失效（没登录 / 过期）统一走登录引导，页面里就有「去登录」，
                 // 不再靠全局 Snackbar 一闪而过；其它失败照旧显示具体错误。
                 state.error != null && state.sessionExpired &&
@@ -444,6 +453,7 @@ fun EmptyRoomScreen(
                         ) {
                             Text(
                                 text = headline,
+                                style = AppTabular,
                                 fontSize = AppType.RowTitle,
                                 fontWeight = FontWeight.Medium,
                                 color = TextPrimary,
@@ -456,6 +466,7 @@ fun EmptyRoomScreen(
                             if (stamp.isNotEmpty()) {
                                 Text(
                                     text = stamp,
+                                    style = AppTabular,
                                     fontSize = AppType.BodySmall,
                                     color = TextSecondary,
                                 )

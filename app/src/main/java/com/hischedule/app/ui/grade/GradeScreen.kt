@@ -81,6 +81,7 @@ import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.HintSlot
@@ -123,6 +124,7 @@ fun GradeScreen(
     val syncing by vm.gradesSyncing.collectAsState()
     // 账号状态只读共享的唯一一份（在线 / 离线 / 未登录 / 核验中），本页不再自己猜。
     val accountStatus by vm.accountStatus.collectAsState()
+    val accountCheckUnreachable by vm.accountCheckUnreachable.collectAsState()
     val sessionExpired = accountStatus == AccountStatus.Offline
     val subScoreLoading by vm.subScoreLoading.collectAsState()
     val subScoreFailed by vm.subScoreFailed.collectAsState()
@@ -182,7 +184,15 @@ fun GradeScreen(
         StateTransition(state = gradeState, label = "gradeState") { state ->
             when (state) {
                 "loading" -> HintSlot { CenteredHint("正在获取成绩…") }
-                "checking" -> HintSlot { CenteredHint("正在确认登录状态…") }
+                "checking" -> HintSlot {
+                    CenteredHint(
+                        if (accountCheckUnreachable) {
+                            "无法确认登录状态，请检查网络后重试"
+                        } else {
+                            "正在确认登录状态…"
+                        },
+                    )
+                }
                 "empty" -> HintSlot {
                     // 缓存为空不等于「真没成绩」：没登录 / 会话过期时说那句是谎报；
                     // 已确认在线还为空才是真的还没有成绩。
@@ -256,6 +266,7 @@ fun GradeScreen(
                                                 // 没通过的分数用危险色标住，一眼就知道哪门要重修。
                                                 Text(
                                                     text = grade.scoreText,
+                                                    style = AppTabular,
                                                     fontSize = AppType.Title,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = if (grade.passed) TextPrimary else DangerInk,
@@ -752,6 +763,7 @@ private fun SubScoreColumn(sub: GradeSubScore, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(AppSpacing.Xs))
         Text(
             text = sub.scoreText,
+            style = AppTabular,
             fontSize = AppType.Hero,
             fontWeight = FontWeight.SemiBold,
             color = if (failed) DangerInk else TextPrimary,
