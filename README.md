@@ -164,7 +164,7 @@
 
 ## 从源码构建
 
-- JDK 25（未安装时 Gradle 会通过 foojay 工具链自动下载；CI 使用 Temurin 25）
+- JDK 17 及以上即可启动 Gradle（项目配置的 Gradle daemon 需要 Java 25，未安装时由 foojay 自动下载；CI 使用 Temurin 25）
 - Android SDK：Platform API 37、build-tools 36.0.0
 - Gradle Wrapper 自带（Gradle 9.6.0）
 
