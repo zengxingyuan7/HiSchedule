@@ -367,6 +367,11 @@ internal object JwAccountStateCache {
         readLocked(context).also { snapshot = it }
     }
 
+    /** 退出登录时同步清空：刷新完成前不再读到旧姓名 / 旧账号。 */
+    fun clear() {
+        snapshot = null
+    }
+
     private suspend fun readLocked(context: Context): JwAccountUiState =
         withContext(Dispatchers.IO) {
             readJwAccountState(context.applicationContext)
@@ -378,9 +383,7 @@ private fun readJwAccountState(context: Context): JwAccountUiState {
     val account = JwAccountStore.load(context)
         ?: return JwAccountUiState(account = null, online = false)
     val school = JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
-    val hasTicket = school.routes.any { route ->
-        JwTicketStore.load(context, route.casLoginUrl, account.user) != null
-    }
+    val hasTicket = JwTicketStore.loadBound(context, school, account.user) != null
     return JwAccountUiState(
         account = account,
         online = hasTicket,

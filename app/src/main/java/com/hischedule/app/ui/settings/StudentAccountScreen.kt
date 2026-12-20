@@ -324,9 +324,7 @@ private data class AccountPageState(
 
 private fun readAccountState(context: Context, school: JwSchool): AccountPageState {
     val account = JwAccountStore.load(context) ?: return AccountPageState(null, false, null)
-    val online = school.routes.any { route ->
-        JwTicketStore.load(context, route.casLoginUrl, account.user) != null
-    }
+    val online = JwTicketStore.loadBound(context, school, account.user) != null
     return AccountPageState(
         account = account,
         online = online,

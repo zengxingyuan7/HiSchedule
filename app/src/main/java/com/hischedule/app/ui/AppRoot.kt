@@ -1110,6 +1110,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     // 账号区当次翻成未登录。已经在「我的」页，不用再导航。
                                     onLogout = {
                                         JwAccountLogout.perform(context, schoolForJw())
+                                        // 同步清掉账号卡缓存，刷新完成前不露旧姓名 / 旧账号。
+                                        JwAccountStateCache.clear()
                                         // 共享账号状态同步落成未登录，所有读它的页面一起翻过去。
                                         vm.markAccountSignedOut()
                                         accountRefresh += 1
@@ -1267,6 +1269,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                 onOpenLogin = { openLogin(ROUTE_ACCOUNT) },
                                 onLogout = {
                                     JwAccountLogout.perform(context, schoolForJw())
+                                    // 同步清掉账号卡缓存，刷新完成前不露旧姓名 / 旧账号。
+                                    JwAccountStateCache.clear()
                                     // 共享账号状态同步落成未登录，所有读它的页面一起翻过去。
                                     vm.markAccountSignedOut()
                                     accountRefresh += 1

@@ -226,6 +226,9 @@ class JwNativeSession(private val channel: JwNativeChannel) {
         fingerprintBound = false
         cachedForm = null
         cachedFormAt = 0L
+        // 排障痕迹里可能有服务端返回的页面原文（含姓名 / 学号），退出 / 换人后一并清掉。
+        lastHtml = ""
+        trace.setLength(0)
     }
 
     /** 让预准备的表单作废（提交失败后下一次重新拉登录页），Cookie / 指纹保留。 */

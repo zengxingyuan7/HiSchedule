@@ -32,6 +32,38 @@ object JwAccountStore {
     private const val KEY_LIST = "list"
     private const val KEY_ACTIVE = "active"
 
+    /** 本机缓存的成绩 / 考试属于哪个学号：退出登录后保留，用来在换人登录时清掉上一个学生的数据。 */
+    private const val KEY_RESULTS_OWNER = "results_owner"
+
+    /**
+     * 只读当前学号（不解密密码）：给在途请求判断「是否已经退出 / 换人」用，
+     * 也避免退出登录时为了拿学号在主线程触发 Keystore 解密。
+     */
+    fun currentUser(context: Context): String? {
+        val raw = prefs(context).getString(KEY_LIST, null) ?: return null
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return null
+        val users = buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val user = item.optString("u").trim()
+                if (user.isNotBlank()) add(user)
+            }
+        }
+        if (users.isEmpty()) return null
+        val active = prefs(context).getString(KEY_ACTIVE, "").orEmpty()
+        return users.firstOrNull { it == active } ?: users.first()
+    }
+
+    /** 本机成绩 / 考试缓存归属的学号（见 [KEY_RESULTS_OWNER]）。 */
+    fun resultsOwner(context: Context): String? =
+        prefs(context).getString(KEY_RESULTS_OWNER, null)?.trim()?.takeIf { it.isNotBlank() }
+
+    fun setResultsOwner(context: Context, user: String) {
+        val u = user.trim()
+        if (u.isBlank()) return
+        prefs(context).edit().putString(KEY_RESULTS_OWNER, u).apply()
+    }
+
     /**
      * 读出保存的账号；没有（或者解不出来）返回 null。
      *
