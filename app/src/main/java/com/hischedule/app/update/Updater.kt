@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.w3c.dom.Element
@@ -64,6 +65,12 @@ object Updater {
 
     /** 网络请求的最大尝试次数（含首次）。 */
     private const val ATTEMPTS = 2
+
+    /** 更新日志多源合并：首个可用源返回后，最多再等其他源一小会儿来补齐列表与原始日期。 */
+    private const val CHANGELOG_GRACE_MS = 1_200L
+
+    /** Gitee 页面 JSON 每页 20 条，更新日志最多翻这么多页，防止异常 count 导致死循环。 */
+    private const val GITEE_MAX_PAGES = 10
 
     /**
      * 跑并行请求用的独立作用域：两个源赛跑时，输掉的那个（例如直连 github.com 要等
@@ -294,12 +301,31 @@ object Updater {
     /**
      * Gitee Releases 列表：先请求 releases 页面（`Accept: application/json` 时服务端直接返回
      * JSON，含附件地址且不走 OpenAPI 匿名限额），解析失败或非 200 再退回 OpenAPI。
+     *
+     * [allPages] 为 true（更新日志）时按响应里的 `count` 翻页取全量；检查更新只需要最新一条，
+     * 保持单页请求即可。
      */
-    private fun fetchGiteeReleases(): List<ReleaseInfo>? =
-        fetchGiteeReleasesPage() ?: fetchGiteeReleasesApi()
+    private fun fetchGiteeReleases(allPages: Boolean = false): List<ReleaseInfo>? {
+        val firstBody = fetchGiteeReleasesPageBody(GITEE_RELEASES_PAGE)
+            ?: return fetchGiteeReleasesApi()
+        val first = parseGiteeReleasesPage(firstBody)
+            ?: return fetchGiteeReleasesApi()
+        if (!allPages) return first
+        val total = runCatching { JSONObject(firstBody).optInt("count", -1) }.getOrDefault(-1)
+        val merged = first.toMutableList()
+        var page = 2
+        while ((total <= 0 || merged.size < total) && page <= GITEE_MAX_PAGES) {
+            val body = fetchGiteeReleasesPageBody("$GITEE_RELEASES_PAGE?page=$page") ?: break
+            val more = parseGiteeReleasesPage(body) ?: break
+            if (more.isEmpty()) break
+            merged += more
+            page++
+        }
+        return merged.distinctBy { it.versionName }
+    }
 
-    private fun fetchGiteeReleasesPage(): List<ReleaseInfo>? {
-        val conn = URL(GITEE_RELEASES_PAGE).openConnection() as HttpURLConnection
+    private fun fetchGiteeReleasesPageBody(url: String): String? {
+        val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 8_000
             conn.readTimeout = 8_000
@@ -309,8 +335,7 @@ object Updater {
                 Log.w(TAG, "gitee releases page HTTP ${conn.responseCode}")
                 return null
             }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            return parseGiteeReleasesPage(body)
+            return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
         }
@@ -353,6 +378,11 @@ object Updater {
             pagePath.isNotEmpty() -> "https://gitee.com$pagePath"
             else -> "$GITEE_REPO_URL/releases/tag/$rawTag"
         }
+        // `release.created_at` 是镜像同步在 Gitee 上创建发行版的时间，批量补同步的历史版本
+        // 会全部落在同一天，不能当作发布日期；tag 指向的 commit 时间与 GitHub 发布时刻基本一致。
+        val commitDate = tagObj.optJSONObject("commit")?.let { c ->
+            c.optString("committed_date").ifBlank { c.optString("authored_date") }
+        }.orEmpty()
         return ReleaseInfo(
             tagName = version,
             versionName = version,
@@ -360,7 +390,7 @@ object Updater {
             // 附件还没同步完的发行版也给出约定地址：下载时若 404 会自动回退 GitHub。
             downloadUrl = apkUrl ?: giteeApkDownloadUrl(version),
             releasePageUrl = pageUrl,
-            publishedAt = rel.optString("created_at"),
+            publishedAt = commitDate.ifBlank { rel.optString("created_at") },
             preRelease = rel.optBoolean("is_prerelease"),
         )
     }
@@ -413,31 +443,88 @@ object Updater {
      * 用空列表兜底会让人以为项目从没发过版。**不按通道过滤**，因为日志是历史记录，
      * 正式版用户也该看见自己将来会升到的那版改了什么。
      *
-     * 三个源（GitHub API / Atom / Gitee）并行请求，谁先成功用谁；这里不重试 —— 页面本身有「重试」
-     * 按钮，再叠一层 400ms 的自动重试只会让点击到失败之间的等待变长。
+     * 三个源（GitHub API / Atom / Gitee）并行请求并合并结果：单独任何一个都不完整
+     * （Atom 只有最近 10 条；Gitee 页面 JSON 单页 20 条，要靠翻页取全），且日期以
+     * GitHub API 的原始 `published_at` 为准、次选 Atom，Gitee 的创建时间只作最后兜底。
+     * GitHub API 一旦返回就用它的完整列表收工；否则首个可用源到达后再等一小段宽限期
+     * 收集其余源，避免在 GitHub 被墙时还要等满 8 秒超时。这里不重试 —— 页面本身有
+     * 「重试」按钮，再叠一层自动重试只会让点击到失败之间的等待变长。
      */
     suspend fun fetchReleases(): List<ReleaseInfo>? =
         withContext(Dispatchers.IO) {
             val jobs = listOf(
                 ioScope.async { runCatching { fetchReleasesApi() }.getOrNull() },
                 ioScope.async { runCatching { fetchReleasesAtom() }.getOrNull() },
-                ioScope.async { runCatching { fetchGiteeReleases() }.getOrNull() },
+                ioScope.async { runCatching { fetchGiteeReleases(allPages = true) }.getOrNull() },
             )
             try {
                 val pending = jobs.toMutableList()
+                val results = arrayOfNulls<List<ReleaseInfo>>(jobs.size)
+                var deadlineNanos = 0L
+                var anySuccess = false
                 while (pending.isNotEmpty()) {
-                    val done = select<Deferred<List<ReleaseInfo>?>> {
-                        pending.forEach { job -> job.onAwait { job } }
+                    val done = if (deadlineNanos == 0L) {
+                        select<Deferred<List<ReleaseInfo>?>> {
+                            pending.forEach { job -> job.onAwait { job } }
+                        }
+                    } else {
+                        val remainMs = (deadlineNanos - System.nanoTime() + 999_999) / 1_000_000
+                        if (remainMs <= 0) break
+                        withTimeoutOrNull(remainMs) {
+                            select<Deferred<List<ReleaseInfo>?>> {
+                                pending.forEach { job -> job.onAwait { job } }
+                            }
+                        } ?: break
                     }
                     pending.remove(done)
                     val list = done.await()
-                    if (list != null) return@withContext list
+                    if (list != null) {
+                        results[jobs.indexOf(done)] = list
+                        anySuccess = true
+                        // GitHub API 的列表完整且带真实发布时间，拿到就可以直接合并返回。
+                        if (done === jobs[0] && list.isNotEmpty()) break
+                        if (deadlineNanos == 0L) {
+                            deadlineNanos = System.nanoTime() + CHANGELOG_GRACE_MS * 1_000_000
+                        }
+                    }
                 }
-                null
+                val merged = mergeReleases(results.filterNotNull())
+                if (merged.isNotEmpty()) return@withContext merged
+                // 所有源都成功返回但没有条目才算「没有发布记录」；全失败返回 null 让页面提示重试。
+                if (anySuccess) emptyList() else null
             } finally {
                 jobs.forEach { it.cancel() }
             }
         }
+
+    /**
+     * 按源优先级（调用方按 GitHub API → Atom → Gitee 传入）合并发布列表并按版本号去重：
+     * 先到的源定版本顺序与字段值，后面的源只补空缺字段，不会用镜像时间覆盖原始发布日期。
+     */
+    internal fun mergeReleases(sources: List<List<ReleaseInfo>>): List<ReleaseInfo> {
+        val byVersion = LinkedHashMap<String, ReleaseInfo>()
+        for (list in sources) {
+            for (info in list) {
+                val existing = byVersion[info.versionName]
+                byVersion[info.versionName] = if (existing == null) {
+                    info
+                } else {
+                    existing.copy(
+                        tagName = existing.tagName.ifEmpty { info.tagName },
+                        notes = existing.notes.ifEmpty { info.notes },
+                        downloadUrl = existing.downloadUrl?.takeIf { it.isNotBlank() }
+                            ?: info.downloadUrl,
+                        apkSha256 = existing.apkSha256 ?: info.apkSha256,
+                        apkSize = existing.apkSize ?: info.apkSize,
+                        releasePageUrl = existing.releasePageUrl.ifEmpty { info.releasePageUrl },
+                        publishedAt = existing.publishedAt.ifEmpty { info.publishedAt },
+                        preRelease = existing.preRelease || info.preRelease,
+                    )
+                }
+            }
+        }
+        return byVersion.values.toList()
+    }
 
     private fun fetchReleasesApi(): List<ReleaseInfo>? {
         val conn = URL(RELEASES_API).openConnection() as HttpURLConnection

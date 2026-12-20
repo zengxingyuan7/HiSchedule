@@ -80,6 +80,80 @@ class UpdaterGiteeTest {
     }
 
     @Test
+    fun `gitee page prefers tag commit date over mirrored release created time`() {
+        val json = """
+            {
+              "releases": [
+                {
+                  "tag": {
+                    "name": "v1.4.2",
+                    "commit": {"committed_date": "2026-12-19T18:00:13+08:00"}
+                  },
+                  "release": {
+                    "path": "/zengxingyuan7/HiSchedule/releases/tag/v1.4.2",
+                    "created_at": "2026-12-20T16:44:10+08:00",
+                    "is_prerelease": false,
+                    "description": "修复问题"
+                  }
+                }
+              ],
+              "count": 1
+            }
+        """.trimIndent()
+        val list = Updater.parseGiteeReleasesPage(json)!!
+        assertEquals(1, list.size)
+        assertEquals("2026-12-19T18:00:13+08:00", list[0].publishedAt)
+    }
+
+    @Test
+    fun `merge releases dedupes by version and keeps higher priority source fields`() {
+        val api = Updater.ReleaseInfo(
+            tagName = "1.4.2",
+            versionName = "1.4.2",
+            notes = "github 说明",
+            downloadUrl = "https://github.com/download/1.4.2.apk",
+            apkSha256 = "abc",
+            apkSize = 123L,
+            releasePageUrl = "https://github.com/releases/tag/v1.4.2",
+            publishedAt = "2026-12-19T10:01:32Z",
+            preRelease = false,
+        )
+        val older = Updater.ReleaseInfo(
+            tagName = "1.3.0",
+            versionName = "1.3.0",
+            notes = "旧版本说明",
+            downloadUrl = "https://gitee.com/download/1.3.0.apk",
+            releasePageUrl = "https://gitee.com/releases/tag/v1.3.0",
+            publishedAt = "2026-12-16T19:47:52+08:00",
+        )
+        val giteeDuplicate = Updater.ReleaseInfo(
+            tagName = "1.4.2",
+            versionName = "1.4.2",
+            notes = "gitee 说明",
+            downloadUrl = "https://gitee.com/download/1.4.2.apk",
+            releasePageUrl = "https://gitee.com/releases/tag/v1.4.2",
+            publishedAt = "2026-12-20T16:44:10+08:00",
+            preRelease = true,
+        )
+
+        val merged = Updater.mergeReleases(
+            listOf(listOf(api), emptyList(), listOf(giteeDuplicate, older)),
+        )
+
+        assertEquals(2, merged.size)
+        val latest = merged[0]
+        assertEquals("1.4.2", latest.versionName)
+        // 高优先级源（GitHub API）的说明、日期、摘要都保留，不被镜像源覆盖
+        assertEquals("github 说明", latest.notes)
+        assertEquals("2026-12-19T10:01:32Z", latest.publishedAt)
+        assertEquals("abc", latest.apkSha256)
+        assertEquals(123L, latest.apkSize)
+        assertTrue(latest.preRelease)
+        assertEquals("1.3.0", merged[1].versionName)
+        assertEquals("2026-12-16T19:47:52+08:00", merged[1].publishedAt)
+    }
+
+    @Test
     fun `download candidates prefer gitee then github`() {
         val list = Updater.parseGiteeReleasesPage(pageJson)!!
         assertEquals(
