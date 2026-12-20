@@ -37,10 +37,21 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
-      - name: Run unit tests and build debug APK
+      - name: Verify release tag matches versionName
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)"
+          if [ -z "$VERSION_NAME" ] || [ "$TAG" != "$VERSION_NAME" ]; then
+            echo "::error::tag v${TAG} 与 app/build.gradle.kts 的 versionName '${VERSION_NAME}' 不一致"
+            exit 1
+          fi
+          echo "版本校验通过：v${TAG}"
+
+      - name: Run unit tests and build debug/release APK
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
