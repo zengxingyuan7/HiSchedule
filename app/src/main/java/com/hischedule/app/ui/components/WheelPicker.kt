@@ -206,13 +206,15 @@ fun WheelColumn(
     val scope = rememberCoroutineScope()
 
     // 正中那一行对应的数据项，滑动时实时跟随；snap 结束后正好落在整行上。
-    val centerIndex by derivedStateOf {
-        val layout = listState.layoutInfo
-        val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
-        layout.visibleItemsInfo
-            .firstOrNull { it.offset <= center && center < it.offset + it.size }
-            ?.index
-            ?: initialIndex.coerceIn(values.indices)
+    val centerIndex by remember(listState, initialIndex, values) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
+            layout.visibleItemsInfo
+                .firstOrNull { it.offset <= center && center < it.offset + it.size }
+                ?.index
+                ?: initialIndex.coerceIn(values.indices)
+        }
     }
 
     // 这一列现在的位置是谁摆的：手指（点一下也算），还是外面的联动动画。
