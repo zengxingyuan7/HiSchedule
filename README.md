@@ -93,9 +93,10 @@
 
 **应用内更新**
 
-- 从 GitHub Releases 检查新版本，分「正式版」与「预览版」两个通道（预览版使用 `beta` 后缀），
+- 从 GitHub Releases 与 Gitee 镜像检查新版本，分「正式版」与「预览版」两个通道（预览版使用 `beta` 后缀），
   自动检测可关闭。
-- 更新检测并行请求 GitHub API 与 Releases Atom 两个来源，任一可用即采用；支持后台下载，
+- 更新检测并行请求 GitHub API、Releases Atom 与 Gitee 镜像三个来源，任一可用即采用；
+  APK 下载优先走 Gitee，失败自动回退 GitHub；支持后台下载，
   安装前校验包名与签名，数据源提供摘要时一并校验大小与 SHA-256。
 - 关于页可查看版本、检查更新、更新日志与开源许可，也可直接打开项目主页。
 
@@ -127,11 +128,12 @@
 
 ## 安装
 
-到 [Releases](https://github.com/zengxingyuan7/HiSchedule/releases) 下载最新 APK 安装即可，
+到 [GitHub Releases](https://github.com/zengxingyuan7/HiSchedule/releases) 或
+[Gitee 镜像 Releases](https://gitee.com/zengxingyuan7/HiSchedule/releases) 下载最新 APK 安装即可，
 覆盖安装不会丢数据。
 
 - Android 12（API 31）及以上
-- 应用内更新需要能访问 GitHub
+- 应用内更新可从 GitHub 或 Gitee 镜像获取（两个来源任一可用即可）
 
 ## 数据与隐私
 
@@ -142,7 +144,7 @@
 - 登录票据与 Cookie 同样加密保存，并按认证通道区分，只用于免重复登录；服务端判定失效即删除。
 - 登录会话只存在内存中，进程结束即消失；账号在线状态由全局唯一来源统一维护，断网时不会误判为过期。
 - 不采集使用数据、不接入统计 SDK、没有广告、没有崩溃上报。
-- 唯一的联网行为：与广东海洋大学教务系统（含学校微门户）通信、检查 GitHub 上的新版本。
+- 唯一的联网行为：与广东海洋大学教务系统（含学校微门户）通信、检查 GitHub / Gitee 上的新版本并下载更新包。
 
 ## 已知限制
 
@@ -155,7 +157,7 @@
 
 ## 从源码构建
 
-- JDK 17
+- JDK 25（未安装时 Gradle 会通过 foojay 工具链自动下载；CI 使用 Temurin 25）
 - Android SDK：Platform API 37、build-tools 36.0.0
 - Gradle Wrapper 自带（Gradle 9.6.0）
 
