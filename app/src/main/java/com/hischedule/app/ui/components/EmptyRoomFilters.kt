@@ -46,6 +46,7 @@ import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.theme.RowPressed
@@ -273,6 +274,7 @@ private fun WeekRow(
         ) {
             Text(
                 text = "第 $week 周",
+                style = AppTabular,
                 fontSize = AppType.Body,
                 fontWeight = FontWeight.Medium,
                 color = TextPrimary,

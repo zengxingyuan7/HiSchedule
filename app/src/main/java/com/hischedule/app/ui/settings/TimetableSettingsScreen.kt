@@ -44,6 +44,7 @@ import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.TabularDigits
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.DurationSheet
 import com.hischedule.app.ui.components.GlassSheet
@@ -453,7 +454,8 @@ private fun ShadowRow(slot: PeriodTime) {
         )
         Text(
             text = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
-            style = MaterialTheme.typography.bodyMedium,
+            // 起止时刻成列逐行往下排，等宽数字让冒号与短横上下对齐。
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TabularDigits),
             color = TextSecondary,
         )
     }
@@ -503,7 +505,12 @@ private fun EditorValueRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        // 这一列是「08:10 - 08:55」这类成列读数：等宽数字让各行冒号、短横上下对齐。
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TabularDigits),
+            color = TextSecondary,
+        )
     }
 }
 
