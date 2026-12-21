@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
@@ -81,10 +82,11 @@ fun FormRow(
                     Modifier
                 }
             )
-            // 和设置页单行一样定死 54dp：原来用 vertical = 19.dp 撑高度，
+            // 和设置页单行一样以 58dp 为下限：原来用 vertical = 19.dp 撑高度，
             // 行内放 40dp 的下箭头时整行被顶到 78dp，放 30dp 的普通箭头又只有 68dp，
-            // 同一张卡里的行高忽高忽低。固定之后不管尾部件多大都落在同一行高上。
-            .height(SettingsStyle.RowHeight)
+            // 同一张卡里的行高忽高忽低。定下限后常规尾部件都落在同一行高上；
+            // 系统字号放大时行能跟着文字长高（Dynamic Type），不会裁字。
+            .heightIn(min = SettingsStyle.RowHeight)
             .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {

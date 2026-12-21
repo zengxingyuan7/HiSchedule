@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -330,9 +331,12 @@ private fun UpdateActions(
             .padding(horizontal = SettingsStyle.ScreenPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 两颗按钮一行放不下时（2.0 字号下左侧胶囊按最宽状态文案定宽，「更新日志」会被挤出屏幕）
+        // 自动折成两行并居中，不再把「更新日志」裁成「更新日」。
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SoftPillButton(
                 text = status,
@@ -361,7 +365,7 @@ private fun UpdateActions(
                 progress = { animated },
                 modifier = Modifier
                     .width(pillWidth)
-                    .height(2.dp),
+                    .height(2.dp), // fixed-size-ok: 进度条装饰细线，不含文字
                 trackColor = Divider,
             )
         }

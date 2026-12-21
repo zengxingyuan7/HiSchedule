@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,7 +50,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
@@ -216,6 +220,36 @@ fun AnimatedPopupMenu(
 ) {
     val host = LocalPopupMenuHost.current ?: return
     val token = remember { Any() }
+    // 大字号适配：容器不按 fontScale 整体翻倍（2026-12-21 用户反馈 2.0 下每行 76dp、
+    // 整块面板被撑得又高又大），只在文字真的放不下时把行高加到「一行文字 + 上下 6dp」，
+    // 1.0 字号仍是 38dp。宽度按每条菜单自己的「文案 + 实际图标/勾选开销」取最宽值，
+    // 不再统一多留勾选位；上限为屏幕宽度减两侧 8dp。
+    val density = LocalDensity.current
+    val labelStyle = MaterialTheme.typography.bodyMedium
+    val lineHeightDp = with(density) { labelStyle.lineHeight.toDp() }
+    val effectiveRowHeight = maxOf(rowHeight, lineHeightDp + 12.dp)
+    val measurer = rememberTextMeasurer()
+    val widestLabelDp = remember(items, labelStyle, density) {
+        val widestPx = items.maxOfOrNull { item ->
+            val labelPx = measurer.measure(
+                text = item.label,
+                style = labelStyle,
+                maxLines = 1,
+                softWrap = false,
+            ).size.width
+            val chromePx = with(density) {
+                val iconChrome = if (item.icon != null) 20.dp + 12.dp else 0.dp
+                val checkChrome = if (item.showCheck) 20.dp else 0.dp
+                (40.dp + iconChrome + checkChrome).roundToPx()
+            }
+            labelPx + chromePx
+        } ?: 0
+        with(density) { widestPx.toDp() }
+    }
+    val effectiveWidth = minOf(
+        maxOf(width, widestLabelDp),
+        LocalConfiguration.current.screenWidthDp.dp - 16.dp,
+    )
     // 0 尺寸占位节点：取父 Box 的边界作锚，和原先 Popup 的 alignment 同口径
     // （相对触发控件所在的 Box，而不是屏幕或占位节点自己）。
     var anchorBounds by remember { mutableStateOf<Rect?>(null) }
@@ -234,11 +268,11 @@ fun AnimatedPopupMenu(
                     token = token,
                     anchorBounds = anchor,
                     items = items,
-                    width = width,
+                    width = effectiveWidth,
                     offsetX = offsetX,
                     offsetY = offsetY,
                     expandUp = expandUp,
-                    rowHeight = rowHeight,
+                    rowHeight = effectiveRowHeight,
                     onDismiss = onDismiss,
                 ),
             )
@@ -364,7 +398,9 @@ private fun PopupMenuPanel(
     val anchorBottom = entry.anchorBounds.bottom - hostOrigin.y
     // 和原 Popup 的 TopEnd / BottomEnd + offset 等价：菜单右缘贴锚点右缘 + offsetX；
     // 向下时顶缘在锚点顶 + offsetY，向上时底缘在锚点底 - offsetY。
-    val menuLeft = anchorRight + offsetXPx - menuWidthPx
+    // 大字号下菜单更宽，左缘至少离屏幕左边 8dp，不滑出屏幕。
+    val menuLeft = (anchorRight + offsetXPx - menuWidthPx)
+        .coerceAtLeast(with(density) { 8.dp.toPx() })
     val menuTop = if (expandUp) anchorBottom - offsetYPx - menuHeightPx else anchorTop + offsetYPx
     val outerLeft = menuLeft - spacePx
     val outerTop = menuTop - spacePx
@@ -594,7 +630,7 @@ private fun PopupMenuList(
 private fun PopupMenuRow(item: PopupMenuItem, rowHeight: Dp) {
     Row(
         modifier = Modifier
-            .height(rowHeight)
+            .heightIn(min = rowHeight)
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .padding(horizontal = 12.dp),
@@ -613,6 +649,9 @@ private fun PopupMenuRow(item: PopupMenuItem, rowHeight: Dp) {
             item.label,
             style = MaterialTheme.typography.bodyMedium,
             color = TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (item.showCheck && item.checked) {

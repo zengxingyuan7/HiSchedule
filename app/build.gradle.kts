@@ -38,10 +38,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 39
-        // 1.5.2 正式版：今日页页头与快捷入口改版、空态表情统一为随包 Noto、成绩分布间距修正；
-        // 与 1.5.1 同签名，覆盖安装不丢数据。
-        versionName = "1.5.2"
+        versionCode = 40
+        // 1.5.3 正式版：系统大字号（Dynamic Type）全页适配、桌面长按快捷方式（空教室/考试/成绩）、
+        // 冷启动更新检查延后 5 秒；与 1.5.2 同签名，覆盖安装不丢数据。
+        versionName = "1.5.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

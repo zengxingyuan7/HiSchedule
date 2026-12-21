@@ -4,4 +4,12 @@
     <!-- 桌面挂件在选择器里的名字与一句说明：说明会被系统显示在挂件下方。 -->
     <string name="widget_today_label">Hi 课表 · 今日</string>
     <string name="widget_today_description">今天还没上完的课</string>
+
+    <!-- 桌面快捷方式（长按图标弹出）的标签：与今日页入口行一字不差、同序（空教室 / 考试 / 成绩）。 -->
+    <string name="shortcut_exams_short">考试</string>
+    <string name="shortcut_exams_long">考试</string>
+    <string name="shortcut_grades_short">成绩</string>
+    <string name="shortcut_grades_long">成绩</string>
+    <string name="shortcut_empty_rooms_short">空教室</string>
+    <string name="shortcut_empty_rooms_long">空教室</string>
 </resources>

@@ -131,6 +131,8 @@ import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.WarningInk
 import com.hischedule.app.ui.design.DialogNote
+import com.hischedule.app.MainActivity
+import com.hischedule.app.ShortcutTarget
 import com.hischedule.app.domain.BACKUP_MAX_BYTES
 import com.hischedule.app.ui.today.TodayScreen
 import com.hischedule.app.ui.week.WeekScreen
@@ -351,7 +353,21 @@ private fun SubPage(content: @Composable () -> Unit) {
 // 外层 Scaffold 只用来挂 dock 与面板层，内容自己处理系统栏留白，不套用 contentPadding。
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
-fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
+fun AppRoot(
+    vm: ScheduleViewModel,
+    coldStart: Boolean = true,
+    /**
+     * 桌面快捷方式的冷启动落点（MainActivity 解析 Intent 传入）：
+     * 非 null 时覆盖「上次停在哪」，第一帧直接落在快捷方式的目标页。
+     * 热启动的落点不走这里，走 [hotShortcut]（见下方 effect）。
+     */
+    initialShortcut: ShortcutTarget? = null,
+    /**
+     * 热启动的快捷方式事件：MainActivity 的 onNewIntent 写入（带自增 seq），
+     * 这里以整个对象为 key 消费——同一落点连点两次也能各自触发一次。
+     */
+    hotShortcut: ShortcutTarget? = null,
+) {
     // 上次离开时停在哪一页（见 NavStateStore）。
     //
     // 只在这两种情况之外用：Activity 因配置变更重建、或进程被系统回收后由系统带着
@@ -425,8 +441,27 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
     // 当前 tab 只存在一个 Int 里，不再走导航栈：切 tab 只是换显示对象，
     // 页面不会被销毁重建，所以没有整页重新组合的开销。
     //
-    // 初值取冷启动读到的那一页；由系统还原时 rememberSaveable 会用撤回的旧值盖掉它。
-    var tabIndex by rememberSaveable { mutableIntStateOf(restored?.tab ?: TAB_TODAY) }
+    // 初值取「快捷方式落点 → 冷启动读到的那一页」；由系统还原时 rememberSaveable
+    // 会用撤回的旧值盖掉它。
+    // 快捷方式落点只在真冷启动生效：Activity 因字号缩放等配置变更重建时，savedInstanceState
+    // 会还原用户真实位置，不该被「启动 Intent 里残留的快捷方式」拽回去。
+    val shortcutInitial = if (coldStart) initialShortcut else null
+    var tabIndex by rememberSaveable {
+        mutableIntStateOf(shortcutInitial?.tab ?: restored?.tab ?: TAB_TODAY)
+    }
+
+    // 快捷方式带二级页（成绩 / 空教室）时，冷启动把那一页补压到 tab 之上。
+    // 复用 NavStateStore 恢复的那套「等首帧落定再 navigate」的节奏（见上方 effect）。
+    LaunchedEffect(Unit) {
+        val route = shortcutInitial?.route?.takeIf { it in RESTORABLE_ROUTES }
+            ?: return@LaunchedEffect
+        val landing = snapshotFlow { navController.currentDestination?.route }
+            .filterNotNull()
+            .first()
+        if (landing != ROUTE_TABS) return@LaunchedEffect
+        withFrameNanos { }
+        if (navController.currentDestination?.route == ROUTE_TABS) navigateSub(route)
+    }
 
     // 记住落点：tab 序号 + 可恢复的二级页（半路表单不记，见 persistedRouteOf）。
     // 写入走 apply()，不阻塞切页；读取只在冷启动那一次。
@@ -580,6 +615,33 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         // 用户已经自己切页了：清空预热集合，预热中的页立刻退回 parked（或就被选中为可见页）。
         if (warmingTabs.isNotEmpty()) warmingTabs = emptySet()
         if (index !in composedTabs) composedTabs = composedTabs + index
+    }
+
+    // 热启动的快捷方式：App 在后台时点快捷方式走 onNewIntent（MainActivity 写 hotShortcut），
+    // 这里切 tab、需要时把二级页压上去。以整个 ShortcutTarget 为 key：seq 保证同一落点
+    // 连点两次各自触发。放在 selectTab 定义之后：lambda val 要先声明才能被 effect 捕获。
+    //
+    // 与冷启动不同，热启动时用户可能停在**任意位置**（别的二级页、别的 tab）：
+    // 2026-12-21 真机实测，原先「只在 tab 根才压页」的闸门会把空教室快捷方式拦死在
+    // 成绩页上。现在按当前位置分派：
+    //  - 目标就是当前页：不动；
+    //  - 带二级页：navigate + popUpTo(tab 根) 一条指令完成「清掉旧二级页 + 压新页」；
+    //  - 纯 tab 落点（今日课表）：停在二级页就退回 tab 根。
+    LaunchedEffect(hotShortcut) {
+        val target = hotShortcut ?: return@LaunchedEffect
+        if (target.tab != tabIndex) selectTab(target.tab)
+        val current = navController.currentDestination?.route
+        val route = target.route?.takeIf { it in RESTORABLE_ROUTES }
+        if (route == null) {
+            if (current != null && current != ROUTE_TABS) {
+                navController.popBackStack(ROUTE_TABS, inclusive = false)
+            }
+        } else if (current != route) {
+            navController.navigate(route) {
+                popUpTo(ROUTE_TABS) { inclusive = false }
+                launchSingleTop = true
+            }
+        }
     }
 
     val snackbarState = remember { SnackbarHostState() }
@@ -1223,11 +1285,15 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                 // （2026-12-18 报的现象）。这里补一手，让手势返回和顶栏走同一条路。
                                 // 其它入口（我的页 / 成绩页等）登录页压在栈里，popBack() 正常。
                                 val backFromLogin: () -> Unit = {
-                                    // 首启从欢迎页进来：登录页是栈底、没得 pop，要自己接回欢迎页
-                                    // （不算完成引导）；欢迎页重新显示会复位起点为 tab 根。
+                                    // 首启从欢迎页进来：登录页是栈底、没得 pop，要自己接回欢迎页。
                                     val fromOnboarding = loginOrigin == LOGIN_ORIGIN_ONBOARDING
                                     loginOrigin = null
                                     if (fromOnboarding) {
+                                        // 退回欢迎页也算「看过引导」（2026-12-21 流程审查）：HIG
+                                        // Onboarding 要求引导不得在后续启动重复出现，这里写掉
+                                        // onboardingDone，下次冷启动不再有欢迎页；之后要登录走
+                                        // 「我的」页账号卡（LOGIN_ORIGIN_MINE，落学生账号页）。
+                                        uiScope.launch { settingsStore.setOnboardingDone() }
                                         // 对称于进入时的「欢迎页淡出 → 登录页淡入」：先把登录页
                                         // 整层淡出下沉（复用 welcomeReveal 反向走一遍），播完再切
                                         // 欢迎页；欢迎页这次只做整页淡入，不重播 980ms 完整入场。
@@ -1255,7 +1321,9 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                                     school = picked,
                                     onBack = backFromLogin,
                                     onSuccess = {
-                                        // 首启登录成功才算完成引导；写标记后沿用现有分支落进导课页。
+                                        // 首启登录成功：写标记后沿用现有分支落进导课页。
+                                        // （从登录页退回也写标记，见 backFromLogin——两条路合起来
+                                        // 保证欢迎页全生命周期最多出现一次。）
                                         if (loginOrigin == LOGIN_ORIGIN_ONBOARDING) {
                                             uiScope.launch { settingsStore.setOnboardingDone() }
                                         }
@@ -1447,6 +1515,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         val dockWidth = with(LocalConfiguration.current) {
             ((screenWidthDp.dp - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
         }
+        // dock 隐藏位移按实际（随字号放大的）dock 高度算，保证完全滑出屏幕下沿。
+        val dockHiddenShift = dockHeight() + DOCK_BOTTOM_MARGIN + 24.dp
 
         // dock 常驻组合、显隐只用 offset 平移（布局阶段，不建绘制层）。
         // 之前用 AnimatedVisibility + fadeIn/slideInVertically，二者都走 graphicsLayer，
@@ -1480,7 +1550,7 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
                 // 玻璃阴影的圆角不会因合成而闪一下。
                 // 欢迎页退场衔接时 dock 跟着页面淡入一起从下沿滑上来；其余时候 0。
                 .offset(
-                    y = DOCK_HIDDEN_SHIFT * maxOf(
+                    y = dockHiddenShift * maxOf(
                         dockSlide,
                         if (welcomeRevealActive.value) 1f - welcomeReveal.value else 0f,
                     ),
@@ -1571,8 +1641,8 @@ fun AppRoot(vm: ScheduleViewModel, coldStart: Boolean = true) {
         }
 
         // 首启欢迎页画在最上层：实心底盖住 tab，只有新用户第一次进来才出现。
-        // 海报式欢迎页只管「欢迎」：登录去独立登录页（onboardingDone 在登录成功 / 跳过时写），
-        // 认证逻辑仍然只有 JwLoginScreen 那一份。
+        // 海报式欢迎页只管「欢迎」：登录去独立登录页（onboardingDone 在登录成功 / 跳过 /
+        // 从登录页退回时写，全生命周期最多出现一次），认证逻辑仍然只有 JwLoginScreen 那一份。
         if (showOnboarding) {
             Box(
                 Modifier

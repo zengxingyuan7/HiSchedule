@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -273,13 +274,18 @@ private fun RailTrack(
 
 @Composable
 private fun RailLabel(text: String) {
+    // 用 widthIn(min) 而不是定宽：2.0 字号下「学年」「学期」需要约 44dp，
+    // 定宽 28dp 会把两个字裁成只剩「学」。日常字号仍按 28dp 对齐。
     Text(
         text = text,
-        modifier = Modifier.width(LabelWidth),
+        modifier = Modifier
+            .widthIn(min = LabelWidth)
+            .padding(end = AppSpacing.Sm),
         fontSize = AppType.Footnote,
         fontWeight = FontWeight.Medium,
         color = TextSecondary,
         maxLines = 1,
+        softWrap = false,
     )
 }
 

@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.scaledByFontScale
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -79,7 +80,8 @@ import kotlinx.coroutines.flow.collectLatest
 fun ScrollPage(
     modifier: Modifier = Modifier,
     topBar: (@Composable () -> Unit)? = null,
-    topBarHeight: Dp = 56.dp,
+    // 默认跟随 PageTopBar 的基准高度并按系统字号放大；传 0.dp 表示无标题栏页面。
+    topBarHeight: Dp? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     spacing: Dp = 0.dp,
     bottomBar: (@Composable () -> Unit)? = null,
@@ -90,7 +92,8 @@ fun ScrollPage(
     // 顶栏自己带 statusBarsPadding（见 PageTopBar），所以这里只补状态栏这一截，
     // 就能算出「内容静止时应该从哪开始」。
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val contentTop = statusBarHeight + if (topBar == null) 0.dp else topBarHeight
+    val resolvedTopBarHeight = topBarHeight ?: PageTopBarBaseHeight.scaledByFontScale()
+    val contentTop = statusBarHeight + if (topBar == null) 0.dp else resolvedTopBarHeight
 
     // 模糊带 = 顶栏 + 下方 [PageBlurTail]。和课表页同一个口径：
     // 给得够长，模糊→清晰那段才有足够的斜率，下沿不会出现一条「糊到这里为止」的刀切线。

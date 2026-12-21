@@ -339,7 +339,11 @@ private fun TimeWheelSheet(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            WheelFrame(itemHeight = 52.dp, modifier = Modifier.weight(1f)) {
+            WheelFrame(
+                itemHeight = 52.dp,
+                centerStyle = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            ) {
                 WheelColumn(
                     values = hours,
                     initialIndex = startHour,
@@ -366,7 +370,11 @@ private fun TimeWheelSheet(
             }
             // 短横用自绘：字符连字符和冒号一样对不上滚轮中线。
             WheelDash(modifier = Modifier.padding(horizontal = 9.dp))
-            WheelFrame(itemHeight = 52.dp, modifier = Modifier.weight(1f)) {
+            WheelFrame(
+                itemHeight = 52.dp,
+                centerStyle = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            ) {
                 WheelColumn(
                     values = hours,
                     initialIndex = endHour,

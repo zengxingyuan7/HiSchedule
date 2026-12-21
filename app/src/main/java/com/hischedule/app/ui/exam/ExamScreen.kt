@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -202,12 +203,14 @@ fun ExamScreen(
  */
 @Composable
 private fun ExamGroup(title: String, exams: List<Exam>, now: LocalDateTime) {
+    // 日期列宽度跟着字号走：定宽 44dp 在 2.0 字号下会把「12-10」和「周四」裁掉。
+    val dateWidth = ExamDateWidth * LocalDensity.current.fontScale
     SettingsCard(title = "$title · ${exams.size} 场") {
         exams.forEachIndexed { index, exam ->
             if (index > 0) {
                 // 分割线落在课名左缘：日期列 + 两道间距，和今日页清单同一种缩进。
                 SettingsDivider(
-                    start = AppSpacing.Lg + ExamDateWidth + AppSpacing.Md,
+                    start = AppSpacing.Lg + dateWidth + AppSpacing.Md,
                     end = AppSpacing.Lg,
                 )
             }
@@ -229,6 +232,8 @@ private fun ExamListRow(exam: Exam, now: LocalDateTime) {
     val date = exam.date
     val isToday = date == now.toLocalDate()
     val weekday = date?.let { WEEKDAY_LABELS.getOrNull(it.dayOfWeek.value - 1) }
+    // 日期列宽度跟着字号走：定宽 44dp 在 2.0 字号下会把「12-10」和「周四」裁掉。
+    val dateWidth = ExamDateWidth * LocalDensity.current.fontScale
 
     Row(
         modifier = Modifier
@@ -239,7 +244,7 @@ private fun ExamListRow(exam: Exam, now: LocalDateTime) {
     ) {
         Column(
             modifier = Modifier
-                .width(ExamDateWidth)
+                .width(dateWidth)
                 .padding(top = AppSpacing.Xs),
         ) {
             if (date != null) {

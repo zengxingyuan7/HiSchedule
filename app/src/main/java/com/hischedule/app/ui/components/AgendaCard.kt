@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -147,7 +149,8 @@ fun AgendaStatusCell(
             .padding(AppSpacing.Lg),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(StatusRowHeight),
+            // 状态行包着 13sp 状态字与右上角小字：用 heightIn 让大字号下能长高，不裁字。
+            modifier = Modifier.fillMaxWidth().heightIn(min = StatusRowHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(StatusDotSize).background(accent, CircleShape))
@@ -264,10 +267,13 @@ fun AgendaStatusCell(
 @Composable
 fun agendaStatusCellHeight(): Dp {
     val density = LocalDensity.current
+    // 状态行改成 heightIn(min = StatusRowHeight) 后会随文字长高：大字号下实际高度由
+    // 状态字的 lineHeight 撑开，取两者的较大值与 Cell 保持等高（否则空态卡矮一截）。
+    val statusRow = maxOf(StatusRowHeight, with(density) { StatusLineHeight.toDp() })
     val time = with(density) { MetricLineHeight.toDp() }
     val title = with(density) { StatusTitleLineHeight.toDp() }
     val meta = with(density) { StatusMetaLineHeight.toDp() }
-    return AppSpacing.Lg * 2 + StatusRowHeight + StatusTimeTopGap + time + StatusTitleTopGap +
+    return AppSpacing.Lg * 2 + statusRow + StatusTimeTopGap + time + StatusTitleTopGap +
         title + StatusMetaTopGap + meta + StatusProgressTopGap + StatusProgressHeight
 }
 
@@ -331,7 +337,8 @@ fun AgendaRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(AgendaRowHeight)
+            // 行内是课名 + 副行文字：大字号下允许长高，不裁字。
+            .heightIn(min = AgendaRowHeight)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -347,7 +354,8 @@ fun AgendaRow(
             .padding(horizontal = AgendaContentInset),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.width(AgendaTimeWidth)) {
+        // 时间列用最小宽度：1.0 字号仍是 50dp，大字号下按「08:00」实际宽度撑开不裁字。
+        Column(modifier = Modifier.widthIn(min = AgendaTimeWidth)) {
             if (start != null) {
                 Text(
                     text = start,

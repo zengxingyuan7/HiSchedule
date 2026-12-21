@@ -9,7 +9,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
@@ -63,7 +64,8 @@ fun PrimaryPillButton(
     )
     Box(
         modifier = modifier
-            .height(PrimaryPillHeight)
+            // 含文字：大字号下按内容长高，不裁字；1.0 字号仍由 56dp 兜底。
+            .heightIn(min = PrimaryPillHeight)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -77,7 +79,8 @@ fun PrimaryPillButton(
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
-            ),
+            )
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

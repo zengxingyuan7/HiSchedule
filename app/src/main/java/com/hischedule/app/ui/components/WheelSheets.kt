@@ -93,6 +93,7 @@ fun WheelPickerSheet(
                 .padding(horizontal = padH),
             itemHeight = itemHeight,
             visibleRows = visibleRows,
+            centerStyle = centerStyle,
         ) {
             columns.forEachIndexed { i, spec ->
                 if (spec.fixed) {

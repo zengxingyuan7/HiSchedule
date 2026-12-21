@@ -48,7 +48,7 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
-import com.hischedule.app.ui.DOCK_HEIGHT
+import com.hischedule.app.ui.dockHeight
 import com.hischedule.app.ui.theme.DockInk
 import com.hischedule.app.ui.theme.GlassContainer
 import com.hischedule.app.ui.theme.LocalDarkTheme
@@ -77,6 +77,8 @@ fun LiquidBottomTabs(
     val containerColor = GlassContainer
 
     val tabsBackdrop = rememberLayerBackdrop()
+    // dock 高度固定 56dp：字号放大时 tab 文案自己变大，但不把整条胶囊一起撑高。
+    val dockHeight = dockHeight()
 
     BoxWithConstraints(
         modifier,
@@ -186,7 +188,7 @@ fun LiquidBottomTabs(
                 // 高度改读 DOCK_HEIGHT，不再写死 64dp：课表页要靠这个常量把内容
                 // 停在 dock 上沿，两处一旦不同步，拉到底时最后一节会差几 dp。
                 // 内部 Row 与滑块比它矮 8dp，也就是上下各留 4dp 内边距。
-                .height(DOCK_HEIGHT)
+                .height(dockHeight)
                 .fillMaxWidth()
                 .padding(4f.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -226,7 +228,7 @@ fun LiquidBottomTabs(
                         onDrawSurface = { drawRect(containerColor) }
                     )
                     .then(interactiveHighlight.modifier)
-                    .height(DOCK_HEIGHT - 8.dp)
+                    .height(dockHeight - 8.dp)
                     .fillMaxWidth()
                     .padding(horizontal = 4f.dp)
                     .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
@@ -288,7 +290,7 @@ fun LiquidBottomTabs(
                         drawRect(Color.Black.copy(alpha = 0.03f * progress))
                     }
                 )
-                .height(DOCK_HEIGHT - 8.dp)
+                .height(dockHeight - 8.dp)
                 .fillMaxWidth(1f / tabsCount)
         )
     }

@@ -17,14 +17,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,9 +39,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import com.hischedule.app.domain.EmptyRoomOption
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsStyle
@@ -153,7 +160,7 @@ private fun BuildingList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = AppSpacing.Xs)
-                    .height(BuildingRowHeight)
+                    .heightIn(min = BuildingRowHeight)
                     .clip(RoundedCornerShape(AppRadius.Chip))
                     .noRippleClick { onPick(building.id) }
                     .padding(horizontal = AppSpacing.Sm),
@@ -208,10 +215,16 @@ fun EmptyRoomLocationSheet(
         // 整块内容固定高度：校区之间楼栋数差很多（湖光 32 栋 / 霞山 5 栋），
         // 高度跟着内容走会让面板每次切校区、每次读到新列表都变高变矮，底下按钮跟着跳。
         // 固定成「校区轨 + 间距 + 楼栋列表上限」，空闲区域居中放提示。
+        // 校区轨只按文字行高兜底，不整条 ×fontScale（2.0 下 44→88dp 会把面板撑太高）。
+        val railHeight = fittedHeight(
+            CampusRailHeight,
+            MaterialTheme.typography.bodySmall.lineHeight,
+            12.dp,
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(LocationSheetBodyHeight),
+                .height(railHeight + AppSpacing.Xs + BuildingListMaxHeight),
         ) {
             when {
                 campuses.isEmpty() && optionsLoading ->
@@ -260,14 +273,14 @@ private fun WeekRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(PickerRowHeight),
+            .heightIn(min = PickerRowHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FilterLabel("周次")
         Spacer(Modifier.width(AppSpacing.Sm))
         Row(
             modifier = Modifier
-                .height(PickerRowHeight)
+                .heightIn(min = PickerRowHeight)
                 .clip(RoundedCornerShape(AppRadius.Chip))
                 .clickable(
                     interactionSource = null,
@@ -295,13 +308,19 @@ private fun WeekRow(
         // 周次 + 星期换算出的具体日期：同一行靠右，选周 / 换星期时跟着变；
         // 开学日未知时不瞎编日期，整段留空（卡片下方已有「周次请手动确认」）。
         if (date != null) {
-            Spacer(Modifier.weight(1f))
+            // 大字下「第 N 周」胶囊会变宽，日期若继续用固定宽会被硬裁成「2026年12月」。
+            // 改成弹性占剩余 + 省略号 + 右对齐：空间够时和原来一样贴右，不够时优雅省略，
+            // 且前面留固定间距，不会和周次胶囊贴脸。
+            Spacer(Modifier.width(AppSpacing.Sm))
             Text(
                 text = "${date.year}年${date.monthValue}月${date.dayOfMonth}日",
                 style = AppTabular,
                 fontSize = AppType.Footnote,
                 color = TextSecondary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -315,7 +334,7 @@ private fun DayRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(PickerRowHeight),
+            .heightIn(min = PickerRowHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FilterLabel("星期")
@@ -370,7 +389,14 @@ private fun SectionRail(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(SectionRailHeight),
+            // 含文字：只在「一行文字行高 + 上下 2dp」超过 36dp 时才长高，1.0 字号仍是 36dp。
+            .height(
+                fittedHeight(
+                    SectionRailHeight,
+                    MaterialTheme.typography.bodySmall.lineHeight,
+                    4.dp,
+                ),
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FilterLabel("节次")
@@ -378,76 +404,89 @@ private fun SectionRail(
         // 连续段合并：相邻选中的节次无缝连成一个胶囊，只在整段两端留圆角，
         // 中间不再出现两个圆角互相顶住的怪形状；单段选中就是一颗完整圆角胶囊。
         // 不铺轨道底色（未选中透明），按压也不叠矩形高亮（会闪），只靠选中色平滑淡入反馈。
-        Row(
+        // 大字适配：原来 5 个胶囊 weight(1f) 平分宽度，2.0 倍字号下「9-10」四个字符
+        // 装不下被裁成「9-1」。改成「最小宽 = 平分宽度」，让胶囊按内容撑宽；撑到超出
+        // 屏幕时由外层横向滚动兜底，日常字号下 still 正好平分铺满、视觉不变。
+        // 原来包整条轨道的 clip 去掉了：胶囊自身已有连续段合并的圆角逻辑，外层圆角
+        // 裁剪是冗余的，还会和 horizontalScroll 的视口裁剪叠加出怪形状。
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(AppRadius.Chip)),
+                .fillMaxHeight(),
         ) {
-            blocks.forEachIndexed { index, block ->
-                val selected = block.first in selectedBlocks
-                val fill by animateColorAsState(
-                    targetValue = if (selected) Accent else Color.Transparent,
-                    animationSpec = tween(AppMotion.Fade),
-                    label = "sectionFill",
-                )
-                val ink by animateColorAsState(
-                    targetValue = if (selected) OnAccent else TextSecondary,
-                    animationSpec = tween(AppMotion.Fade),
-                    label = "sectionInk",
-                )
-                // 取消选中后、颜色淡出期间仍按圆角胶囊保持外轮廓，不先收成直角：
-                // 只要还看得见（选中或还在淡出）且旁边没有紧接着的选中段，两端就保持圆角。
-                // 只有完全透明后才结束圆角；与仍选中段相邻的接缝保持直角以无缝合并。
-                val visible = selected || fill.alpha > 0f
-                val leftJoined = index > 0 && blocks[index - 1].first in selectedBlocks
-                val rightJoined = index < blocks.lastIndex && blocks[index + 1].first in selectedBlocks
-                val roundStart = visible && !leftJoined
-                val roundEnd = visible && !rightJoined
-                val corner = AppRadius.Chip
-                val cornerSpec = tween<Dp>(AppMotion.Fade)
-                val topStart by animateDpAsState(
-                    targetValue = if (roundStart) corner else 0.dp,
-                    animationSpec = cornerSpec,
-                    label = "sectionTopStart",
-                )
-                val bottomStart by animateDpAsState(
-                    targetValue = if (roundStart) corner else 0.dp,
-                    animationSpec = cornerSpec,
-                    label = "sectionBottomStart",
-                )
-                val topEnd by animateDpAsState(
-                    targetValue = if (roundEnd) corner else 0.dp,
-                    animationSpec = cornerSpec,
-                    label = "sectionTopEnd",
-                )
-                val bottomEnd by animateDpAsState(
-                    targetValue = if (roundEnd) corner else 0.dp,
-                    animationSpec = cornerSpec,
-                    label = "sectionBottomEnd",
-                )
-                val shape = RoundedCornerShape(
-                    topStart = topStart,
-                    bottomStart = bottomStart,
-                    topEnd = topEnd,
-                    bottomEnd = bottomEnd,
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(shape)
-                        .background(fill)
-                        .noRippleClick { onToggleBlock(block.first) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = blockLabel(block, lastPeriod),
-                        fontSize = AppType.BodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = ink,
-                        maxLines = 1,
+            val perBlock = maxWidth / blocks.size.coerceAtLeast(1)
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                blocks.forEachIndexed { index, block ->
+                    val selected = block.first in selectedBlocks
+                    val fill by animateColorAsState(
+                        targetValue = if (selected) Accent else Color.Transparent,
+                        animationSpec = tween(AppMotion.Fade),
+                        label = "sectionFill",
                     )
+                    val ink by animateColorAsState(
+                        targetValue = if (selected) OnAccent else TextSecondary,
+                        animationSpec = tween(AppMotion.Fade),
+                        label = "sectionInk",
+                    )
+                    // 取消选中后、颜色淡出期间仍按圆角胶囊保持外轮廓，不先收成直角：
+                    // 只要还看得见（选中或还在淡出）且旁边没有紧接着的选中段，两端就保持圆角。
+                    // 只有完全透明后才结束圆角；与仍选中段相邻的接缝保持直角以无缝合并。
+                    val visible = selected || fill.alpha > 0f
+                    val leftJoined = index > 0 && blocks[index - 1].first in selectedBlocks
+                    val rightJoined = index < blocks.lastIndex && blocks[index + 1].first in selectedBlocks
+                    val roundStart = visible && !leftJoined
+                    val roundEnd = visible && !rightJoined
+                    val corner = AppRadius.Chip
+                    val cornerSpec = tween<Dp>(AppMotion.Fade)
+                    val topStart by animateDpAsState(
+                        targetValue = if (roundStart) corner else 0.dp,
+                        animationSpec = cornerSpec,
+                        label = "sectionTopStart",
+                    )
+                    val bottomStart by animateDpAsState(
+                        targetValue = if (roundStart) corner else 0.dp,
+                        animationSpec = cornerSpec,
+                        label = "sectionBottomStart",
+                    )
+                    val topEnd by animateDpAsState(
+                        targetValue = if (roundEnd) corner else 0.dp,
+                        animationSpec = cornerSpec,
+                        label = "sectionTopEnd",
+                    )
+                    val bottomEnd by animateDpAsState(
+                        targetValue = if (roundEnd) corner else 0.dp,
+                        animationSpec = cornerSpec,
+                        label = "sectionBottomEnd",
+                    )
+                    val shape = RoundedCornerShape(
+                        topStart = topStart,
+                        bottomStart = bottomStart,
+                        topEnd = topEnd,
+                        bottomEnd = bottomEnd,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .widthIn(min = perBlock)
+                            .fillMaxHeight()
+                            .clip(shape)
+                            .background(fill)
+                            .noRippleClick { onToggleBlock(block.first) }
+                            .padding(horizontal = AppSpacing.Xs),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = blockLabel(block, lastPeriod),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = AppType.BodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = ink,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -463,7 +502,14 @@ private fun LocationWell(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(LocationWellHeight)
+            // 含文字：只按正文行高兜底，不整行 ×fontScale（2.0 下 40→80dp 太夸张）。
+            .height(
+                fittedHeight(
+                    LocationWellHeight,
+                    MaterialTheme.typography.bodyMedium.lineHeight,
+                    4.dp,
+                ),
+            )
             .clip(RoundedCornerShape(AppRadius.Chip))
             .clickable(
                 interactionSource = null,
@@ -476,6 +522,7 @@ private fun LocationWell(
         Spacer(Modifier.width(AppSpacing.Sm))
         Text(
             text = "$campusName · ${buildingName ?: "请选择楼栋"}",
+            style = MaterialTheme.typography.bodyMedium,
             fontSize = AppType.Body,
             fontWeight = FontWeight.Medium,
             color = if (buildingName != null) TextPrimary else TextSecondary,
@@ -501,9 +548,21 @@ private fun CampusRail(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val viewportPx = with(density) { maxWidth.toPx() }
+        val labelStyle = MaterialTheme.typography.bodySmall.copy(
+            fontSize = AppType.BodySmall,
+            fontWeight = FontWeight.Medium,
+        )
+        val measurer = rememberTextMeasurer()
+        // 格宽按最长的校区名实测（含左右 8dp），不再把基准 72dp 整体 ×fontScale（144dp 太宽）。
+        val widestCampusDp = remember(campuses, labelStyle, density) {
+            val widestPx = campuses.maxOfOrNull { campus ->
+                measurer.measure(campus.name, labelStyle, maxLines = 1).size.width
+            } ?: 0
+            with(density) { widestPx.toDp() }
+        }
         val segmentWidth = maxOf(
             maxWidth / campuses.size.toFloat(),
-            CampusTabMinWidth,
+            maxOf(CampusTabMinWidth, widestCampusDp + 16.dp),
         )
         val contentWidth = segmentWidth * campuses.size.toFloat()
         val scrollState = rememberScrollState()
@@ -535,7 +594,13 @@ private fun CampusRail(
             Box(
                 modifier = Modifier
                     .width(contentWidth)
-                    .height(CampusRailHeight),
+                    .height(
+                        fittedHeight(
+                            CampusRailHeight,
+                            MaterialTheme.typography.bodySmall.lineHeight,
+                            12.dp,
+                        ),
+                    ),
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     campuses.forEach { campus ->
@@ -551,6 +616,7 @@ private fun CampusRail(
                         ) {
                             Text(
                                 text = campus.name,
+                                style = MaterialTheme.typography.bodySmall,
                                 fontSize = AppType.BodySmall,
                                 fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                                 color = if (selected) TextPrimary else TextSecondary,
@@ -578,7 +644,9 @@ private fun CampusRail(
 private fun FilterLabel(text: String) {
     Text(
         text = text,
-        modifier = Modifier.width(FilterLabelWidth),
+        // 固定宽度在大字下会把「周次」「星期」「节次」「地点」截成单字（截图里只剩「周」）。
+        // 改成最小宽度：日常字号两字仍占同样的 FilterLabelWidth，大字下按内容撑开不裁字。
+        modifier = Modifier.widthIn(min = FilterLabelWidth),
         fontSize = AppType.Footnote,
         fontWeight = FontWeight.Medium,
         color = TextSecondary,
@@ -607,6 +675,17 @@ private fun blockLabel(block: IntRange, lastPeriod: Int): String {
 
 private const val DaysPerWeek = 7
 
+/**
+ * 行高按「一行文字行高 + 上下留白」兜底，而不是整体 ×fontScale。
+ * 1.0 字号下返回基准值，大字号下只在文字真的放不下时才略微长高。
+ */
+@Composable
+private fun fittedHeight(minHeight: Dp, lineHeight: TextUnit, verticalPadding: Dp): Dp {
+    if (!lineHeight.isSpecified) return minHeight
+    val textHeight = with(LocalDensity.current) { lineHeight.toDp() }
+    return maxOf(minHeight, textHeight + verticalPadding)
+}
+
 private val PickerRowHeight = 32.dp
 private val SelectorIconSize = 13.dp
 
@@ -623,6 +702,3 @@ private val CampusUnderlineHeight = 2.dp
 private val BuildingListMaxHeight = 320.dp
 private val BuildingRowHeight = 44.dp
 private val CheckIconSize = 16.dp
-
-/** 地点面板内容区的固定高度：校区轨 + 间距 + 楼栋列表上限，切换校区时面板不忽高忽低。 */
-private val LocationSheetBodyHeight = CampusRailHeight + AppSpacing.Xs + BuildingListMaxHeight

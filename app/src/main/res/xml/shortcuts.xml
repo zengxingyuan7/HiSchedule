@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面长按图标弹出的静态快捷方式（App Shortcuts，对应 HIG 的 Home Screen quick actions）。
+
+  三个入口与今日页入口行完全对齐：名称、顺序（从左到右）、图标语义都一致。
+  落点解析在 MainActivity.shortcutTargetOf，action 必须与那里的常量一致
+  （前缀 com.hischedule.app.action.SHORTCUT + 落点后缀）。
+
+  enabled=true 固定写死：这是一组静态快捷方式，不在运行时开关——
+  未登录点考试 / 成绩 / 空教室会看到各页自己的登录引导空态（现有行为），可接受。
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 空教室：直达空教室页（route=emptyRooms，见 MainActivity）。今日页入口行第 1 个。 -->
+    <shortcut
+        android:shortcutId="empty_rooms"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_empty_rooms"
+        android:shortcutShortLabel="@string/shortcut_empty_rooms_short"
+        android:shortcutLongLabel="@string/shortcut_empty_rooms_long">
+        <intent
+            android:action="com.hischedule.app.action.SHORTCUT.EMPTY_ROOMS"
+            android:targetPackage="com.hischedule.app"
+            android:targetClass="com.hischedule.app.MainActivity" />
+    </shortcut>
+
+    <!-- 考试：直达考试页（route=exams，见 MainActivity）。今日页入口行第 2 个。 -->
+    <shortcut
+        android:shortcutId="exams"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_exams"
+        android:shortcutShortLabel="@string/shortcut_exams_short"
+        android:shortcutLongLabel="@string/shortcut_exams_long">
+        <intent
+            android:action="com.hischedule.app.action.SHORTCUT.EXAMS"
+            android:targetPackage="com.hischedule.app"
+            android:targetClass="com.hischedule.app.MainActivity" />
+    </shortcut>
+
+    <!-- 成绩：直达成绩页（route=grades，见 MainActivity）。今日页入口行第 3 个。 -->
+    <shortcut
+        android:shortcutId="grades"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_grades"
+        android:shortcutShortLabel="@string/shortcut_grades_short"
+        android:shortcutLongLabel="@string/shortcut_grades_long">
+        <intent
+            android:action="com.hischedule.app.action.SHORTCUT.GRADES"
+            android:targetPackage="com.hischedule.app"
+            android:targetClass="com.hischedule.app.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -35,10 +35,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.scaledByFontScale
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 
@@ -90,7 +92,9 @@ fun PageTopBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                // 顶栏行高随系统字号放大：2.0 字号下标题行高翻倍，定高 56dp 会把标题裁掉。
+                // ScrollPage 的默认 topBarHeight 用同一个基准派生，内容静止位置同步下移。
+                .height(PageTopBarBaseHeight.scaledByFontScale()),
         ) {
             // 返回键：白色圆玻璃 + 黑色左箭头。符号和 [RoundBackButton] 同取
             // AppIcons.ArrowLeft，导入页那种自定义顶栏也走同一颗，三处不会再长得不一样。
@@ -160,7 +164,12 @@ fun PageTopBar(
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center),
+                // 大字号下长标题允许折两行，不裁字；左右给返回 / 动作胶囊留出位置，不压到按钮上。
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 72.dp),
             )
             if (actionIcon != null) {
                 // 图标动作和左上角返回同一颗白圆钮：一排按钮不分大小，标题仍按整行居中。
@@ -342,3 +351,6 @@ private fun <T> TopBarContentFade(
  * 圆态和文字态之间切换时只差这几像素的内边距，宽度补间因此很轻。
  */
 private val BackIconPaddingH = 5.dp
+
+/** 顶栏标题行的基准高度（不含状态栏）。ScrollPage 的默认 topBarHeight 与它同源。 */
+internal val PageTopBarBaseHeight = 56.dp

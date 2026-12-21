@@ -5,12 +5,14 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -21,7 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -116,7 +121,27 @@ fun ScoreDistributionBar(
         }
     }
 
-    Column(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier) {
+    // 每列宽度决定区间标签是否需要在连接号后折行；字号始终是 AppType.Footnote × 系统字号，
+    // 不为了塞进一列而缩小（2.0 字号下仍是真的 2 倍大）。
+    val labelStyle = TextStyle(fontSize = AppType.Footnote, lineHeight = AxisLabelLineHeight)
+    val measurer = rememberTextMeasurer()
+    val labelPaddingPx = with(LocalDensity.current) { 2.dp.roundToPx() }
+    val columnWidthPx = with(LocalDensity.current) {
+        (maxWidth / segments.size.coerceAtLeast(1)).roundToPx()
+    } - labelPaddingPx
+    val twoLineLabels = remember(segments, columnWidthPx, labelStyle) {
+        segments.any { segment ->
+            measurer.measure(
+                text = segment.label,
+                style = labelStyle,
+                maxLines = 1,
+                softWrap = false,
+            ).size.width > columnWidthPx
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
         // 数量行：先给结论，柱只是它的长度注脚。
         Row(modifier = Modifier.fillMaxWidth()) {
             segments.forEach { segment ->
@@ -177,19 +202,27 @@ fun ScoreDistributionBar(
         }
         Spacer(Modifier.height(AppSpacing.Xs))
         // 区间行：和上方柱居中对应，不再让标签落在与色块无关的等分格子里。
-        Row(modifier = Modifier.fillMaxWidth()) {
+        // 字号严格跟随系统字号（不缩字号）：2.0 下每列只有约 59dp，「90–100」单行放不下时
+        // 在连接号后折成「90– / 100」两行，五档区间都完整可读且大小一致。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             segments.forEach { segment ->
                 Text(
-                    text = segment.label,
+                    text = if (twoLineLabels) segment.label.replace("–", "–\n") else segment.label,
                     fontSize = AppType.Footnote,
                     lineHeight = AxisLabelLineHeight,
                     color = TextSecondary,
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = if (twoLineLabels) 2 else 1,
+                    softWrap = twoLineLabels,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 1.dp),
                 )
             }
         }
+    }
     }
 }

@@ -14,6 +14,13 @@
     [错误]    —— 退出码 1。全仓本来为 0，出现就是新引入的偏离。
     [欠账]    —— 已知的、暂未迁移的地方，白名单登记，不算错误但每次都提醒。
     [待清理]  —— 仅 --strict 列出（字号 / 纯白纯黑 / 直读 M3 色槽），逐页迁移。
+
+大字号（Dynamic Type）防回归：
+    含文字的容器写死 `.height(N.dp)` / `.width(N.dp)`，2.0 字号下会把字裁掉。
+    这类写法一律报 [错误]；确实不含文字（图标槽、装饰细线）时在行尾加
+    `// fixed-size-ok: 原因` 显式豁免，Spacer 占位自动放行。
+    正确做法：`heightIn(min = X)` / `widthIn(min = X)` 让内容撑开；
+    自绘几何、有兄弟节点依赖同一尺寸时用 `ui/design/FontScale.kt` 的 `Dp.scaledByFontScale()`。
 """
 
 from __future__ import annotations
@@ -76,6 +83,17 @@ KNOWN_DEBT = [
         "课程详情仍是独立 Dialog 窗口（自绘卡片 + 独立绘制路径），迁移到 AppDialog 会动交互，待单独一轮处理",
     ),
 ]
+
+# ------------------------------------------- 大字号防回归（固定 dp 宽高）
+FIXED_SIZE_PATTERN = re.compile(r"\.(?:height|width)\(\s*[0-9]+(?:\.[0-9]+)?\.dp\s*\)")
+FIXED_SIZE_TITLE = "固定 dp 宽高（大字号会裁字）"
+FIXED_SIZE_ADVICE = (
+    "改用 heightIn(min = X) / widthIn(min = X) 让内容撑开；"
+    "自绘几何或需同步外部占位时用 Dp.scaledByFontScale()；"
+    "确实不含文字（图标槽 / 装饰细线）在行尾加 // fixed-size-ok: 原因"
+)
+# Spacer 只是占位，不含文字；固定尺寸不影响裁切。
+FIXED_SIZE_ALLOW = (re.compile(r"\bSpacer\s*\("),)
 
 # 非 Compose 的原始色值用法（WebView.setBackgroundColor 等），不算界面风格。
 LINE_EXCEPTIONS = [re.compile(r"setBackgroundColor\(")]
@@ -153,6 +171,16 @@ def main() -> int:
                 key = next((k for k in KNOWN_DEBT if short.endswith(k[0]) and k[1] == title), None)
                 entry = (short, title, lineno, line.strip(), advice)
                 (debt if key else errors).append(entry)
+
+            # 大字号防回归：含文字的容器写死 dp 宽高，2.0 字号下会裁字。
+            if (
+                FIXED_SIZE_PATTERN.search(code)
+                and "fixed-size-ok" not in line
+                and not any(p.search(code) for p in FIXED_SIZE_ALLOW)
+            ):
+                errors.append(
+                    (short, FIXED_SIZE_TITLE, lineno, line.strip(), FIXED_SIZE_ADVICE)
+                )
 
             if not token_file:
                 for title, pattern in LEGACY_RULES:

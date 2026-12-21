@@ -1,5 +1,6 @@
 package com.hischedule.app.ui
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppType
@@ -14,10 +15,15 @@ internal val DOCK_HEIGHT = 56.dp
 internal val DOCK_BOTTOM_MARGIN = 8.dp
 
 /**
- * dock 隐藏时整体下移的距离，要大于它自身的高度 + 底部边距，才能完全滑出屏幕下沿。
- * 显隐只用 offset 平移（布局阶段，不建绘制层），玻璃阴影才不会首帧呈方角再闪回圆角。
+ * dock 高度：固定 [DOCK_HEIGHT]，**不随系统字号放大**。
+ *
+ * 2026-12-21 用户反馈：2.0 字号下把整条胶囊也按 fontScale 撑到 112dp 太大、很笨重。
+ * tab 文案只有 9sp，放大两倍后「21dp 图标 + 2dp 间距 + 一行文字」仍能放进 56dp
+ * （内高 48dp），所以字号交给系统、容器保持原尺寸即可。
+ *
+ * 布局（LiquidBottomTabs）、隐藏位移、各页底部留白都读这一个函数，几处不会各算各的。
  */
-internal val DOCK_HIDDEN_SHIFT = DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 24.dp
+internal fun dockHeight(): Dp = DOCK_HEIGHT
 
 /**
  * **贴底玻璃胶囊**（[com.hischedule.app.ui.components.GlassDock]：新建 / 删除 / 添加时段 /

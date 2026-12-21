@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -92,7 +94,7 @@ fun AuthField(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(SettingsStyle.RowHeight)
+            .heightIn(min = SettingsStyle.RowHeight)
             .padding(
                 start = SettingsStyle.RowPaddingStart,
                 end = SettingsStyle.RowPaddingEnd,
@@ -104,7 +106,8 @@ fun AuthField(
             fontSize = AppType.BodySmall,
             color = labelColor,
             maxLines = 1,
-            modifier = Modifier.width(AuthFieldLabelWidth),
+            // 最小宽度：1.0 字号仍是 44dp，大字号下标签按实际宽度撑开不裁字。
+            modifier = Modifier.widthIn(min = AuthFieldLabelWidth),
         )
         Spacer(Modifier.width(AppSpacing.Md))
         BasicTextField(

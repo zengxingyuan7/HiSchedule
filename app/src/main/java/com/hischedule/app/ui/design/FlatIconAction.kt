@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,7 +56,8 @@ fun FlatIconAction(
 ) {
     Column(
         modifier = modifier
-            .height(FlatActionHeight)
+            // 图标 + 文字：大字号下按内容长高，不裁字；1.0 字号仍由 64dp 兜底。
+            .heightIn(min = FlatActionHeight)
             // 竖排的点击区是一块 100dp 见方的格子，不再是细长的胶囊：圆角收到媒体块那一档
             // （14dp），按下的灰底看着像「这格被按下」，而不是一条药丸铺在三个入口下面。
             .clip(RoundedCornerShape(AppRadius.Media))
@@ -66,7 +68,7 @@ fun FlatIconAction(
                 onClick = onClick,
             )
             // 左右留一点缝：三格紧挨着，按下时灰块连成一片会看不出点的是哪一个。
-            .padding(horizontal = AppSpacing.Sm),
+            .padding(horizontal = AppSpacing.Sm, vertical = AppSpacing.Xs),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

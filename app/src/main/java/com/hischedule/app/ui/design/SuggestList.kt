@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,14 +91,15 @@ private fun SuggestRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(SUGGEST_ROW_HEIGHT)
+            // 主副两行文字：大字号下按内容长高，不裁字；1.0 字号仍由 46dp 兜底。
+            .heightIn(min = SUGGEST_ROW_HEIGHT)
             .clickable(
                 interactionSource = null,
                 indication = pressHighlight(RowPressed),
                 onClick = onPick,
             )
             // 右侧给 × 留 4dp：它自己是 40dp 的触摸区，再给 12dp 会把行挤窄。
-            .padding(start = AppSpacing.Md, end = AppSpacing.Xs),
+            .padding(start = AppSpacing.Md, end = AppSpacing.Xs, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

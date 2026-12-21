@@ -26,14 +26,22 @@ import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.widget.WidgetRefresh
 import com.hischedule.app.ui.theme.HiScheduleTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
     /**
+     * 热启动的快捷方式落点：App 活着时点快捷方式，系统给已有实例派发 [onNewIntent]，
+     * 这里记下事件交给 AppRoot 导航。带 [ShortcutTarget.seq] 序号，同一落点连点两次
+     * 也能各自触发一次。冷启动不走它（走 AppRoot 的 initialShortcut 参数）。
+     */
+    private var hotShortcut by mutableStateOf<ShortcutTarget?>(null)
+
+    private var shortcutSeq = 0
+
+    /**
      * 当前是否深色。
-     *
-     * 为什么不直接用 `isSystemInDarkTheme()`：那个读的是 LocalConfiguration，而
      * LocalConfiguration 来自本 Activity 的 resources —— 见下面 attachBaseContext，
      * 这里的 resources 是 `createConfigurationContext` 造出来的**独立一份**，
      * 系统更新全局配置时带不上它。声明了 `configChanges="uiMode"`（切暗色不重建 Activity，
@@ -102,23 +110,81 @@ class MainActivity : ComponentActivity() {
                     ScheduleViewModel(ScheduleRepository.get(context.applicationContext))
                 }
 
-                AppRoot(vm, coldStart = savedInstanceState == null)
+                AppRoot(
+                    vm,
+                    coldStart = savedInstanceState == null,
+                    // 冷启动直达：快捷方式落点作为初值传入，第一帧就落在目标页。
+                    // （热启动那一路走 hotShortcut 的 onNewIntent effect。）
+                    initialShortcut = shortcutTargetOf(intent),
+                    hotShortcut = hotShortcut,
+                )
                 // 挂件刷新的订阅必须隔离在这个小 composable 里：
                 // 周课表每翻一周都会写「上次浏览的周次」，settings 会跟着重新发射；
                 // 如果在顶层读 settings，AppRoot(vm) 因为 vm 非 stable 无法跳过，
                 // 每次翻周都会把整棵 UI 树重录一遍（真机实测单帧 50–80ms 的尖峰）。
                 WidgetRefreshEffect(context.applicationContext, vm)
-                // 自动检测更新（开启应用时检查一次）：只在「有新版本」时弹卡片，
+                // 自动检测更新（开启应用时冷启动检查一次，推后 5 秒）：只在「有新版本」时弹卡片，
                 // 已最新 / 网络失败都保持安静——启动时不该被无意义的打扰。
                 AutoUpdateCheckEffect(context.applicationContext)
             }
         }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // 只在确实是快捷方式时记事件；普通图标 / 最近任务回到 App 的 action 是 MAIN，
+        // 解析为 null，不覆盖旧事件（effect 只在实例变化时跑，留着也无副作用）。
+        shortcutTargetOf(intent)?.let { hotShortcut = it.copy(seq = ++shortcutSeq) }
+    }
 }
+
+/**
+ * 快捷方式落点：tab 序号 + 可选二级页路由。
+ *
+ * [seq] 是 MainActivity 里自增的事件序号：AppRoot 的 effect 以整个对象为 key，
+ * 两次内容相同的快捷方式点击（比如连着两次点「查成绩」）靠 seq 区分开，
+ * 各自触发一次导航，不会因为 data class 相等而被 LaunchedEffect 判成「没变」。
+ */
+data class ShortcutTarget(val tab: Int, val route: String? = null, val seq: Int = 0)
+
+/** 快捷方式 action 前缀，与 res/xml/shortcuts.xml 里的 android:action 一致。 */
+private const val ACTION_SHORTCUT = "com.hischedule.app.action.SHORTCUT"
+
+/**
+ * 快捷方式落点的二级页路由，与 AppRoot 的路由常量保持一致（字符串硬编码，改路由要两头对）。
+ * 三个入口对齐今日页入口行：空教室 / 考试 / 成绩。
+ */
+private const val ROUTE_EXAMS = "exams"
+private const val ROUTE_GRADES = "grades"
+private const val ROUTE_EMPTY_ROOMS = "emptyRooms"
+
+/**
+ * 从启动 Intent 解析快捷方式落点。
+ *
+ * shortcuts.xml 里每个 shortcut 的 action 就是「前缀 + 落点后缀」（targetPackage/targetClass
+ * 直达 MainActivity），后缀区分：空教室页 / 考试页 / 成绩页。
+ * 普通图标启动的 action 是 MAIN，解析为 null，不影响正常启动。
+ */
+private fun shortcutTargetOf(intent: android.content.Intent?): ShortcutTarget? =
+    when (intent?.action) {
+        "$ACTION_SHORTCUT.EMPTY_ROOMS" -> ShortcutTarget(tab = 0, route = ROUTE_EMPTY_ROOMS)
+        "$ACTION_SHORTCUT.EXAMS" -> ShortcutTarget(tab = 0, route = ROUTE_EXAMS)
+        "$ACTION_SHORTCUT.GRADES" -> ShortcutTarget(tab = 0, route = ROUTE_GRADES)
+        else -> null
+    }
+
+/** 冷启动后多久才做更新检查与弹窗：第一屏已站稳、用户已开始看课，弹窗不再抢首帧注意力。 */
+private const val UpdateCheckDelayMs = 5_000L
 
 /**
  * 开启应用时自动检测更新：开关打开后每次冷启动检查一次 GitHub Releases。
  * 只在有新版本时弹卡片；检测失败、已是最新都静默。只重组自己，不波及 AppRoot。
+ *
+ * 检查与弹窗都推后 [UpdateCheckDelayMs]（2026-12-21 流程审查）：用户打开 App 是来看课的，
+ * 更新卡片不该抢第一眼——HIG Launching「Launch instantly」的口径；顺带把那次网络请求
+ * 也挪出了首帧窗口。推后放在 collect 之前而不是检查分支里：延迟窗口内不做收集，
+ * 不会出现「settings 在等待期间再发射 → 重复进入检查分支」的竞态。
  */
 @Composable
 private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
@@ -129,6 +195,9 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
     val repo = remember(appContext) { ScheduleRepository.get(appContext) }
 
     LaunchedEffect(repo) {
+        // 冷启动先让第一屏站稳（见函数 KDoc）：延迟结束才开始收集，
+        // 期间 settings 无论怎么变，收集启动后都只读到当前值一次。
+        delay(UpdateCheckDelayMs)
         // 必须直接收 DataStore 的流：ViewModel.settings 是 stateIn(initialValue = UserSettings())，
         // 首帧会先发一个默认值（autoCheckUpdate = true），用户明明关了开关也会被它
         // 当成「开着」触发一次检查并弹更新卡片；DataStore 流只发真正落盘的设置。

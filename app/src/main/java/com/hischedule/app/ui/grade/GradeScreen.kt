@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -510,9 +511,12 @@ private fun DistributionPage(
             .padding(horizontal = AppSpacing.Lg)
             .padding(top = AppSpacing.Md, bottom = AppSpacing.Lg),
     ) {
-        Row(
+        // 统计口径行：日常字号同一行左右分开；大字号放不下时自动折成两行，
+        // 不再把左边的「累计 65 门课程」挤到只剩「累计」。
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
         ) {
             val captionStyle = SpanStyle(fontWeight = FontWeight.SemiBold, color = TextPrimary)
             Text(
@@ -525,7 +529,7 @@ private fun DistributionPage(
                 fontSize = AppType.BodySmall,
                 color = TextSecondary,
                 maxLines = 1,
-                modifier = Modifier.weight(1f),
+                softWrap = false,
             )
             Text(
                 text = buildAnnotatedString {
@@ -537,6 +541,7 @@ private fun DistributionPage(
                 fontSize = AppType.Footnote,
                 color = TextSecondary,
                 maxLines = 1,
+                softWrap = false,
             )
         }
         Spacer(Modifier.height(AppSpacing.Md))
@@ -591,7 +596,8 @@ private fun EqualHeightPager(
         val width = constraints.maxWidth
         // 量高要把两页内容各组合一次，是进页最重的一步；高度只由宽度、字号和那句注解决定，
         // 所以量过一次就记下来，之后进页面直接复用（2026-12-19 用户反馈「第一次进成绩页卡一下」）。
-        val key = width * 31 + (density.density * 1000).toInt() * 17 + heightKey
+        val key = width * 31 + (density.density * 1000).toInt() * 17 +
+            (density.fontScale * 100).toInt() * 7 + heightKey
         val height = if (PagerHeightCache.key == key) {
             PagerHeightCache.height
         } else {

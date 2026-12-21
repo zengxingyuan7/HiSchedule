@@ -21,9 +21,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -81,9 +80,7 @@ import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.design.DialogNote
 import com.hischedule.app.ui.components.LocalGlassSheetHost
-import com.hischedule.app.ui.components.WeekPickerGrid
-import com.hischedule.app.ui.components.WeekPickStyle
-import com.hischedule.app.ui.components.WeekPresetTabs
+import com.hischedule.app.ui.components.WeekPickerSheet
 import com.hischedule.app.ui.components.WheelColumn
 import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
@@ -614,7 +611,7 @@ fun AddCourseScreen(
                     text = "添加时段",
                     icon = AppIcons.Plus,
                     contentColor = InteractionInk,
-                    modifier = Modifier.width(DockPillWidth),
+                    modifier = Modifier.widthIn(min = DockPillWidth),
                     onClick = { appendSlot() },
                 )
             }
@@ -687,7 +684,9 @@ fun AddCourseScreen(
                         // 新建页只有一段时不画：那里删了等于空表单，没有意义。
                         // 右端占位保证行宽行高一致。
                         Box(
-                            modifier = Modifier.size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT),
+                            modifier = Modifier
+                                .widthIn(min = SLOT_DELETE_WIDTH)
+                                .heightIn(min = SLOT_HEADER_HEIGHT),
                             contentAlignment = Alignment.CenterEnd,
                         ) {
                             if (slots.size + hiddenRows.size > 1 || editingCourse != null) {
@@ -726,9 +725,11 @@ fun AddCourseScreen(
                             }
                             glassSheet?.show { close ->
                                 WeekPickerSheet(
+                                    title = "请选择课程周期",
                                     totalWeeks = totalWeeks,
                                     initial = initialWeeks,
-                                    onConfirm = { picked ->
+                                    multiSelect = true,
+                                    onResult = { picked ->
                                         val formatted = WeekExpression.format(picked, totalWeeks)
                                         if (picked.isNotEmpty() && formatted.isNotBlank()) {
                                             slots[index] = slots[index].copy(weeksExpr = formatted)
@@ -882,7 +883,7 @@ fun AddCourseScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(SettingsStyle.RowHeight)
+                        .heightIn(min = SettingsStyle.RowHeight)
                         .clickable(
                             interactionSource = null,
                             indication = pressHighlight(RowPressed),
@@ -998,12 +999,15 @@ fun AddCourseScreen(
 }
 
 /**
- * 时段头的固定高度：删除胶囊按它来排，只剩一段时也留同样高的空位，
- * 加时段前后时段1 的标题行高度不变。
+ * 时段头的基准高度：删除胶囊至少按它来排，只剩一段时也留同样高的空位，
+ * 加时段前后时段1 的标题行高度不变。大字号时胶囊跟着文字长高（heightIn），不再被裁掉。
  */
 private val SLOT_HEADER_HEIGHT = 24.dp
 
-/** 时段头右端删除胶囊的固定宽度：胶囊出不出现都占这么宽，行宽不会变。 */
+/**
+ * 时段头右端删除胶囊的最小宽度：1.0 字号下「删除」两字居中放得下；
+ * 大字号时用 widthIn 让胶囊随文字变宽，不再把 2 倍字号的文字裁在 44dp 里。
+ */
 private val SLOT_DELETE_WIDTH = 44.dp
 
 /** 危险操作的红字：时段删除与「删除课程」共用同一套，不上底色。 */
@@ -1013,14 +1017,15 @@ private val DangerSoftInk: Color
 /**
  * 删除这一段：和卡尾「删除课程」同一套无底色红字，只是写成两个字。
  *
- * 宽高写死不跟文字走——它是时段头右端的一块固定占位，加时段时不能靠它改变行宽行高。
- * 点击热区由 clickable 自己往四周扩，不占布局。
+ * 宽高只给下限（1.0 字号仍是 44×24dp 的固定占位，加时段时不会改变行宽行高）；
+ * 2.0 字号下文字变大时胶囊随内容撑开，不裁字。点击热区由 clickable 自己往四周扩，不占布局。
  */
 @Composable
 private fun SlotDeletePill(onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(SLOT_DELETE_WIDTH, SLOT_HEADER_HEIGHT)
+            .widthIn(min = SLOT_DELETE_WIDTH)
+            .heightIn(min = SLOT_HEADER_HEIGHT)
             // 按下反馈与整行同一套（整块浅灰、无涟漪），只是裁成胶囊：
             // 以前这里铺的是 Material 涟漪，一张卡里两种反馈语言。
             .clip(RoundedCornerShape(percent = 50))
@@ -1036,6 +1041,7 @@ private fun SlotDeletePill(onClick: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = DangerSoftInk,
+            maxLines = 1,
         )
     }
 }
@@ -1174,76 +1180,6 @@ private fun CardDivider() {
 }
 
 /**
- * 周次面板：先给「单周 / 双周 / 全选」三个文字动作，再按 5 列排全部周次，点一下切换选中。
- * 允许任意跳周（1,3,8 这种），写回时由 [WeekExpression.format] 压成 `1-8周` 或 `1,3,8周`。
- *
- * 快捷项是**开关**：点「双周」= 把选择整体换成双周，再点一次则全部取消。这是唯一的
- * 一键清空入口——否则想撤掉二十个周次得挨个点。三个预设都不命中（手点成 1,3,8 这种
- * 混合）时，上面那条横杠原地淡出：它表示「当前整体落在哪个预设上」，不是「按钮被按过」。
- */
-@Composable
-private fun WeekPickerSheet(
-    totalWeeks: Int,
-    initial: Set<Int>,
-    onConfirm: (Set<Int>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var selected by remember { mutableStateOf(initial) }
-
-    val allWeeks = remember(totalWeeks) { (1..totalWeeks).toSet() }
-    val oddWeeks = remember(allWeeks) { allWeeks.filter { it % 2 == 1 }.toSet() }
-    val evenWeeks = remember(allWeeks) { allWeeks.filter { it % 2 == 0 }.toSet() }
-
-    GlassSheet(
-        title = "请选择课程周期",
-        confirmEnabled = selected.isNotEmpty(),
-        onDismiss = onDismiss,
-        onConfirm = { onConfirm(selected) },
-    ) {
-        // 三个文字动作等分铺满，和下方网格共用一个左右缘；选中只靠一条 2dp 横杠，
-        // 面板里因此没有第二个「面」和空心环抢注意力。
-        // 已生效的那一项**再点一次就清空**（开关），这是唯一的一键清空入口——否则想把
-        // 二十个周次全去掉得挨个点一遍。清空时横杠原地淡出，不是滑回第一项。
-        WeekPresetTabs(
-            labels = listOf("单周", "双周", "全选"),
-            activeIndex = when {
-                selected == allWeeks -> 2
-                selected == oddWeeks -> 0
-                selected == evenWeeks -> 1
-                else -> null
-            },
-            onPick = { index ->
-                val preset = when (index) {
-                    0 -> oddWeeks
-                    1 -> evenWeeks
-                    else -> allWeeks
-                }
-                selected = if (selected == preset) emptySet() else preset
-            },
-        )
-
-        Spacer(Modifier.height(10.dp))
-
-        // 与「选择周次」共用同一套周次圆，但这里画空心环（[WeekPickStyle.Ring]）：
-        // 添课的周期经常一选十几周，实心圆排成三行就是一堵蓝墙；环只留轮廓，
-        // 「这一周被选中」仍然闭合可辨，墨水量却降下来。
-        // **这里绝对不标本周**（2026-12-09 用户明确要求，并且不许再加）：添课选周期
-        // 关心的是「这门课第几周上」，不是「现在第几周」；多选连片时多一圈蓝反而干扰。
-        WeekPickerGrid(
-            totalWeeks = totalWeeks,
-            isSelected = { it in selected },
-            onPick = { week ->
-                selected = if (week in selected) selected - week else selected + week
-            },
-            style = WeekPickStyle.Ring,
-            modifier = Modifier
-                .heightIn(max = 320.dp)
-                .verticalScroll(rememberScrollState()),
-        )
-    }
-}
-
-/**
  * 节次面板：三列滚轮「星期 / 开始节 / 结束节」，中间一行是选中项。
  *
  * 让路规则两侧不同（见 [rememberWheelRangeState]）：开始节滚过结束时**结束节让开一格**，
@@ -1280,6 +1216,7 @@ private fun SlotPickerSheet(
         WheelFrame(
             modifier = Modifier.fillMaxWidth(),
             itemHeight = 46.dp,
+            centerStyle = MaterialTheme.typography.bodyLarge,
         ) {
             WheelColumn(
                 values = DAY_LABELS,

@@ -3,26 +3,23 @@ package com.hischedule.app.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -31,15 +28,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -55,8 +51,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.Divider
@@ -68,39 +66,27 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * 玻璃面板里的周次网格：单选「选择周次」与多选「课程周期」共用。
+ * 玻璃面板里的周次网格：课表「选择周次」与添课「课程周期」共用这同一套，全 App 只有一种画法。
  *
  * 格子是正圆：一周一颗，符合日历的直觉，也和上方那一行文字动作读成一套。
  *
  * **5 列、直径 50dp、间隙 8dp**：圆不再撑满列宽，否则「圆多大」被面板宽度决定——5 列 60dp
  * 像一排扣子，7 列 42dp 又太小。定尺后整块网格居中，左右各留约 29dp。
  *
- * 两种画法（[WeekPickStyle]），按「一次能选几周」分工，不是审美偏好：
- * - [WeekPickStyle.Solid]：单选（选择周次）。全场只有一颗实心圆，面积小、信号最强，
- *   「我现在看的是第几周」必须一眼落到那一颗上。
- * - [WeekPickStyle.Ring]：多选（课程周期）。选中是空心环，不铺色——多选经常一选十几周，
- *   实心圆排成三行就是一堵蓝墙，环只留轮廓，墨水量降下来但「这一周被选」仍然闭合可辨。
+ * 线宽两面板完全一致，都是细线档（2026-12-21 用户要求「手动添课和选择周次一样用细线」）：
+ * 未选 0.5dp 灰边、已选/本周 1.5dp 蓝边；不再给多选单独用 1dp / 2dp 粗一档。
+ * 选中态按用途分工：[WeekPickStyle.Solid]（课表跳周）是实心蓝圆 + 反色数字，全场最多一颗；
+ * [WeekPickStyle.Ring]（添课周期）是蓝色描边空心圆 + 蓝字，绝不填充——多选常一选十几周，
+ * 铺色会积成一堵蓝墙。两面板的壳、网格几何、位置与命中共用同一份实现，改一处另一处跟着变。
  *
- * 三种状态（全 App 只有这里用蓝色，蓝色专指「周次被选中」）：
- * - 已选：实心圆 + 反色数字（Solid）/ 2dp 环 + 同色加粗数字（Ring）
- * - 本周未选：透明底 + 蓝色描边 + 蓝色数字（只提示位置，不表达已选）；Ring 下用 1dp 细环，
- *   和已选的 2dp 靠线宽 + 字重分开，不另借颜色
- * - 本周且已选：Solid 合并成实心圆，描边收进填充里；Ring 取已选的环，不叠加本周
- * - 其余：Solid 是 0.5dp 淡化灰边空心圆（2026-12-19 用户嫌原先 1dp 灰边脏、又嫌纯裸数字
- *   分不清边界，取中间值：线宽减半保住格子边界，墨水降下来）；Ring 仍是发丝灰边空心环
+ * 整块网格合并成一个 [Canvas]（[SolidWeekGrid]）：绘制节点数与周数无关，冷启动第一次打开
+ * 面板不会为二十几颗圆各建「背景 + 描边 + 文字 + 点击」四套节点。上面叠一层**透明语义节点**
+ * 供读屏逐格聚焦、朗读、触发选择，不拦截任何触摸（触摸仍归 Canvas）。
  *
- * 颜色全部走 [animateColorAsState] 过渡：连点勾选时一格格硬跳会显得在闪，
- * 150ms 补间让「点亮」这件事是长出来的。
- *
- * 反馈用按下微缩而不是 Material 涟漪：填充色在蓝 / 透明之间翻转时，
- * 白色涟漪落在刚变蓝的圆上会「闪一下」，微缩则不会留下任何残影。
- *
- * @param style 选中态画法，默认单选用的 [WeekPickStyle.Solid]；多选面板显式传
- *   [WeekPickStyle.Ring]，别的调用点不要跟着改。
+ * @param style 选中态画法：单选跳周传 [WeekPickStyle.Solid]，多选周期传 [WeekPickStyle.Ring]。
  * @param columns 每行格数，默认 5；最后一行不满时用等宽空位补齐，上面几行的列才不会错位。
- * @param currentWeek 本周周次，null 表示还没读出学期，此时不画任何标识。
- * @param weekOneMonday 第 1 周的周一：给了它，单选网格的每格读屏语义会带上 `M月D日`；
- *   多选「课程周期」不关心日期，可不传。
+ * @param currentWeek 本周周次，null 表示还没读出学期，此时不画任何标识；添课选周期刻意传 null。
+ * @param weekOneMonday 第 1 周的周一：给了它，每格读屏语义会带上 `M月D日`；添课不关心日期，可不传。
  */
 @Composable
 fun WeekPickerGrid(
@@ -119,50 +105,112 @@ fun WeekPickerGrid(
     BoxWithConstraints(modifier) {
         val fit = (maxWidth - CELL_GAP * (columns - 1).toFloat()) / columns.toFloat()
         val cell = minOf(fit, CellSize)
-        if (style == WeekPickStyle.Solid) {
-            // 单选：一次只落一颗圆、点完就关面板，整块网格合并成一个 Canvas，
-            // 二十几颗圆不再各建「背景 + 描边 + 文字 + 点击」四套节点。
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                SolidWeekGrid(
-                    totalWeeks = totalWeeks,
-                    isSelected = isSelected,
-                    currentWeek = currentWeek,
-                    columns = columns,
-                    cell = cell,
-                    onPick = onPick,
-                    weekOneMonday = weekOneMonday,
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(CELL_GAP),
-            ) {
-                (1..totalWeeks).chunked(columns).forEach { rowWeeks ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
-                        rowWeeks.forEach { week ->
-                            WeekPickerCell(
-                                week = week,
-                                selected = isSelected(week),
-                                isCurrent = week == currentWeek,
-                                onClick = { onPick(week) },
-                                modifier = Modifier.size(cell),
-                            )
-                        }
-                        repeat(columns - rowWeeks.size) { Spacer(Modifier.size(cell)) }
-                    }
-                }
-            }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            SolidWeekGrid(
+                totalWeeks = totalWeeks,
+                isSelected = isSelected,
+                currentWeek = currentWeek,
+                columns = columns,
+                cell = cell,
+                style = style,
+                onPick = onPick,
+                weekOneMonday = weekOneMonday,
+            )
         }
     }
 }
 
 /**
- * 单选网格的整块自绘版本：一颗圆不是四个节点，而是 [Canvas] 里的一段路径与一行文字。
+ * 周次选择面板：课表「选择周次」与添课「课程周期」共用同一个壳子，全 App 只有这一种。
+ *
+ * 两个页面以前各写一份 `WeekPickerSheet`，壳子、标题、按钮、间距各拢一套，长得像两种东西。
+ * 现在统一到这里，差异全部收进参数，不再允许页面各自造壳：
+ * - [multiSelect] = false（课表跳周）：[WeekPickStyle.Solid] 实心圆、点一下即生效、只留「取消」、
+ *   标本周与日期；
+ * - [multiSelect] = true（课程周期）：[WeekPickStyle.Ring] 蓝色描边空心圆、多一行「单周/双周/全选」、
+ *   要点「确定」才写回、不标本周（2026-12-09 用户明令添课不标本周）。
+ *
+ * 结果统一成集合 [onResult]：单选永远是单点、多选是任意组合，调用方按自己的模式解释。
+ */
+@Composable
+fun WeekPickerSheet(
+    title: String,
+    totalWeeks: Int,
+    initial: Set<Int>,
+    onResult: (Set<Int>) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    multiSelect: Boolean = false,
+    currentWeek: Int? = null,
+    weekOneMonday: LocalDate? = null,
+) {
+    var selected by remember { mutableStateOf(initial) }
+    val allWeeks = remember(totalWeeks) { (1..totalWeeks).toSet() }
+    val oddWeeks = remember(allWeeks) { allWeeks.filter { it % 2 == 1 }.toSet() }
+    val evenWeeks = remember(allWeeks) { allWeeks.filter { it % 2 == 0 }.toSet() }
+
+    GlassSheet(
+        title = title,
+        modifier = modifier,
+        confirmText = if (multiSelect) "确定" else null,
+        confirmEnabled = selected.isNotEmpty(),
+        onDismiss = onDismiss,
+        onConfirm = { onResult(selected) },
+    ) {
+        if (multiSelect) {
+            // 三个文字动作等分铺满，和下方网格共用一个左右缘；选中只靠一条 2dp 横杠。
+            // 已生效的那一项再点一次就清空（开关），这是唯一的一键清空入口。
+            WeekPresetTabs(
+                labels = listOf("单周", "双周", "全选"),
+                activeIndex = when {
+                    selected == allWeeks -> 2
+                    selected == oddWeeks -> 0
+                    selected == evenWeeks -> 1
+                    else -> null
+                },
+                onPick = { index ->
+                    val preset = when (index) {
+                        0 -> oddWeeks
+                        1 -> evenWeeks
+                        else -> allWeeks
+                    }
+                    selected = if (selected == preset) emptySet() else preset
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+        WeekPickerGrid(
+            totalWeeks = totalWeeks,
+            isSelected = { it in selected },
+            onPick = { week ->
+                if (multiSelect) {
+                    selected = if (week in selected) selected - week else selected + week
+                } else {
+                    // 单选点一下就生效：直接交回单点集合，调用方负责收起面板再跳周。
+                    onResult(setOf(week))
+                }
+            },
+            // 添课选周期不标本周、不读日期；课表跳周要标出「现在第几周」。
+            currentWeek = if (multiSelect) null else currentWeek,
+            // 添课多选是蓝描边空心圆，课表单选是实心圆（2026-12-21 用户要求恢复）。
+            style = if (multiSelect) WeekPickStyle.Ring else WeekPickStyle.Solid,
+            weekOneMonday = if (multiSelect) null else weekOneMonday,
+            modifier = if (multiSelect) {
+                Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+            } else {
+                Modifier
+            },
+        )
+    }
+}
+
+/**
+ * 周次网格的整块自绘版本：一颗圆不是四个节点，而是 [Canvas] 里的一段路径与一行文字。
  *
  * 冷启动第一次打开周次面板时，二十几颗圆各自组合、测量、建图层，就是那一帧的停顿；
  * 合并之后绘制节点数与周数无关，只有「一个 Canvas + 一次点击命中」。
@@ -170,7 +218,10 @@ fun WeekPickerGrid(
  * **按下不缩放**（2026-12-18 用户要求：「按压圆的时候，那个圆不要缩小」）：早先按下会把
  * 那一格绕圆心缩到 0.92，看着像圆被压瘪了一下；这个菜单是「点一下换周并收起」，
  * 缩放既看不出目的、又和面板收起撞在一起。点击即翻周，反馈由面板收起本身承担。
- * 多选（课程周期）要逐周的颜色过渡与按压微缩，仍走 [WeekPickerCell]。
+ *
+ * 线宽两面板统一为细线档：未选 0.5dp 灰边、已选/本周 1.5dp 蓝边（添课不再用 1/2dp 粗线）。
+ * 选中态按 [style] 分支：课表单选实心填充 + 反色数字，添课多选只描蓝环、绝不填充
+ * （一选十几周的实心会积成蓝墙）。
  */
 @Composable
 private fun SolidWeekGrid(
@@ -179,6 +230,7 @@ private fun SolidWeekGrid(
     currentWeek: Int?,
     columns: Int,
     cell: Dp,
+    style: WeekPickStyle,
     onPick: (Int) -> Unit,
     weekOneMonday: LocalDate?,
 ) {
@@ -186,6 +238,8 @@ private fun SolidWeekGrid(
     val density = LocalDensity.current
     val cellPx = with(density) { cell.toPx() }
     val gapPx = with(density) { CELL_GAP.toPx() }
+    // 两个面板共用同一档细线：未选 0.5dp 灰边、已选/本周 1.5dp 蓝边（2026-12-21 用户要求
+    // 「手动添课和选择周次一样用细线」）。
     val softBorderPx = with(density) { 0.5.dp.toPx() }
     val currentBorderPx = with(density) { 1.5.dp.toPx() }
     val baseLabel = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
@@ -201,7 +255,7 @@ private fun SolidWeekGrid(
     // 每格文字按「常态 / 本周 / 选中」三档字重各排一次就存住：绘制期不再给二十几段文字
     // 逐帧重新 measure（Canvas 有任何重绘都会重新排一遍，那是白花的）。
     // 颜色不参与排版，drawText 时再按状态给，颜色主题切换不需要重排。
-    val textLayouts = remember(measurer, baseLabel, totalWeeks) {
+    val textLayouts = remember(measurer, baseLabel, totalWeeks, style) {
         arrayOfNulls<TextLayoutResult>(totalWeeks * 3)
     }
 
@@ -234,13 +288,13 @@ private fun SolidWeekGrid(
                 val selected = isSelected(week)
                 val current = week == currentWeek
                 val radius = cellPx / 2f
-                if (selected) {
+                val solid = style == WeekPickStyle.Solid
+                // 只有课表单选铺实心蓝底；添课多选是蓝色描边空心圆，绝不填充。
+                if (selected && solid) {
                     drawCircle(color = accent, radius = radius, center = center)
                 }
-                // 每颗圆都保留一圈轮廓，但分两档：已选/本周是 1.5dp 蓝环，其余是
-                // 0.5dp 的极淡灰边（原来是 1dp Divider 发丝边，二十几圈叠起来显脏；
-                // 2026-12-19 试过纯裸数字，用户说分不清边界，改回淡化边框）。
-                // 线宽减半既保住格子的边界感，又把这些重复轮廓的墨水降下来。
+                // 两面板线宽完全一致：未选 0.5dp 灰边、已选/本周 1.5dp 蓝边。
+                // 差别只在选中态——课表实心填充，添课蓝色描边不填充。
                 val strokeWidth = if (selected || current) currentBorderPx else softBorderPx
                 drawCircle(
                     color = if (selected || current) accent else divider,
@@ -258,7 +312,7 @@ private fun SolidWeekGrid(
                     text = week.toString(),
                     style = baseLabel.copy(
                         fontWeight = when (weightSlot) {
-                            2 -> FontWeight.SemiBold
+                            2 -> if (solid) FontWeight.SemiBold else FontWeight.Medium
                             1 -> FontWeight.Medium
                             else -> FontWeight.Normal
                         },
@@ -267,8 +321,8 @@ private fun SolidWeekGrid(
                 drawText(
                     textLayoutResult = layout,
                     color = when {
-                        selected -> onAccent
-                        current -> accent
+                        selected && solid -> onAccent
+                        selected || current -> accent
                         else -> textPrimary
                     },
                     topLeft = Offset(
@@ -333,76 +387,6 @@ private fun weekGridDescription(
 }
 
 /**
- * 周次选中态的画法，按「一次能选几周」分工：单选铺色（[Solid]），多选留环（[Ring]）。
- *
- * 不要按好看在两者之间来回换：多选铺色会积成一堵色块，单选留环会让人看不出在看哪一周。
- */
-enum class WeekPickStyle {
-    /** 蓝色实心圆 + 反色数字。只用于单选，全场最多一颗。 */
-    Solid,
-
-    /** 空心环 + 同色加粗数字。用于多选，连选十几周也不会糊成一片。 */
-    Ring,
-}
-
-/**
- * 多选面板的一颗空心圆：边长由 [CellSize] 决定，选中态要靠颜色过渡与按压微缩表达，
- * 所以仍保持独立节点。单选（Solid）走上面的 [SolidWeekGrid]，不经过这里。
- */
-@Composable
-private fun RowScope.WeekPickerCell(
-    week: Int,
-    selected: Boolean,
-    isCurrent: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = tween(durationMillis = 90),
-        label = "weekCellPress",
-    )
-    val spec = tween<Color>(durationMillis = 150)
-    val stroke by animateColorAsState(
-        targetValue = if (selected || isCurrent) Accent else Divider,
-        animationSpec = spec,
-        label = "weekCellStroke",
-    )
-    // 已选不再有反色底，数字要自己承担颜色，否则和未选读不出差别。
-    val label by animateColorAsState(
-        targetValue = if (selected || isCurrent) Accent else TextPrimary,
-        animationSpec = spec,
-        label = "weekCellLabel",
-    )
-    /**
-     * 线宽是唯一区分「已选 / 本周未选」的量：2dp 对 1dp，在 50dp 的圆上一眼能分开，
-     * 且不必再借一种颜色。
-     */
-    val strokeWidth = if (selected) 2.dp else 1.dp
-
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .border(strokeWidth, stroke, CircleShape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "$week",
-            style = MaterialTheme.typography.labelLarge,
-            fontSize = 13.sp,
-            fontWeight = if (selected || isCurrent) FontWeight.Medium else FontWeight.Normal,
-            color = label,
-        )
-    }
-}
-
-/**
  * 周次快捷项（单周 / 双周 / 全选）：三个文字动作，等分铺满，共用一条滑动横杠。
  *
  * 为什么不再是胶囊：面板里的周次是「空心环」，胶囊却是「实心色块」，两种选中语言并置时
@@ -427,6 +411,15 @@ fun WeekPresetTabs(
         val density = LocalDensity.current
         val segPx = with(density) { (maxWidth / labels.size).toPx() }
         val barPx = with(density) { PresetBarWidth.toPx() }
+        // 固定高度（不能改 heightIn：网格在可滚动兄弟节点旁会塌成 0 高，见 2026-12-21 记录），
+        // 但也不整行 ×fontScale（2.0 下 44→88dp 空一大截）：只保证「文字行高 + 上下 6dp」，
+        // 1.0 字号仍是 44dp，2.0 约 52dp。
+        val labelLineHeight = MaterialTheme.typography.labelLarge.lineHeight
+        val rowHeight = if (labelLineHeight.isSpecified) {
+            maxOf(PresetRowHeight, with(density) { labelLineHeight.toDp() } + 12.dp)
+        } else {
+            PresetRowHeight
+        }
 
         // 位置和透明度各一套动画：换项时只滑，不重播淡入；三个都没命中时只淡出、不滑回去。
         val barX = remember { Animatable(0f) }
@@ -446,7 +439,7 @@ fun WeekPresetTabs(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(PresetRowHeight),
+                .height(rowHeight),
         ) {
             Row(Modifier.fillMaxSize()) {
                 labels.forEachIndexed { index, label ->
@@ -492,6 +485,19 @@ private val PresetRowHeight = 44.dp
 private val PresetBarWidth = 22.dp
 
 private val PresetBarHeight = 2.dp
+
+/**
+ * 选中态画法，按「一次能选几周」分工——两面板共用同一个网格，只有选中态不同。
+ *
+ * 2026-12-21 用户要求恢复原本的细线：添课选中的圆是蓝色描边、不填充。
+ */
+enum class WeekPickStyle {
+    /** 课表跳周：实心蓝圆 + 反色数字，全场最多一颗。 */
+    Solid,
+
+    /** 添课周期：蓝色描边空心圆 + 蓝字，连选十几周也不会糊成蓝墙。 */
+    Ring,
+}
 
 /**
  * 一颗圆的直径。

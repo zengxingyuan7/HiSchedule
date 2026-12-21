@@ -173,7 +173,7 @@ fun MineScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .height(64.dp)
+                        .height(64.dp) // fixed-size-ok: 仅含图标圆钮的悬浮顶栏槽，无文字
                         .padding(end = 16.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,

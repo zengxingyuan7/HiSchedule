@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.TextPrimary
 import kotlinx.coroutines.flow.first
@@ -64,23 +65,42 @@ import kotlinx.coroutines.launch
  * 视线只被「夹住的那一行」引导，和 iOS / ColorOS 的日期时间选择器是同一套语言，
  * 玻璃面板也终于透得出来。线宽取 1 物理像素（用 density 换算），不随缩放变粗变细。
  */
+/**
+ * 滚轮一行的高度：至少 [itemHeight]，大字号下只在「正中文字行高 + 上下各 4dp」更高时才长。
+ *
+ * [WheelFrame] 与 [WheelColumn] 必须读同一个函数，否则框与列的行高对不上、选中项会偏。
+ */
+@Composable
+private fun wheelRowHeight(itemHeight: Dp, centerStyle: TextStyle): Dp {
+    val lineHeight = centerStyle.lineHeight
+    if (!lineHeight.isSpecified) return itemHeight
+    val textHeight = with(LocalDensity.current) { lineHeight.toDp() }
+    return maxOf(itemHeight, textHeight + 8.dp)
+}
+
 @Composable
 fun WheelFrame(
     modifier: Modifier = Modifier,
     itemHeight: Dp = 46.dp,
     // 一次能看到几行（含正中一行）：3 行最紧凑，5 行左右各露两行，挑长列表时不盲滚。
     visibleRows: Int = 3,
+    // 正中那一行的文字样式：行高要按它的实际行高兜底（与 [WheelColumn] 同一口径）。
+    centerStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     content: @Composable RowScope.() -> Unit,
 ) {
     // 与 SettingsDivider 同一个口径：1 物理像素，高分屏上才是真正的「发丝」。
     val hairline = with(LocalDensity.current) { (1f / density).dp }
+    // 2026-12-21 用户反馈底部弹窗被撑得太大：行高不再整体 ×fontScale（2.0 下 52dp→104dp，
+    // 每行一大片空白）。改成只保证「正中一行文字放得下」：1.0 字号仍是 itemHeight，
+    // 大字号时只长到文字行高 + 上下 4dp。
+    val rowHeight = wheelRowHeight(itemHeight, centerStyle)
     val dividerColor = Divider
-    Box(modifier = modifier.height(itemHeight * visibleRows)) {
+    Box(modifier = modifier.height(rowHeight * visibleRows)) {
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
-                .height(itemHeight)
+                .height(rowHeight)
                 .drawBehind {
                     val thickness = hairline.toPx()
                     drawRect(
@@ -255,12 +275,14 @@ fun WheelColumn(
         if (byUser && !listState.isScrollInProgress) onSelect(centerIndex)
     }
 
+    // 与 WheelFrame 同一个口径：只保证正中文字放得下，不把整行按 fontScale 翻倍。
+    val scaledItemHeight = wheelRowHeight(itemHeight, centerStyle)
     // 正中一行两侧各留 (visibleRows - 1) / 2 行空白：首项、末项也能被拖到正中，
     // 选中项永远停在描边框里。
-    val sidePadding = itemHeight * ((visibleRows - 1) / 2)
+    val sidePadding = scaledItemHeight * ((visibleRows - 1) / 2)
     Box(
         modifier = modifier
-            .height(itemHeight * visibleRows)
+            .height(scaledItemHeight * visibleRows)
             // 手指一落到这一列上就认作「用户在自己滚」：拖拽的 DragInteraction 要等过了
             // 触摸阈值才发，轻轻一按就松开（点选一行）时根本不会发，光靠它会把点选吞掉。
             .pointerInput(Unit) {
@@ -280,7 +302,7 @@ fun WheelColumn(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(itemHeight)
+                        .height(scaledItemHeight)
                         .clickable(
                             // 去掉点击时的灰色涟漪反馈，滚动/点击都只改变选中项本身。
                             interactionSource = null,

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  快捷方式图标「成绩」：白圆盘 + 黑描边柱状图（AppIcons.ChartColumn / Lucide chart-column，
+  今日页「成绩」入口同款）。底色理由见 ic_shortcut_today；路径数据与 AppIcons.kt 一致。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,1 a11,11 0 1,0 0,22 a11,11 0 1,0 0,-22 Z"
+        android:fillColor="#FFFFFF" />
+    <group
+        android:scaleX="0.6"
+        android:scaleY="0.6"
+        android:pivotX="12"
+        android:pivotY="12">
+        <path
+            android:pathData="M3 3v16a2 2 0 0 0 2 2h16"
+            android:strokeWidth="2"
+            android:strokeColor="#000000"
+            android:fillColor="#00000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M18 17V9"
+            android:strokeWidth="2"
+            android:strokeColor="#000000"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M13 17V5"
+            android:strokeWidth="2"
+            android:strokeColor="#000000"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M8 17v-3"
+            android:strokeWidth="2"
+            android:strokeColor="#000000"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

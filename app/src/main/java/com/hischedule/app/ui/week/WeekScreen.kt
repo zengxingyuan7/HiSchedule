@@ -127,6 +127,7 @@ import com.hischedule.app.domain.shortLocation
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.scaledByFontScale
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.TabularDigits
 import com.hischedule.app.ui.ScheduleViewModel
@@ -144,11 +145,11 @@ import com.hischedule.app.ui.components.RoundButtonIconSize
 import com.hischedule.app.ui.components.RoundIconButton
 import com.hischedule.app.ui.components.RubberBandPagerBox
 import com.hischedule.app.ui.components.RubberBandScrollBox
-import com.hischedule.app.ui.components.WeekPickerGrid
+import com.hischedule.app.ui.components.WeekPickerSheet
 import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.components.sortCoursesForDetail
 import com.hischedule.app.ui.DOCK_BOTTOM_MARGIN
-import com.hischedule.app.ui.DOCK_HEIGHT
+import com.hischedule.app.ui.dockHeight
 import com.hischedule.app.ui.LocalTabVisible
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.DangerInk
@@ -189,7 +190,21 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import java.time.LocalDate
 
+/**
+ * 单节课格子的基准高度（1.0 字号 = 62dp）。
+ *
+ * 节次列每格画三行文字：节次号（titleSmall）+ 起止时间（各 9sp）。这些字是 sp，会随系统
+ * 字号放大；格子若固定 62dp，2.0 字号下三行总高会超过格子，垂直居中时 y 变负、向上溢出
+ * 与上一格重叠（用户实测 2.0 下时间数字叠在一起）。所以格子高度跟着 fontScale 等比放大：
+ * 节次文字与格子同比变大，比例恒定，永不溢出。grid 的绘制 / 点击命中 / 拖选热区全部从
+ * 同一个 cell 派生，必须统一走 [cellHeight]，不能有的缩放有的不缩放——否则看到的位置和
+ * 能点的位置就错开了。
+ */
 private val CELL_HEIGHT = 62.dp
+
+/** 当前字号下的格子高度。所有几何都从它派生，保证绘制与命中一致。 */
+private fun cellHeight(fontScale: Float): Dp = CELL_HEIGHT * fontScale
+
 private val TIME_COLUMN_WIDTH = 44.dp
 
 // ── 课表内容的几何：只此一份 ─────────────────────────────────────────────────
@@ -229,6 +244,7 @@ private val BACK_TO_WEEK_OVERHANG = 24.dp
 
 /** 隐藏时在探出量之外再右移多少：要 > 可见宽度 104dp，才把整颗胶囊推到屏幕外。 */
 private val BACK_TO_WEEK_HIDDEN_SHIFT = 128.dp
+private val BACK_TO_WEEK_TEXT_PADDING = 12.dp
 
 /**
  * 最后一节课还能再往上滑多远，也就是它停住之后与 dock 上沿之间那道空白。
@@ -426,6 +442,7 @@ private fun CourseChangeSheet(
     report: CourseChangeReport,
     onDismiss: () -> Unit,
 ) {
+    val kindWidth = ChangeKindWidth.scaledByFontScale()
     GlassSheet(
         title = "课表有调整",
         note = report.semesterName,
@@ -455,7 +472,7 @@ private fun CourseChangeSheet(
                             text = change.type.label,
                             fontSize = AppType.BodySmall,
                             color = changeInk(change.type),
-                            modifier = Modifier.width(ChangeKindWidth),
+                            modifier = Modifier.width(kindWidth),
                         )
                         Text(
                             text = change.courseName,
@@ -472,49 +489,11 @@ private fun CourseChangeSheet(
                         color = TextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = ChangeKindWidth + AppSpacing.Xs),
+                        modifier = Modifier.padding(start = kindWidth + AppSpacing.Xs),
                     )
                 }
             }
         }
-    }
-}
-
-/**
- * 周次选择：底部玻璃面板，按 5 列网格排全部周次，点一下直接跳过去。
- *
- * 复用 [GlassSheet] 与 [WeekPickerGrid] 的单选档（`Solid`）：只有一颗 `Accent` 实心圆，
- * 正在看的那一周一眼可见；本周未选是蓝色细环。
- */
-@Composable
-private fun WeekPickerSheet(
-    totalWeeks: Int,
-    selectedWeek: Int,
-    currentWeek: Int?,
-    weekOneMonday: LocalDate,
-    onPick: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    GlassSheet(
-        title = "选择周次",
-        onDismiss = onDismiss,
-        // 点某一周就跳过去，没有第二步：只留下面的「取消」作为显式出口，
-        // 不画一个没有语义的「确定」（见 GlassSheet 的 confirmText / cancelText）。
-        // 关掉也可以靠点遮罩、手势返回或选中某一周。
-        confirmText = null,
-        cancelText = "取消",
-    ) {
-        // 和添加课程页共用同一套周次网格：
-        // 这里是单选，只有一颗落点，用蓝色实心圆（默认 Solid）——「我在看第几周」要一眼看到；
-        // 添课的「课程周期」是多选，那边画空心环，免得连选十几周积成一堵色块。
-        // 当前周本来就占着一个位置，所以传 currentWeek 让那一圈蓝描边出来。
-        WeekPickerGrid(
-            totalWeeks = totalWeeks,
-            isSelected = { it == selectedWeek },
-            onPick = onPick,
-            currentWeek = currentWeek,
-            weekOneMonday = weekOneMonday,
-        )
     }
 }
 
@@ -728,18 +707,21 @@ fun WeekScreen(
                 onDispose { weekPickerVisible = false }
             }
             WeekPickerSheet(
+                title = "选择周次",
                 totalWeeks = totalWeeks,
                 // 打开那一刻的当前周：derivedStateOf 不会因为滚动中间值反复触发。
-                selectedWeek = selectedWeekState.value,
+                initial = setOf(selectedWeekState.value),
                 currentWeek = todayWeek,
                 weekOneMonday = weekOneMonday,
-                onPick = { week ->
-                    // 先关面板、等它滑下去再换周：退场还没走完就切，背景会先跳一下，
-                    // 看起来像面板「闪没了」；等退场动画播完再翻。
-                    close()
-                    scope.launch {
-                        delay(WeekPickGoDelayMs)
-                        goToWeek(week)
+                onResult = { picked ->
+                    // 单选只会回一颗周；先关面板、等它滑下去再换周，退场还没走完就切，
+                    // 背景会先跳一下，看起来像面板「闪没了」；等退场动画播完再翻。
+                    picked.firstOrNull()?.let { week ->
+                        close()
+                        scope.launch {
+                            delay(WeekPickGoDelayMs)
+                            goToWeek(week)
+                        }
                     }
                 },
                 onDismiss = close,
@@ -842,11 +824,13 @@ fun WeekScreen(
     // 再叠一段 [WEEK_BOTTOM_SLACK]：上面这三项只是「刚好不被挡住」，想让它离开
     // dock 上沿、留出一道呼吸缝，就得有额外的可滚动距离。
     val bottomSpacer = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-        DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + WEEK_BOTTOM_SLACK
+        DOCK_BOTTOM_MARGIN + dockHeight() + WEEK_BOTTOM_SLACK
     // 顶栏 = 状态栏 + 64dp 标题行。滚动区从屏幕顶端开始，表头可以一直滑进状态栏；
     // 静止时用同高的 Spacer 把表头顶回标题行下方。
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val topBarRowHeight = 64.dp
+    // 顶栏高度跟着字号走：定高 64dp 在 2.0 字号下装不下「第 X 周」+ 学期名两行，
+    // 下面那行「2026-2027 第 1 学期」会被切掉下半截。64dp × fontScale 在 1.0 时不变。
+    val topBarRowHeight = 64.dp * LocalDensity.current.fontScale
     val topBarHeight = statusBarHeight + topBarRowHeight
     // 所有周共享同一个纵向滚动位置：每周网格高度一致（固定节次 + 同一段底部留白），
     // 翻周时新页天然落在上一周停住的地方。提到 Scaffold 外层是因为顶栏周标题
@@ -897,7 +881,7 @@ fun WeekScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .height(64.dp)
+                    .height(topBarRowHeight)
                     // 右边留 16dp，和二级页顶栏（PageTopBar 的返回圆钮 / 右侧胶囊）
                     // 同一个边距 —— 之前 8dp 时两个圆几乎贴住屏幕右边缘，像被挤出去。
                     .padding(start = 8.dp, end = 16.dp),
@@ -1144,8 +1128,8 @@ fun WeekScreen(
                                         // 灰块本身就说明了状态，文字压在灰块上反而看不清。
                                         EmptyScheduleHint(
                                             modifier = Modifier
-                                                .align(Alignment.TopCenter)
-                                                .padding(top = CELL_HEIGHT * 2),
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = cellHeight(LocalDensity.current.fontScale) * 2),
                                             emojiRes = R.drawable.noto_beach_umbrella,
                                             // 开学日未知时没有「本周」可言，换成「这一周」。
                                             text = if (hasStartDate) "本周没有课" else "这一周没有课",
@@ -1160,8 +1144,8 @@ fun WeekScreen(
                                     if (semester == null) {
                                         EmptyScheduleHint(
                                             modifier = Modifier
-                                                .align(Alignment.TopCenter)
-                                                .padding(top = CELL_HEIGHT * 2),
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = cellHeight(LocalDensity.current.fontScale) * 2),
                                             emojiRes = R.drawable.noto_beach_umbrella,
                                             // 一张课表都没有 vs 有课表但还没选：两种空态的说法不同，
                                             // 后者不该说自己「没有课表」。
@@ -1298,10 +1282,30 @@ private fun BackToWeekPill(
         ),
         label = "backToWeekPill",
     )
+    val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 宽度按文字实测 + 内边距 + 右侧探出量算：定宽 128dp 在 2.0 字号下装不下「回到本周」，
+    // 文字右半截被屏幕边缘裁掉。1.0 字号下仍取原来的 128dp 下限。
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val textStyle = MaterialTheme.typography.labelLarge
+    val textWidth = remember(textStyle, density) {
+        with(density) {
+            measurer.measure(
+                text = "回到本周",
+                style = textStyle,
+                maxLines = 1,
+                softWrap = false,
+            ).size.width.toDp()
+        }
+    }
+    val pillWidth = maxOf(
+        BACK_TO_WEEK_WIDTH,
+        textWidth + BACK_TO_WEEK_TEXT_PADDING * 2 + BACK_TO_WEEK_OVERHANG,
+    )
+    val hiddenShift = maxOf(BACK_TO_WEEK_HIDDEN_SHIFT, pillWidth)
     // slide=1（本周）时整颗推到屏幕外；slide=0（离开本周）时停在探出 24dp 的就位位置。
     // offset 是布局阶段的平移，全程不建绘制层，玻璃阴影的圆角不会因为合成而闪一下。
-    val shift = BACK_TO_WEEK_OVERHANG + BACK_TO_WEEK_HIDDEN_SHIFT * slide
-    val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val shift = BACK_TO_WEEK_OVERHANG + hiddenShift * slide
     LiquidActionButton(
         text = "回到本周",
         onClick = onClick,
@@ -1309,16 +1313,20 @@ private fun BackToWeekPill(
         enabled = visible,
         modifier = modifier
             // 底部让开手势条 + dock，再留 72dp —— 24dp 时用户仍嫌太靠下。
-            .padding(bottom = navBar + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + 72.dp)
-            .width(BACK_TO_WEEK_WIDTH)
-            .height(BACK_TO_WEEK_HEIGHT)
+            .padding(bottom = navBar + DOCK_BOTTOM_MARGIN + dockHeight() + 72.dp)
+            .width(pillWidth)
+            // 用 heightIn 而不是定高：大字号下行高变高时胶囊跟着长，不裁字。
+            .heightIn(min = BACK_TO_WEEK_HEIGHT)
             // 右端探出屏幕被裁掉，露出左半边圆角和文字；slide 从右缘滑进 / 滑出。
             .offset(x = shift),
         // 文字左对齐：胶囊中心在屏幕外，居中会把字一起带出去。
         contentAlignment = Alignment.CenterStart,
         // 字号收回到 labelLarge(14sp)：离手近的回退胶囊，16sp 显得太抢眼。
-        textStyle = MaterialTheme.typography.labelLarge,
-        textPadding = PaddingValues(horizontal = 12.dp),
+        textStyle = textStyle,
+        textPadding = PaddingValues(
+            horizontal = BACK_TO_WEEK_TEXT_PADDING,
+            vertical = 6.dp,
+        ),
     )
 }
 
@@ -1985,7 +1993,7 @@ private class WeekGridModel(val columns: List<WeekGridColumn>) {
 
     /** 命中测试：返回点击处命中的那一块；没点中返回 null。坐标为 px。 */
     fun hitTest(x: Float, y: Float, gridWidth: Float, density: Density): WeekGridHit? = with(density) {
-        val cell = CELL_HEIGHT.toPx()
+        val cell = cellHeight(fontScale).toPx()
         val timeW = TIME_COLUMN_WIDTH.toPx()
         if (x < timeW) return null
         val colW = (gridWidth - timeW) / 7f
@@ -2244,7 +2252,7 @@ private fun WeekGrid(
      * （节次列 44dp、其余 7 等分、行高 62dp），两处不能各算一套。
      */
     fun slotAt(x: Float, y: Float, gridWidth: Float): Pair<Int, Int>? = with(slotDensity) {
-        val cell = CELL_HEIGHT.toPx()
+        val cell = cellHeight(fontScale).toPx()
         val timeW = TIME_COLUMN_WIDTH.toPx()
         val colW = (gridWidth - timeW) / 7f
         if (colW <= 0f) return null
@@ -2301,7 +2309,7 @@ private fun WeekGrid(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(CELL_HEIGHT * periodCount)
+            .height(cellHeight(density.fontScale) * periodCount)
             .padding(start = WEEK_PAD_START, end = WEEK_PAD_END)
             // 整页是画出来的，读屏软件读不到，补一句摘要说明这一周有哪些课。
             .semantics { contentDescription = description }
@@ -2589,7 +2597,7 @@ private fun buildWeekGridVisuals(
     periodCount: Int,
 ): WeekGridVisuals = with(density) {
     val widthPx = (maxWidth - WEEK_PAD_START - WEEK_PAD_END).toPx()
-    val cell = CELL_HEIGHT.toPx()
+    val cell = cellHeight(fontScale).toPx()
     val timeW = TIME_COLUMN_WIDTH.toPx()
     val colW = (widthPx - timeW) / 7f
     val padCol = 1.5.dp.toPx()

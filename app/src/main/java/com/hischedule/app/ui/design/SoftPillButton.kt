@@ -5,7 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -69,7 +69,8 @@ fun SoftPillButton(
 
     Box(
         modifier = modifier
-            .height(SoftPillHeight)
+            // 含文字：大字号下按内容长高，不裁字；1.0 字号仍由 40dp 兜底。
+            .heightIn(min = SoftPillHeight)
             .then(
                 if (primary) {
                     Modifier
@@ -88,7 +89,7 @@ fun SoftPillButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = if (primary) SoftPillPaddingH else 12.dp),
+            .padding(horizontal = if (primary) SoftPillPaddingH else 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

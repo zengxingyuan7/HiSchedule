@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -59,7 +60,7 @@ import com.hischedule.app.domain.shortExamType
 import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.shortLocation
 import com.hischedule.app.ui.DOCK_BOTTOM_MARGIN
-import com.hischedule.app.ui.DOCK_HEIGHT
+import com.hischedule.app.ui.dockHeight
 import com.hischedule.app.ui.LocalTabVisible
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AgendaCard
@@ -184,7 +185,7 @@ fun TodayScreen(
     }
 
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomContentPadding = navBar + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + AppSpacing.Xl
+    val bottomContentPadding = navBar + DOCK_BOTTOM_MARGIN + dockHeight() + AppSpacing.Xl
 
     // 今天有考试就先摆考试：只挑 `date == 今天` 的场次，不跟学期走——今天这场无论从哪个
     // 学期导进来的都该露出来；同一天上午一场、下午一场时按开考时间排，缺时间的排最后。
@@ -487,7 +488,8 @@ private fun QuickEntryCard(
 ) {
     Box(
         modifier = modifier
-            .height(QuickEntryHeight)
+            // 图标 + 文字：大字号下按内容长高，不裁字；1.0 字号仍由 56dp 兜底。
+            .heightIn(min = QuickEntryHeight)
             .clip(RoundedCornerShape(AppRadius.Card))
             .background(AppSurface)
             .clickable(
@@ -495,7 +497,8 @@ private fun QuickEntryCard(
                 indication = pressHighlight(RowPressed),
                 role = Role.Button,
                 onClick = onClick,
-            ),
+            )
+            .padding(vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(

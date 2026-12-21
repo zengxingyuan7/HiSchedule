@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -262,7 +263,7 @@ fun SemesterScreen(
                     // 看起来没发生过，勾上之后又突然从底下冒出来。
                     enabled = if (selecting) picked.isNotEmpty() else true,
                     contentColor = dockTint,
-                    modifier = Modifier.width(DockWidth),
+                    modifier = Modifier.widthIn(min = DockWidth),
                     content = { tint ->
                         Crossfade(
                             targetState = selecting,
@@ -562,7 +563,8 @@ private fun RowAction(
 private fun CurrentSemesterBadge() {
     Box(
         modifier = Modifier
-            .height(18.dp)
+            // 「当前」小标含文字：大字号下按行高长高，不裁字；1.0 字号仍由 18dp 兜底。
+            .heightIn(min = 18.dp)
             .clip(RoundedCornerShape(percent = 50))
             .background(CardInk)
             .padding(horizontal = 6.dp, vertical = 2.dp),

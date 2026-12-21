@@ -165,7 +165,7 @@ internal fun TermSyncSheet(
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(0.5.dp)
+                                        .height(0.5.dp) // fixed-size-ok: 分割线装饰，不含文字
                                         .background(Divider),
                                 )
                             }
@@ -189,7 +189,7 @@ internal fun TermSyncSheet(
                         Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .height(16.dp)
+                            .height(16.dp) // fixed-size-ok: 顶部渐隐遮罩，不含文字
                             .background(
                                 Brush.verticalGradient(
                                     listOf(fadeTop, fadeTop.copy(alpha = 0f)),
