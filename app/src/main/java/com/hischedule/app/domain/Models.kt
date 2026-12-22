@@ -263,19 +263,246 @@ fun shortLocation(raw: String): String {
     return CAMPUS_PREFIX_RE.replace(text, "").trim().ifBlank { text }
 }
 
+/** 一段课格文本按 [charWidth] 累加后的宽度（与每行预算同单位）。 */
+internal fun courseCellTextWidth(text: String, charWidth: (Char) -> Float): Float =
+    text.fold(0f) { acc, ch -> acc + charWidth(ch) }
+
 /**
- * 课表格子里用的短课程名：放不下时掐掉中段，保留开头和结尾。
+ * 把课格文本按每行 [lineWidth] 折成行；返回的每行都不超过 lineWidth。
  *
- * 一列只有三十来个 dp，长课名（「毛泽东思想和中国特色社会主义理论体系概论」18 个字）
- * 会把整个格子撑满，教室反而被挤到省略号后面 —— 而教室才是要抬头看的那个信息。
- * 所以超长时按「开头 + … + 结尾两字」压到固定字数：开头能认出是哪门课，
- * 结尾两个字保住「实验」，理论课和实验课不会认混。
+ * 宽度由 [charWidth] 提供：生产在 [WeekScreen] 的测量阶段用 TextMeasurer 实测每个字的
+ * 真实字形宽（半角括号、`@`、字母数字都按实际宽度算，不再靠估算系数，2026-12-22 优化 1），
+ * 单测注入假宽度。空串返回空表（调用处据此决定不画那一项）。
  */
-fun compactCourseName(name: String, maxChars: Int): String {
-    val text = name.trim()
-    if (text.length <= maxChars || maxChars < 5) return text
-    // 省略号占一位，尾部固定留两个字（「实验」「概论」这类区分度最高的词都在最后）。
-    return text.take(maxChars - 3) + "…" + text.takeLast(2)
+internal fun wrapCourseCellLines(
+    text: String,
+    lineWidth: Float,
+    charWidth: (Char) -> Float,
+): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val per = lineWidth.coerceAtLeast(1f)
+    // 连续 ASCII 字母数字并成一个不可拆的 token（2026-12-22 优化 4）：房号「A1201」、
+    // 楼栋号「B208」不再被逐字折成「A12 / 01」——放不下就整体换行；只有 token 本身
+    // 比一整行还宽时才退回逐字硬切，保证不溢出。
+    val tokens = mutableListOf<String>()
+    val alnum = StringBuilder()
+    for (ch in text) {
+        if (ch.code < 0x80 && ch.isLetterOrDigit()) {
+            alnum.append(ch)
+        } else {
+            if (alnum.isNotEmpty()) {
+                tokens += alnum.toString()
+                alnum.clear()
+            }
+            tokens += ch.toString()
+        }
+    }
+    if (alnum.isNotEmpty()) tokens += alnum.toString()
+
+    val lines = mutableListOf<String>()
+    val current = StringBuilder()
+    var currentW = 0f
+    for (tok in tokens) {
+        val w = courseCellTextWidth(tok, charWidth)
+        if (current.isNotEmpty() && currentW + w > per + 1e-4f) {
+            lines += current.toString()
+            current.clear()
+            currentW = 0f
+        }
+        if (w > per + 1e-4f) {
+            for (ch in tok) {
+                val cw = charWidth(ch)
+                if (current.isNotEmpty() && currentW + cw > per + 1e-4f) {
+                    lines += current.toString()
+                    current.clear()
+                    currentW = 0f
+                }
+                current.append(ch)
+                currentW += cw
+            }
+        } else {
+            current.append(tok)
+            currentW += w
+        }
+    }
+    if (current.isNotEmpty()) lines += current.toString()
+    return lines
+}
+
+/**
+ * 课表格子里的课名（2026-12-22 省略号方案）：按 [maxLines] 行 × 每行 [lineWidth] 排。
+ *
+ * - 放得下就整名换行显示，不动字。
+ * - 放不下做**中段省略**：保留名字开头一段和结尾一段，中间用「…」代替（头 + … + 尾），
+ *   不是把省略号单独占一行；在「展示字数尽量多」的前提下让头尾尽量均衡，
+ *   这样省略号落在名字中部（多行时贴在某行行尾，尾段从下一行开始；单行时夹在首尾之间）。
+ * - 名字特别窄（连头 + … + 尾 都放不下）才退回尾部省略「头 + …」。
+ * 返回的字符串用 `\n` 显式分行，绘制时不再让渲染器二次省略。
+ */
+fun compactCourseName(
+    name: String,
+    maxLines: Int,
+    lineWidth: Float,
+    charWidth: (Char) -> Float,
+): String {
+    val text = narrowCourseSymbols(name.trim())
+    if (text.isEmpty()) return ""
+    val lines = wrapCourseCellLines(text, lineWidth, charWidth)
+    if (lines.size <= maxLines) return lines.joinToString("\n")
+    val ellipsisW = charWidth('…')
+    val capacity = maxLines * lineWidth
+    var bestText: String? = null
+    var bestTotal = -1f
+    var bestBalance = Float.MAX_VALUE
+    var bestTailW = -1f
+    // 枚举尾巴保留几个字，头部用剩余宽度尽量装；选展示量最大、头尾最均衡的方案。
+    // 多行时要求省略号自然落在某行行尾（尾段从下一行接着写），单行时允许夹在首尾之间。
+    for (t in 1 until text.length) {
+        val tail = text.substring(text.length - t)
+        val tailW = courseCellTextWidth(tail, charWidth)
+        val head = prefixByWidth(text, capacity - ellipsisW - tailW, charWidth)
+        if (head.isEmpty() || head.length + t >= text.length) continue
+        val wrapped = wrapCourseCellLines("$head…$tail", lineWidth, charWidth)
+        if (wrapped.size > maxLines) continue
+        val clean = wrapped.size == 1 ||
+            (wrapped.none { it.startsWith("…") } && wrapped.any { it.endsWith("…") })
+        if (!clean) continue
+        val headW = courseCellTextWidth(head, charWidth)
+        val total = headW + tailW
+        val balance = kotlin.math.abs(headW - tailW)
+        val better = bestText == null ||
+            total > bestTotal + 1e-4f ||
+            (kotlin.math.abs(total - bestTotal) <= 1e-4f && (
+                balance < bestBalance - 1e-4f ||
+                    (kotlin.math.abs(balance - bestBalance) <= 1e-4f && tailW > bestTailW + 1e-4f)
+                ))
+        if (better) {
+            bestText = wrapped.joinToString("\n")
+            bestTotal = total
+            bestBalance = balance
+            bestTailW = tailW
+        }
+    }
+    return bestText ?: truncateTailWithEllipsis(text, maxLines, lineWidth, charWidth)
+}
+
+private fun prefixByWidth(
+    text: String,
+    budget: Float,
+    charWidth: (Char) -> Float,
+): String {
+    val sb = StringBuilder()
+    var used = 0f
+    for (ch in text) {
+        val w = charWidth(ch)
+        if (used + w > budget + 1e-4f) break
+        sb.append(ch)
+        used += w
+    }
+    return sb.toString()
+}
+
+/**
+ * 尾部省略：先按 [maxLines] 行装，装不下就把最后一行的尾字删到能放下「…」（省略号也在行尾）。
+ * 地点没有房号、或房号本身都放不下时的兜底。
+ */
+private fun truncateTailWithEllipsis(
+    text: String,
+    maxLines: Int,
+    lineWidth: Float,
+    charWidth: (Char) -> Float,
+): String {
+    val lines = wrapCourseCellLines(text, lineWidth, charWidth)
+    if (lines.size <= maxLines) return lines.joinToString("\n")
+    val candidate = StringBuilder(lines.take(maxLines).joinToString(""))
+    val ellipsisW = charWidth('…')
+    while (candidate.isNotEmpty()) {
+        val wrapped = wrapCourseCellLines(candidate.toString(), lineWidth, charWidth)
+        val last = wrapped.lastOrNull().orEmpty()
+        if (courseCellTextWidth(last, charWidth) + ellipsisW <= lineWidth + 1e-4f) {
+            return (wrapped.dropLast(1) + (last + "…")).joinToString("\n")
+        }
+        candidate.deleteCharAt(candidate.length - 1)
+    }
+    return "…"
+}
+
+/** 地点末尾的房号：A1201 / B208 / 305（可带一个字母前缀）。 */
+private val ROOM_SUFFIX_RE = Regex("""[A-Za-z]?\d{2,4}[A-Za-z]?$""")
+
+/**
+ * 课表格子里的地点（2026-12-22 省略号方案）：先 [shortLocation] 去校区、窄化符号，带 `@` 前缀。
+ *
+ * - 放得下就整段显示（至少保留 2 行给地点时，楼名与房号通常都完整）。
+ * - 有房号（A1201 / B208 / 305）时房号永不省略、单独占最后一行，前面楼名放不下才中段省略：
+ *   「@明德… / A1201」（用户拍板保房号）；楼名放得下则「@主楼 / A101」。
+ * - 无房号（「东区田径场」）走尾部省略。
+ * 返回带 `\n` 的显式分行文本，同课名。
+ */
+fun compactCourseLocation(
+    location: String,
+    maxLines: Int,
+    lineWidth: Float,
+    charWidth: (Char) -> Float,
+): String {
+    val raw = narrowCourseSymbols(shortLocation(location))
+    if (raw.isEmpty()) return ""
+    val full = "@$raw"
+    val ellipsisW = charWidth('…')
+    val roomMatch = ROOM_SUFFIX_RE.find(raw)
+    if (roomMatch != null && roomMatch.range.first > 0) {
+        val room = roomMatch.value
+        val buildingRaw = raw.substring(0, roomMatch.range.first).trimEnd()
+        if (buildingRaw.isNotEmpty() && courseCellTextWidth(room, charWidth) <= lineWidth + 1e-4f) {
+            val roomLines = wrapCourseCellLines(room, lineWidth, charWidth)
+            val buildingBudget = maxLines - roomLines.size
+            if (buildingBudget >= 1) {
+                val building = truncateTailWithEllipsis("@$buildingRaw", buildingBudget, lineWidth, charWidth)
+                return building + "\n" + roomLines.joinToString("\n")
+            }
+        }
+    }
+    val lines = wrapCourseCellLines(full, lineWidth, charWidth)
+    if (lines.size <= maxLines) return lines.joinToString("\n")
+    // 无房号地点也保尾（2026-12-22 优化 3）：地点的区分度常在结尾（田径场 / 操场 /
+    // 报告厅 / 平台3），原来的尾截会把「网络教学平台3」剪成「教学平…」。改走中段省略
+    // 保最后两个字（「@网络…台3」）；头段至少留 `@` + 1 个字，放不下时退回尾截。
+    val tail = raw.takeLast(2)
+    val tailLines = wrapCourseCellLines(tail, lineWidth, charWidth)
+    val headLinesBudget = maxLines - tailLines.size
+    if (headLinesBudget >= 1 && tailLines.size == 1) {
+        val head = prefixByWidth(full.dropLast(tail.length), headLinesBudget * lineWidth - ellipsisW, charWidth)
+        if (head.length >= 2) {
+            val headLines = wrapCourseCellLines("$head…", lineWidth, charWidth)
+            return (headLines + tailLines).joinToString("\n")
+        }
+    }
+    return truncateTailWithEllipsis(full, maxLines, lineWidth, charWidth)
+}
+
+/**
+ * 课格显示用的符号窄化：全角标点默认按一个汉字宽排，「高等数学（上）」在三十来 dp 的
+ * 格子里会被挤成「（上 / ）」两行。这里把有半角对应的全角括号、逗号等换成半角，
+ * 让符号不再独占一个汉字的位置（2026-12-22 用户要求）；只改课格显示，不改存储的课名。
+ */
+internal fun narrowCourseSymbols(text: String): String = buildString(text.length) {
+    for (ch in text) {
+        append(
+            when (ch) {
+                '（' -> '('
+                '）' -> ')'
+                '【' -> '['
+                '】' -> ']'
+                '，' -> ','
+                '：' -> ':'
+                '；' -> ';'
+                '！' -> '!'
+                '？' -> '?'
+                '　' -> ' '
+                else -> ch
+            },
+        )
+    }
 }
 
 /**

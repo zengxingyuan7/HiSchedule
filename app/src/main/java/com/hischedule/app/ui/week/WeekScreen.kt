@@ -64,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,9 +85,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -113,7 +113,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.hischedule.app.R
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
@@ -122,8 +121,9 @@ import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.semesterWeekOneMonday
+import com.hischedule.app.domain.compactCourseLocation
 import com.hischedule.app.domain.compactCourseName
-import com.hischedule.app.domain.shortLocation
+import com.hischedule.app.domain.displayName
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
@@ -202,10 +202,33 @@ import java.time.LocalDate
  */
 private val CELL_HEIGHT = 62.dp
 
+/**
+ * 课格内文字的字号 / 行高（2026-12-22 用户要求）：课名、地点统一 `AppType.Caption` 11sp。
+ * 曾为了 11sp 一行放下 3 个汉字而压缩节次列 / 页边距 / 块间缝，但用户不接受课块变宽，
+ * 拍板「块变窄，字体大小不变」——几何全部还原到第一轮的窄块（时间列 44dp、页边距 8/10dp、
+ * 列间缝 1.5dp、块内缩 1dp、文字边距 2dp），实测文字宽约 34dp，11sp 一行仍恰好 3 个汉字
+ * （3×11=33dp，第 4 个放不下）。11sp 同日收编为 `AppType.Caption`（第十档，HIG 11pt 下限）。
+ * 行高与可用行数在 [buildWeekGridVisuals] 里一起算，块有多高就放几行，不裁半行。
+ */
+private val CourseCellFontSize = AppType.Caption
+private val CourseNameLineHeight = 13.sp
+private val CoursePlaceLineHeight = 13.sp
+private val CourseTextGap = 1.dp
+
 /** 当前字号下的格子高度。所有几何都从它派生，保证绘制与命中一致。 */
 private fun cellHeight(fontScale: Float): Dp = CELL_HEIGHT * fontScale
 
+/**
+ * 节次列宽度（1.0 字号 44dp）。
+ *
+ * 2.0 字号下 10sp → 20sp 的「08:10」约 52dp，固定 44dp 会向左右溢出、压到周一课格
+ * （H1，2026-12-22 真机实测）。字号放大时按 32dp / 倍字宽增宽：1.0 → 44dp，2.0 → 76dp。
+ * 表头、网格、命中、拖选都从 [timeColumnWidth] 取，不能各算一套。
+ */
 private val TIME_COLUMN_WIDTH = 44.dp
+
+private fun timeColumnWidth(fontScale: Float): Dp =
+    TIME_COLUMN_WIDTH + 32.dp * (fontScale - 1f).coerceAtLeast(0f)
 
 // ── 课表内容的几何：只此一份 ─────────────────────────────────────────────────
 // 页面的 padding 与网格内部算列宽用的版心都读这几个值。
@@ -219,7 +242,17 @@ private val WEEK_HEADER_PAD_BOTTOM = 6.dp
 
 /** 星期字与日期圆之间的空隙、日期圆的直径。表头高度 = 星期字高 + 这两项。 */
 private val WEEK_DATE_GAP = 2.dp
+/**
+ * 日期圆的直径（1.0 字号 26dp）：随 fontScale 等比放大，但不超过一列的 86%——
+ * 2.0 字号下 52dp 的圆会压住相邻日期（38dp 列宽），封顶后既不裁字也不叠字（H1，2026-12-22）。
+ */
 private val WEEK_DATE_DIAMETER = 26.dp
+
+private fun dateCircleDiameter(fontScale: Float, columnWidth: Dp): Dp =
+    minOf(
+        WEEK_DATE_DIAMETER * fontScale.coerceAtLeast(1f),
+        columnWidth * 0.86f,
+    )
 
 /**
  * 右下角「回到本周」胶囊：总宽比露出来的多一截，多出来的右端刻意留在屏幕外。
@@ -269,11 +302,11 @@ private val WEEKDAYS = listOf("一", "二", "三", "四", "五", "六", "日")
 private fun periodNumberStyle(): TextStyle =
     MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
 
-/** 节次列起止时间的字（9sp，一格里塞得下三行）。等宽数字：08:00/08:45 的冒号要成列。 */
+/** 节次列起止时间的字（`Caption` 11sp，达 HIG 11pt 下限）。等宽数字：08:00/08:45 的冒号要成列。 */
 @Composable
 private fun periodTimeStyle(): TextStyle =
     MaterialTheme.typography.labelSmall.copy(
-        fontSize = 9.sp,
+        fontSize = AppType.Caption,
         fontFeatureSettings = TabularDigits,
     )
 
@@ -316,7 +349,8 @@ private fun rememberWeekLook(): WeekLook {
     )
     // 日期竖排在周栏里，11/12/13 逐日往下走，等宽数字才不会让日期列左右挪。
     val dateStyle = MaterialTheme.typography.labelLarge.copy(
-        fontSize = 11.sp,
+        fontSize = AppType.Footnote,
+        lineHeight = 16.sp,
         fontWeight = FontWeight.Medium,
         fontFeatureSettings = TabularDigits,
     )
@@ -388,7 +422,7 @@ private fun SemesterSwitchSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = item.name,
+                        text = item.displayName,
                         fontSize = AppType.Body,
                         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                         color = if (selected) TextPrimary else TextSecondary,
@@ -666,6 +700,11 @@ fun WeekScreen(
     // 点中的这一页里「这一周真上」的行 id：详情卡的教室 / 老师只认这些行，
     // 同一门课按周次换教室、换老师时，不会把别的周次的地点也列进本周的卡片。
     var selectedWeekIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    // 「点课」这个动作本身的序号：每次点课 +1。内容相同的两次点击（关掉面板后
+    // 再点同一节课）对结构相等的状态写入是「无变化」，不触发重组；详情面板的
+    // effect 只看内容就会把第二次点击整个吞掉（2026-12-22 真机 bug：连点后再点
+    // 同一门课面板不再弹出）。序号让「再点一次」永远是可观察的新事件。
+    var courseTapSeq by remember { mutableStateOf(0) }
     var importMenuExpanded by remember { mutableStateOf(false) }
     // 「+」菜单切到另一张课表时也要收起：状态若不复位，这一支重新进入组合
     // 时会自己弹出来。
@@ -894,7 +933,7 @@ fun WeekScreen(
                         week = { selectedWeekState.value },
                         scrollState = gridScrollState,
                         // 周数下面那行灰字：正在看的这张课表叫什么。
-                        semesterName = semester?.name,
+                        semesterName = semester?.displayName,
                         // 开学日未知时没有「今天第几周」可言，改成一行「开学日未设置」，
                         // 不再显示按假日期算出来的周次（也就没有周次面板可点）。
                         showWeek = semester != null && hasStartDate,
@@ -951,35 +990,45 @@ fun WeekScreen(
                             // 3 教务导课 / 4 手动添课：两个「把课弄进来」的入口挨在一起；
                             //   导课是整学期批量（自动的），手动添课是补单节；
                             // 5 课程管理：整页列表改课 / 删课，最重的维护动作压底。
+                            // 五项固定都在，按 HIG menus.md 用「置灰保留」而不是「整项拿掉」：
+                            // 菜单项数量随状态跳动会让界面显得不稳定，也让人学不全 App 有哪些命令。
+                            // 唯一恒亮的是「教务导课」——没课表时它正是恢复路径，置灰等于把人锁死。
                             items = buildList {
                                 // 切换学期要 snap 一份当前 id：面板是独立画的一份内容，
                                 // 之后 vm 的选中态若变了，面板里的勾选不该跟着悄悄挪。
-                                if (semesters.orEmpty().isNotEmpty()) {
-                                    add(PopupMenuItem("切换学期") {
-                                        val all = semesters.orEmpty()
-                                        val currentId = semester?.id
-                                        glassSheet?.show { close ->
-                                            SemesterSwitchSheet(
-                                                semesters = all,
-                                                currentId = currentId,
-                                                onPick = { id ->
-                                                    close()
-                                                    vm.selectSemester(id)
-                                                },
-                                                onDismiss = close,
-                                            )
-                                        }
-                                    })
-                                }
-                                add(PopupMenuItem("立即刷新") { onRefreshSemester() })
+                                add(PopupMenuItem(
+                                    "切换学期",
+                                    enabled = semesters.orEmpty().isNotEmpty(),
+                                ) {
+                                    val all = semesters.orEmpty()
+                                    val currentId = semester?.id
+                                    glassSheet?.show { close ->
+                                        SemesterSwitchSheet(
+                                            semesters = all,
+                                            currentId = currentId,
+                                            onPick = { id ->
+                                                close()
+                                                vm.selectSemester(id)
+                                            },
+                                            onDismiss = close,
+                                        )
+                                    }
+                                })
+                                // 刷新 / 手动添课 / 课程管理都作用在「当前这张课表」上，没选中就无处落。
+                                add(PopupMenuItem(
+                                    "立即刷新",
+                                    enabled = semester != null,
+                                ) { onRefreshSemester() })
                                 add(PopupMenuItem("教务导课") { onOpenSchoolImport() })
-                                // 一张课表都没有时「手动添课」无处落课：这一项直接不出现，
-                                // 比点进去再弹一句「还没有课表」干净。有课表但还没选中时
-                                // 仍然给入口，点进去会先带用户去课表管理挑一张。
-                                if (semester != null || semesters.orEmpty().isNotEmpty()) {
-                                    add(PopupMenuItem("手动添课") { onOpenAddCourse() })
-                                }
-                                add(PopupMenuItem("课程管理") { onOpenCourseManage() })
+                                // 有课表但没选中时仍给入口：点进去会先带用户去课表管理挑一张。
+                                add(PopupMenuItem(
+                                    "手动添课",
+                                    enabled = semester != null || semesters.orEmpty().isNotEmpty(),
+                                ) { onOpenAddCourse() })
+                                add(PopupMenuItem(
+                                    "课程管理",
+                                    enabled = semester != null,
+                                ) { onOpenCourseManage() })
                             },
                             onDismiss = { importMenuExpanded = false },
                             width = 160.dp,
@@ -1109,11 +1158,18 @@ fun WeekScreen(
                                             // 拿 stack 第一门去 otherAll 反查会判错。
                                             selectedOtherWeekIds = otherWeekIds
                                             selectedWeekIds = weekData?.all.orEmpty().map { it.id }.toSet()
+                                            courseTapSeq++
                                         },
                                         // 周次取这一页自己的 page+1，而不是顶层的「当前周」派生值：
                                         // 翻页动画还没停稳时，派生值读到的可能是中间那页。
                                         onCreateCourseAt = { day, start, end ->
                                             onCreateCourseAt(day, start, end, week)
+                                        },
+                                        week = week,
+                                        emptySummary = if (hasStartDate) "本周没有课" else "这一周没有课",
+                                        // 与「+」菜单一致：一张课表都没有时不给手动添课，免得点进去再被拦。
+                                        onOpenAddCourse = onOpenAddCourse.takeIf {
+                                            semester != null || semesters.orEmpty().isNotEmpty()
                                         },
                                         look = weekLook,
                                     )
@@ -1130,7 +1186,7 @@ fun WeekScreen(
                                             modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .padding(top = cellHeight(LocalDensity.current.fontScale) * 2),
-                                            emojiRes = R.drawable.noto_beach_umbrella,
+                                            icon = AppIcons.Calendar,
                                             // 开学日未知时没有「本周」可言，换成「这一周」。
                                             text = if (hasStartDate) "本周没有课" else "这一周没有课",
                                             subtitle = "给自己放个假",
@@ -1140,13 +1196,13 @@ fun WeekScreen(
                                     // 还没有选中课表：周次无从算起，整张表是空的。
                                     // 顶栏已经写了「课表 / 还没有选择」，这里说的是另一件事——
                                     // 这张空表本身没有内容，位置跟着课表一起滚走。
-                                    // 样式直接复用「本周没有课」那套 Noto 沙滩伞表情，两句话是同一类注解。
+                                    // 与「本周没有课」同一套线稿空态（纯日历），两句话是同一类注解。
                                     if (semester == null) {
                                         EmptyScheduleHint(
                                             modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .padding(top = cellHeight(LocalDensity.current.fontScale) * 2),
-                                            emojiRes = R.drawable.noto_beach_umbrella,
+                                            icon = AppIcons.Calendar,
                                             // 一张课表都没有 vs 有课表但还没选：两种空态的说法不同，
                                             // 后者不该说自己「没有课表」。
                                             text = if (semesters.orEmpty().isEmpty()) {
@@ -1206,31 +1262,32 @@ fun WeekScreen(
     }
 
     CourseDetailSheet(
+        // 点课序号当 key 传下去：内容相同的两次点击（面板开着时点遮罩关掉，
+        // 再点同一门课）也要当成新事件弹面板，见 courseTapSeq 的注释。
+        tapSeq = courseTapSeq,
         courses = selectedCourses,
         semester = semester,
         periodTimes = periodTimes,
-        // 卡片取和课表格子同一份配色，保证点哪门课卡片就是那个颜色。
+        // 面板圆点取和课表格子同一份配色，保证点哪门课面板就是那个颜色。
         toneMap = toneMap,
-        // 这叠课里哪些行这周不上：逐张卡判断「非本周」小标，同格混排也不会判错。
+        // 这叠课里哪些行这周不上：逐组判断「非本周」小签，同格混排也不会判错。
         otherWeekIds = selectedOtherWeekIds,
         // 教室 / 老师只讲「这一周真上」的那几行：一周一换地点、换老师的课，
-        // 别的周次的教室不该出现在本周的卡片上（关了「显示非本周课程」更是如此）。
+        // 别的周次的教室不该出现在本周的面板上（关了「显示非本周课程」更是如此）。
         currentWeekIds = selectedWeekIds,
-        // 卡片只讲点开时那一周：周次写这一页的页码，不写整门课的周次区间。
-        week = selectedWeekState.value,
-        // 右上角编辑：先收起详情卡，再跳到整门课详情；不然卡片窗口会停在新页面上方。
-        onEdit = { course ->
-            selectedCourses = emptyList()
-            selectedOtherWeekIds = emptySet()
-            selectedWeekIds = emptySet()
-            onOpenCourseEditor(course.id)
-        },
-        // 点卡外或返回关闭：清空选中态，退场动画由卡片自己播完。
-    ) {
+    // 右上角编辑：先收起详情面板，再跳到整门课详情；不然面板会停在新页面上方。
+    onEdit = { course ->
         selectedCourses = emptyList()
         selectedOtherWeekIds = emptySet()
         selectedWeekIds = emptySet()
-    }
+        onOpenCourseEditor(course.id)
+    },
+    // 点遮罩 / 下拉 / 返回关闭：清空选中态，退场动画由玻璃宿主播完。
+) {
+    selectedCourses = emptyList()
+    selectedOtherWeekIds = emptySet()
+    selectedWeekIds = emptySet()
+}
 }
 
 /**
@@ -1733,50 +1790,60 @@ private fun WeekHeader(
     }
 
     val weekdayHeight = remember(header) { header.weekdays.maxOf { it.size.height }.toFloat() }
-    // 没有日期那排就不留它的高度：空着一条反而像表头画了一半。
-    // 表头高度只由这一组常量决定。
-    val contentHeight = weekdayHeight + if (showDates) {
-        with(density) { (WEEK_DATE_GAP + WEEK_DATE_DIAMETER).toPx() }
-    } else {
-        0f
-    }
     // 自绘后没有真实 Text 节点，先拼好给读屏的一句话，不必每次重组再拼。
-    val description = remember(monday, selectedWeek, showDates) {
-        if (!showDates) {
+    // 本周内包含今天时补「今天周X」：表头画的实心圆读屏原本感知不到。
+    val description = remember(monday, selectedWeek, showDates, header.todayIndex) {
+        val base = if (!showDates) {
             "第${selectedWeek}周，开学日未设置"
         } else {
             val last = monday.plusDays(6)
             "第${selectedWeek}周，${monday.monthValue}月${monday.dayOfMonth}日" +
                 "至${last.monthValue}月${last.dayOfMonth}日"
         }
+        val today = WEEKDAYS.getOrNull(header.todayIndex)
+            ?.let { "，今天周$it" }
+            .orEmpty()
+        base + today
     }
 
     // 绘制常量（列宽、7 个圆心、月份纵向位置）全部进 cache 块：尺寸或内容变了才重算，
     // 重绘时只消费。
-    Spacer(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(
-                start = WEEK_PAD_START,
-                end = WEEK_PAD_END,
-                top = WEEK_HEADER_PAD_TOP,
-                bottom = WEEK_HEADER_PAD_BOTTOM,
-            )
-            .height(with(density) { contentHeight.toDp() })
-            .semantics { contentDescription = description }
-            .drawWithCache {
-                // 与网格同理：表头画法也只留一份。
-                onDrawBehind {
-                    drawWeekHeaderBody(
-                        header = header,
-                        weekdayHeight = weekdayHeight,
-                        contentWidth = size.width,
-                        contentHeight = size.height,
-                        look = look,
-                    )
-                }
-            },
-    )
+            .padding(start = WEEK_PAD_START, end = WEEK_PAD_END),
+    ) {
+        // 没有日期那排就不留它的高度：空着一条反而像表头画了一半。
+        // 圆的大小依赖列宽（见 dateCircleDiameter），所以要等拿到内容宽度后再算高度。
+        val colW = (maxWidth - timeColumnWidth(density.fontScale)) / 7f
+        val contentHeight = weekdayHeight + if (showDates) {
+            with(density) { (WEEK_DATE_GAP + dateCircleDiameter(density.fontScale, colW)).toPx() }
+        } else {
+            0f
+        }
+        Spacer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = WEEK_HEADER_PAD_TOP,
+                    bottom = WEEK_HEADER_PAD_BOTTOM,
+                )
+                .height(with(density) { contentHeight.toDp() })
+                .semantics { contentDescription = description }
+                .drawWithCache {
+                    // 与网格同理：表头画法也只留一份。
+                    onDrawBehind {
+                        drawWeekHeaderBody(
+                            header = header,
+                            weekdayHeight = weekdayHeight,
+                            contentWidth = size.width,
+                            contentHeight = size.height,
+                            look = look,
+                        )
+                    }
+                },
+        )
+    }
 }
 
 /**
@@ -1792,10 +1859,10 @@ private fun DrawScope.drawWeekHeaderBody(
     contentHeight: Float,
     look: WeekLook,
 ) {
-    val timeW = TIME_COLUMN_WIDTH.toPx()
+    val timeW = timeColumnWidth(fontScale).toPx()
     val colW = (contentWidth - timeW) / 7f
     val gap = WEEK_DATE_GAP.toPx()
-    val circleSize = WEEK_DATE_DIAMETER.toPx()
+    val circleSize = dateCircleDiameter(fontScale, colW.toDp()).toPx()
     val month = header.month
     if (month != null) {
         // 左列和原布局一致：底部留 4dp 后垂直居中。
@@ -1886,8 +1953,10 @@ private class WeekGridBlock(
      * 详情卡按这份 id 逐张卡判断要不要挂「非本周」小标、要不要换灰调。
      */
     val stackOtherWeekIds: Set<Long>,
-    val compactName: String,
-    val place: String,
+    /** 原始课程名；窄格省略在测量阶段按行预算现算（compactCourseName）。 */
+    val courseName: String,
+    /** 原始地点；窄格省略与保房号在测量阶段现算（compactCourseLocation）。 */
+    val location: String,
 )
 
 /** 一天的课：灰块在前、彩块在后，绘制与命中共用同一顺序。 */
@@ -1951,50 +2020,97 @@ private fun Density.slotRect(
  * 热区尺寸就是 [slotRect] 算出来的那个矩形，和绘制出的框逐像素一致；
  * 按下只让加号淡下去（框是 Canvas 画的，不受这里影响），不铺涟漪、不缩放。
  *
+ * 长按拖动中与松手后**共用这一个函数**（[interactive] 区分）：拖动中手指还按着，
+ * 不挂点击 / 按下态（免得提前挂 [clickable] 抢事件），但盒、居中、图标尺寸与松手后
+ * 一字不差。2026-12-22 用户反馈「长按的加号很大、和松手后完全不一样」，根因就是以前
+ * 拖动中另写了一份没有 [contentAlignment] 居中的布局。
+ *
+ * @param interactive 松手后为 true：整块可点、按下时加号淡到 0.55；拖动中为 false：纯展示。
  * @param tint 加号颜色，由调用方按撞课与否传：撞课传错误红、否则传强调色，
  *   和 Canvas 画的外框保持同色（框红号蓝会让人以为加号还安全）。
  */
 @Composable
 private fun SlotAddTarget(
     rect: SlotRect,
-    iconSize: Dp,
     tint: Color,
+    interactive: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val density = LocalDensity.current
+    val boxModifier = modifier.size(
+        width = with(density) { rect.width.toDp() },
+        height = with(density) { rect.height.toDp() },
+    )
     Box(
-        modifier = modifier
-            .size(
-                width = with(density) { rect.width.toDp() },
-                height = with(density) { rect.height.toDp() },
-            )
-            .graphicsLayer { alpha = if (pressed) 0.55f else 1f }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
+        modifier = boxModifier
+            .graphicsLayer { alpha = if (interactive && pressed) 0.55f else 1f }
+            .then(
+                if (interactive) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            AppIcons.Plus,
-            contentDescription = "用这一段新建课程",
+        SlotAddIcon(
+            rect = rect,
             tint = tint,
-            modifier = Modifier.size(iconSize),
+            contentDescription = if (interactive) "用这一段新建课程" else null,
         )
     }
 }
+
+/**
+ * 选区中心那颗「＋」：长按拖动时和松手之后**同一份 [Icon] 组件**，不是 Canvas 里再画一遍。
+ *
+ * 2026-12-22 用户反馈「长按的时候加号边缘发虚、松手后会变粗」，以及「长按的加号很大、
+ * 和松手后完全不一样」。拖动中与松手后现在都走 [SlotAddIcon] → `Icon(AppIcons.Plus)`：
+ * 同一个 `VectorPainter`、同一套 `painter 位图 → 盒子` 的平台缩放管线、同一个盒尺寸公式
+ * （[slotIconBoxPx]，靠 [SlotAddTarget] 的居中盒对齐）。以前拖动中在 Canvas 里另外
+ * `withTransform` 缩放一份 `VectorPainter`、盒公式另抄一遍，两边各走各的，才有了这些差异。
+ *
+ * 松手前 `pickedSelection` 为 null，按 [dragSelection] 的框画；松手后 [SlotAddTarget]
+ * 整块热区叠在同一个框上，点它新建课程。拖动中重新长按 / 松手之间切换，图标位置与尺寸不会跳。
+ */
+@Composable
+private fun SlotAddIcon(
+    rect: SlotRect,
+    tint: Color,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val boxDp = with(density) { slotIconBoxPx(rect.width).toDp() }
+    Icon(
+        AppIcons.Plus,
+        contentDescription = contentDescription,
+        tint = tint,
+        modifier = modifier.size(boxDp),
+    )
+}
+
+/** 图标盒边长（px）：与「长按拖动」和「松手后」共用，宽屏封顶 [SlotAddIconMax]、窄屏按列宽收。 */
+private fun Density.slotIconBoxPx(rectWidth: Float): Float =
+    minOf(rectWidth, SlotAddIconMax.toPx()) * SlotAddIconRatio
+
+/** 图标盒相对选区宽的占比（原 `0.72` 提成常量，两处按钮 drifted 的源头）。 */
+private const val SlotAddIconRatio = 0.72f
 
 private class WeekGridModel(val columns: List<WeekGridColumn>) {
 
     /** 命中测试：返回点击处命中的那一块；没点中返回 null。坐标为 px。 */
     fun hitTest(x: Float, y: Float, gridWidth: Float, density: Density): WeekGridHit? = with(density) {
         val cell = cellHeight(fontScale).toPx()
-        val timeW = TIME_COLUMN_WIDTH.toPx()
+        val timeW = timeColumnWidth(fontScale).toPx()
         if (x < timeW) return null
         val colW = (gridWidth - timeW) / 7f
         val day = ((x - timeW) / colW).toInt().coerceIn(0, 6)
@@ -2010,20 +2126,6 @@ private class WeekGridModel(val columns: List<WeekGridColumn>) {
             if (x in left..right && y in top..bottom) return block
         }
         return null
-    }
-
-
-    /** 无障碍朗读：整页课表的一句话摘要。 */
-    fun describe(): String {
-        val parts = columns.mapIndexedNotNull { index, column ->
-            val courses = column.blocks.map { it.course }
-            if (courses.isEmpty()) {
-                null
-            } else {
-                WEEKDAYS[index] + "：" + courses.joinToString("，") { it.name }
-            }
-        }
-        return if (parts.isEmpty()) "本周没有课" else parts.joinToString("；")
     }
 }
 
@@ -2084,12 +2186,10 @@ private fun buildWeekGridModel(
                     stackCount = others.size + 1,
                     stack = stack,
                     stackOtherWeekIds = stack.filter { it.id in dimmedIds }.map { it.id }.toSet(),
-                    // 一节的格子太矮，名字少占一行才能把地点露出来（原 CourseBlock 的规则）。
-                    compactName = compactCourseName(
-                        drawn.name,
-                        if (start == end) 6 else 13,
-                    ),
-                    place = shortLocation(anchor.location),
+                    // 课名与地点留原文：窄格省略按「每行几个汉字 × 可用行数」在测量阶段现算
+                    // （见 compactCourseName / compactCourseLocation，2026-12-22 省略号方案）。
+                    courseName = drawn.name,
+                    location = anchor.location,
                 )
             }
             // 灰块排前面（画在下面），彩块压上去。同一格里节数长的排后面（后画=在上）：
@@ -2159,6 +2259,9 @@ internal fun expandSameSlotRows(
 
 /** cache 阶段算好的单块绘制数据：矩形、圆角与预排版的文字。 */
 private class WeekGridBlockDraw(
+    // 语义层要跟着同一块走：矩形、朗读文案与点击都指向这一个模型块。
+    val day: Int,
+    val block: WeekGridBlock,
     // 不再为每块持有一个 Path：一块一个 native Path，一周三四十个、翻周时三页同时在世，
     // 上百个 Path 常驻是纯内存与 GC 负担。绘制时用同一个 Path reset 复用即可，
     // 圆角仍由 clipPath 裁，视觉与原来逐像素一致。这里只留圆角半径。
@@ -2167,6 +2270,7 @@ private class WeekGridBlockDraw(
     val top: Float,
     val width: Float,
     val height: Float,
+    /** 顶部色带的高度（单节 6dp / 连堂 9dp）。 */
     val bandH: Float,
     /** 右下角的叠课角标：这一格一共几门课的数字，null 表示只有这一门、不画。 */
     val badge: TextLayoutResult?,
@@ -2214,6 +2318,12 @@ private fun WeekGrid(
      * 画布只负责把「什么时候上课」这一半填好。
      */
     onCreateCourseAt: (day: Int, startPeriod: Int, endPeriod: Int) -> Unit,
+    /** 本页是第几周：读屏根节点的短摘要用「第X周课表」。 */
+    week: Int,
+    /** 本周没有课时根节点读出的那句话（有开学日「本周」，未知时「这一周」）。 */
+    emptySummary: String,
+    /** 读屏用户的手动添课兜底入口；与「+」菜单一致，没有学期时传 null 不提供。 */
+    onOpenAddCourse: (() -> Unit)? = null,
     /** 文字样式与颜色，见 [WeekLook]。 */
     look: WeekLook,
     modifier: Modifier = Modifier,
@@ -2233,7 +2343,14 @@ private fun WeekGrid(
             fallbackTone,
         )
     }
-    val description = remember(model) { model.describe() }
+    // 读屏是否开启：Production 跟随系统触摸探索状态，测试可经 LocalAccessibilityNavigation 注入。
+    // 关闭时下面整个语义层都不组合，节点树与性能都和原来一模一样。
+    val a11yNavigation = LocalAccessibilityNavigation.current
+        ?: rememberAccessibilityNavigationEnabled()
+    val blockCount = remember(model) { model.columns.sumOf { it.blocks.size } }
+    val summary = remember(week, blockCount, emptySummary) {
+        gridSummary(week, blockCount, emptySummary)
+    }
 
     // ---- 画布排课：长按空白格拖出一段，松手后框留在原地，点框角上的「＋」才去新建课程 ----
     // 分成两个状态，是为了让拖动期间**一次重组都不发生**：
@@ -2253,7 +2370,7 @@ private fun WeekGrid(
      */
     fun slotAt(x: Float, y: Float, gridWidth: Float): Pair<Int, Int>? = with(slotDensity) {
         val cell = cellHeight(fontScale).toPx()
-        val timeW = TIME_COLUMN_WIDTH.toPx()
+        val timeW = timeColumnWidth(fontScale).toPx()
         val colW = (gridWidth - timeW) / 7f
         if (colW <= 0f) return null
         val dayColumn = ((x - timeW) / colW).toInt()
@@ -2306,19 +2423,65 @@ private fun WeekGrid(
         buildWeekGridVisuals(model, maxWidth, density, measurer, periodCount)
     }
 
+    // 逐课语义目标：矩形直接取绘制结果（[WeekGridBlockDraw]），不重算坐标；顺序按「天 → 节次」，
+    // 而不是绘制顺序（灰块先画、长课压后），读屏沿一列从上往下走。读屏关闭时不分配。
+    val a11yTargets = remember(visuals, periodTimes, a11yNavigation) {
+        if (!a11yNavigation) {
+            emptyList()
+        } else {
+            visuals.blocks.map { draw ->
+                val block = draw.block
+                WeekGridA11yTarget(
+                    left = draw.left,
+                    top = draw.top,
+                    width = draw.width,
+                    height = draw.height,
+                    // 绘制列号从 0 起，朗读与排序用 1-7 的星期号。
+                    day = draw.day + 1,
+                    startPeriod = block.course.startPeriod,
+                    endPeriod = block.course.endPeriod,
+                    label = describeGridBlock(
+                        course = block.course,
+                        day = draw.day + 1,
+                        periodTimes = periodTimes,
+                        dimmed = block.dimmed,
+                        stackCount = block.stackCount,
+                    ),
+                    stack = block.stack,
+                    stackOtherWeekIds = block.stackOtherWeekIds,
+                )
+            }.sortedWith(compareBy({ it.day }, { it.startPeriod }, { it.endPeriod }))
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(cellHeight(density.fontScale) * periodCount)
             .padding(start = WEEK_PAD_START, end = WEEK_PAD_END)
-            // 整页是画出来的，读屏软件读不到，补一句摘要说明这一周有哪些课。
-            .semantics { contentDescription = description }
+            // 画布本身没有真实节点：根节点只报周次 / 块数短摘要；逐课语义由 [WeekGridA11yLayer]
+            // 在读屏开启时叠加，并挂一条「手动添课」兜底动作（长按拖选读屏做不了）。
+            .semantics {
+                if (a11yNavigation) {
+                    contentDescription = summary
+                    onOpenAddCourse?.let { add ->
+                        customActions = listOf(
+                            CustomAccessibilityAction("手动添课") {
+                                add()
+                                true
+                            },
+                        )
+                    }
+                }
+            }
             .drawWithCache {
                 // 绘制主体抽到 drawWeekGridBody：文字排版与绘制拆开，绘制时不再测量。
                 onDrawBehind {
                     drawWeekGridBody(visuals, periodRows, look)
                     // 拖动中的框优先于已选定的框：重新长按时旧框要让位，不能两个一起画。
                     // 这两个 state 都只在绘制阶段读，手指每挪一格只重绘这一层，不重组整页。
+                    // 框里的「＋」不在这里画：它和松手后的那颗是同一份 [Icon]（见 [SlotAddIcon]），
+                    // 由下面组合阶段的子节点统一渲染，避免 Canvas 里二次缩放矢量位图。
                     (dragSelection ?: pickedSelection)?.let { selection ->
                         drawSlotSelection(
                             selection = selection,
@@ -2396,25 +2559,43 @@ private fun WeekGrid(
                 )
             },
     ) {
-        // 点「已选中的这一整块」就去新建课程 —— 不是只有加号那一点能点。
-        // 热区就是画出来的那个框（同一个 [slotRect]，绘制与命中不会错位），
-        // 加号只是框里的一个记号，告诉用户「这块可以按」。
-        pickedSelection?.let { selection ->
-            val rect = remember(selection, visuals, periodCount) {
-                with(slotDensity) { slotRect(selection, visuals, periodCount) }
+        // 读屏逐课节点：只在触摸探索开启时组合，透明、不改绘制；点中走与画布命中同一个回调。
+        // 空白格没有子节点，仍落到 Canvas 的单击 / 长按手势。
+        if (a11yNavigation) {
+            WeekGridA11yLayer(
+                targets = a11yTargets,
+                onCourseClick = { target ->
+                    pickedSelection = null
+                    onCourseClick(target.stack, target.stackOtherWeekIds)
+                },
+            )
+        }
+        // 选区里的「＋」：长按拖动中和松手后是**同一颗 [Icon]**，见 [SlotAddIcon]。
+        // 松手后（pickedSelection 有值）再给整块选区叠一层可点热区 [SlotAddTarget]：
+        // 点「这一整块」就去新建课程 —— 不是只有加号那一点能点。
+        // 热区就是画出来的那个框（同一个 [slotRect]，绘制与命中不会错位）。
+        //
+        // 这里的两个 state 是**在组合阶段读的**：拖动中每挪一格只改 dragSelection 的长度
+        // （改变的是同一份图标组件上的 [slotRect] 位置和尺寸，不走 Canvas 重绘整页），
+        // 松手那一刻 pickedSelection 接棒、dragSelection 清空，位置落在同一个 rect 上，
+        // 亲眼看不出「重排 / 重绘」的跳变。
+        val activeSelection = dragSelection ?: pickedSelection
+        if (activeSelection != null) {
+            val rect = remember(activeSelection, visuals, periodCount) {
+                with(slotDensity) { slotRect(activeSelection, visuals, periodCount) }
             }
-            // 加号大小跟着列宽走：窄屏那一列只有 37dp，固定 23dp 会顶到框边。
-            val iconSize = with(slotDensity) {
-                (minOf(rect.width, SlotAddIconMax.toPx()) * 0.72f).toDp()
-            }
+            // 加号跟外框用同一判定：撞课一起转红，不能框红号蓝。
+            val tint = if (selectionConflicts(activeSelection)) slotDanger else slotTint
+            // 拖动中与松手后**同一个 [SlotAddTarget] 包装**（同一个 Box 盒、同一个居中、
+            // 同一颗 [SlotAddIcon]），拖动中只是不挂点击 / 按下态，这样两边的布局上下文
+            // 一字不差，不会出现「松手前大一号、位置还飘」的差异。
             SlotAddTarget(
                 rect = rect,
-                iconSize = iconSize,
-                // 加号跟外框用同一判定：撞课一起转红，不能框红号蓝。
-                tint = if (selectionConflicts(selection)) slotDanger else slotTint,
+                tint = tint,
+                interactive = pickedSelection != null,
                 onClick = {
                     pickedSelection = null
-                    onCreateCourseAt(selection.day, selection.startPeriod, selection.endPeriod)
+                    onCreateCourseAt(activeSelection.day, activeSelection.startPeriod, activeSelection.endPeriod)
                 },
                 modifier = Modifier.offset {
                     IntOffset(rect.left.roundToInt(), rect.top.roundToInt())
@@ -2551,6 +2732,10 @@ private fun DrawScope.drawWeekGridBody(
  *
  * 这一段本周已经有课 → 换成错误红。撞课不能等到表单里才说：
  * 手指还压在格子上时就要看得出来「这里已经有人了」。
+ *
+ * 这里只画外框和淡底；框正中的「＋」不归 Canvas 管——它和松手后那颗是同一份
+ * [Icon]（[SlotAddIcon]），由组合阶段的子节点渲染（2026-12-22 用户反馈长按期的加号
+ * 边缘发虚、松手变粗，根因就是 Canvas 里二次缩放 `VectorPainter` 的缓存位图）。
  */
 private fun DrawScope.drawSlotSelection(
     selection: GridSlotSelection,
@@ -2598,7 +2783,7 @@ private fun buildWeekGridVisuals(
 ): WeekGridVisuals = with(density) {
     val widthPx = (maxWidth - WEEK_PAD_START - WEEK_PAD_END).toPx()
     val cell = cellHeight(fontScale).toPx()
-    val timeW = TIME_COLUMN_WIDTH.toPx()
+    val timeW = timeColumnWidth(fontScale).toPx()
     val colW = (widthPx - timeW) / 7f
     val padCol = 1.5.dp.toPx()
     val tintW = colW - padCol * 2
@@ -2617,6 +2802,36 @@ private fun buildWeekGridVisuals(
 
     // 每个课程块的矩形、圆角路径与文字排版，只在这里算一次。
     val textPad = 2.dp.toPx()
+    val nameLinePx = with(density) { CourseNameLineHeight.toPx() }
+    val placeLinePx = with(density) { CoursePlaceLineHeight.toPx() }
+    val lineGapPx = with(density) { CourseTextGap.toPx() }
+    val textTopPadPx = 2.dp.toPx()
+    // 实测字形宽（2026-12-22 优化 1）：不再用 0.58 / 0.5 / 0.3 估算系数，按 11sp 当前字重的
+    // 真实字形宽度折行——半角括号、@、字母数字各按实际宽度占位。课名 SemiBold、地点
+    // Regular 各缓一份，重复字不重量（测量阶段用 TextMeasurer，符合它的使用约束）。
+    val nameMeasureStyle = TextStyle(
+        fontSize = CourseCellFontSize,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+    )
+    val placeMeasureStyle = TextStyle(
+        fontSize = CourseCellFontSize,
+        letterSpacing = 0.sp,
+    )
+    val nameWidthCache = HashMap<Char, Float>()
+    val placeWidthCache = HashMap<Char, Float>()
+    fun measuredWidth(ch: Char, style: TextStyle, cache: HashMap<Char, Float>): Float =
+        cache.getOrPut(ch) {
+            measurer.measure(
+                AnnotatedString(ch.toString()),
+                style,
+                softWrap = false,
+                maxLines = 1,
+                constraints = Constraints(),
+            ).size.width.toFloat()
+        }
+    val nameCharWidth: (Char) -> Float = { ch -> measuredWidth(ch, nameMeasureStyle, nameWidthCache) }
+    val placeCharWidth: (Char) -> Float = { ch -> measuredWidth(ch, placeMeasureStyle, placeWidthCache) }
     val blocks = model.columns.flatMapIndexed { day, column ->
         column.blocks.map { block ->
             val course = block.course
@@ -2628,38 +2843,67 @@ private fun buildWeekGridVisuals(
             val height = cell * span - 5.dp.toPx()
             val bandH = (if (single) 6.dp else 9.dp).toPx()
             val textW = width - textPad * 2
-            val nameLayout = if (block.compactName.isBlank()) {
+            // 块内可用高度：扣掉顶部色带与文字上边距。行数按剩余高度现算，
+            // 宁可少放一行也不把半行裁在块底。
+            val usable = height - bandH - textTopPadPx
+            // 每行预算直接用文字区像素宽（向下取整，与 constraints.maxWidth 一致，
+            // 实测宽度相加后不会再被渲染器折一次）。
+            val lineW = textW.toInt().toFloat().coerceAtLeast(1f)
+            // 这一块总共能放几行（行高 + 行间隙）。
+            val totalLines = ((usable + lineGapPx) / (nameLinePx + lineGapPx)).toInt().coerceAtLeast(1)
+            // 行数分配（2026-12-22 用户拍板）：地点保底 2 行——单节 3 行里课名 1 行 + 地点 2 行；
+            // 连堂课名最多 4 行（用户：4 行已经足够），省下的行给地点，课名短时地点自动多拿行。
+            val nameLineLimit = minOf(if (single) 1 else 4, (totalLines - 2).coerceAtLeast(1))
+            val nameText = if (block.courseName.isBlank()) {
+                ""
+            } else {
+                compactCourseName(block.courseName, nameLineLimit, lineW, nameCharWidth)
+            }
+            val nameLines = if (nameText.isEmpty()) 0 else nameText.count { it == '\n' } + 1
+            val placeLineLimit = if (nameText.isEmpty()) totalLines else (totalLines - nameLines).coerceAtLeast(1)
+            val placeText = if (block.location.isBlank()) {
+                ""
+            } else {
+                compactCourseLocation(block.location, placeLineLimit, lineW, placeCharWidth)
+            }
+            val placeLines = if (placeText.isEmpty()) 0 else placeText.count { it == '\n' } + 1
+            // 分行与省略都在上面算好（带 \n），这里只排版；overflow 用 Clip——正常路径不会再触发
+            // 渲染器省略，避免出现第二个省略号或行首省略号。
+            val nameLayout = if (nameText.isEmpty()) {
                 null
             } else {
                 measurer.measure(
-                    AnnotatedString(block.compactName),
+                    AnnotatedString(nameText),
                     TextStyle(
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
+                        fontSize = CourseCellFontSize,
+                        lineHeight = CourseNameLineHeight,
                         letterSpacing = 0.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = block.tone.ink,
                         textAlign = TextAlign.Center,
                     ),
-                    overflow = TextOverflow.Ellipsis,
-                    maxLines = if (single) 2 else 5,
+                    overflow = TextOverflow.Clip,
+                    maxLines = nameLines,
                     constraints = Constraints(maxWidth = textW.toInt()),
                 )
             }
-            val placeLayout = if (block.place.isBlank()) {
+            val nameH = nameLayout?.size?.height?.toFloat() ?: 0f
+            val placeLayout = if (placeText.isEmpty()) {
                 null
             } else {
                 measurer.measure(
-                    AnnotatedString("@${block.place}"),
+                    AnnotatedString(placeText),
                     TextStyle(
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
+                        fontSize = CourseCellFontSize,
+                        lineHeight = CoursePlaceLineHeight,
                         letterSpacing = 0.sp,
-                        color = block.tone.ink.copy(alpha = 0.70f),
+                        // 直接用实色 ink：原 alpha=0.70 把 12 色全压到 2.47–3.30:1。
+                        // 课名与地点的层级交给字重 / 字号，不再用透明度（2026-12-21 C2）。
+                        color = block.tone.ink,
                         textAlign = TextAlign.Center,
                     ),
-                    overflow = TextOverflow.Ellipsis,
-                    maxLines = if (single) 3 else 5,
+                    overflow = TextOverflow.Clip,
+                    maxLines = placeLines,
                     constraints = Constraints(maxWidth = textW.toInt()),
                 )
             }
@@ -2681,6 +2925,8 @@ private fun buildWeekGridVisuals(
                 )
             }
             WeekGridBlockDraw(
+                day = day,
+                block = block,
                 radius = blockRadius,
                 left = left,
                 top = top,
@@ -2694,9 +2940,8 @@ private fun buildWeekGridVisuals(
                 place = placeLayout,
                 textLeft = left + textPad,
                 textW = textW,
-                nameTop = top + bandH + 2.dp.toPx(),
-                placeTop = top + bandH + 2.dp.toPx() +
-                    (nameLayout?.size?.height?.toFloat() ?: 0f) + 1.dp.toPx(),
+                nameTop = top + bandH + textTopPadPx,
+                placeTop = top + bandH + textTopPadPx + nameH + lineGapPx,
             )
         }
     }
