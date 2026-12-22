@@ -53,6 +53,9 @@ jobs:
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
+      - name: Run UI style guard
+        run: python3 tools/ui_guard.py
+
       - name: Run Android Lint
         run: |
           chmod +x gradlew
