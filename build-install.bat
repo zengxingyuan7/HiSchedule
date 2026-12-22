@@ -4,11 +4,13 @@ setlocal
 cd /d "%~dp0"
 
 rem HiSchedule 一键构建 + 装机脚本（Windows）
-rem 用法：双击本文件，或在命令行执行 build-install.bat
-rem 设备默认 36f654e2（PJX110）；没有这个序列号时会尝试当前唯一设备。
+rem 用法：双击本文件，或在命令行执行 build-install.bat [设备序列号]
+rem 不传序列号时安装到当前唯一连接的设备（多台设备请先看 adb devices 再传序列号）。
 
 set "ADB=%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"
 if not exist "%ADB%" set "ADB=adb"
+
+set "DEVICE=%~1"
 
 rem Gradle 需要 JDK 17。优先用已配置的 JAVA_HOME，否则尝试 Android Studio 自带的 JBR。
 if not defined JAVA_HOME (
@@ -41,15 +43,14 @@ echo [2/3] 检查设备...
 "%ADB%" devices
 echo.
 echo [3/3] 安装到手机...
-"%ADB%" -s 36f654e2 install -r "%APK%"
-if errorlevel 1 (
-    echo.
-    echo 指定设备安装失败，尝试当前唯一设备...
+if defined DEVICE (
+    "%ADB%" -s "%DEVICE%" install -r "%APK%"
+) else (
     "%ADB%" install -r "%APK%"
 )
 if errorlevel 1 (
     echo.
-    echo 安装失败。请确认手机已开启 USB 调试并授权本电脑。
+    echo 安装失败。请确认手机已开启 USB 调试并授权本电脑；连接了多台设备时请传入序列号：build-install.bat ^<序列号^>
     pause
     exit /b 1
 )

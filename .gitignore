@@ -35,3 +35,9 @@ keystore.properties
 
 # Kotlin 编译器缓存/错误日志
 .kotlin/
+
+# 本地设计文档 / 原型稿 / 协作工具数据（只本地保留，禁止入库）
+/docs/
+/mockups/
+/.workbuddy/
+/.claude/worktrees/
