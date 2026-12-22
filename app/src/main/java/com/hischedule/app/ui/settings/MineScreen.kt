@@ -34,6 +34,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hischedule.app.ui.AccountStatus
+import com.hischedule.app.domain.displayName
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.scraper.JwAccount
 import com.hischedule.app.scraper.JwAccountStore
@@ -280,7 +281,8 @@ fun MineScreen(
                 // 入口名与课表页顶栏保持一字不差：外面叫什么，进去还是什么。
                 title = "课表管理",
                 // 还没有课表时右侧给个灰色「未创建」，和下面「未设置」一个待遇。
-                value = semester?.name ?: "未创建",
+                // 与课表页顶栏同一写法「2026-2027 第1学期」，不再用紧凑的 2026-2027-1。
+                value = semester?.displayName ?: "未创建",
                 onClick = { onOpenSemester() },
             )
             SettingsDivider()

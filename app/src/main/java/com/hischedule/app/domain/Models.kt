@@ -69,6 +69,31 @@ val Semester.academicYearRange: String
     }
 
 /**
+ * 把各种写法的学期名收口成统一格式「2026-2027 第1学期」。
+ *
+ * 数据库写入（新建、教务导入、备份恢复）和界面展示都走这一处：
+ * 「2026-2027学年第一学期」「2026-2027 学年 第 2 学期」「2026至2027第二学期」等
+ * 变体统一成「学年区间 + 空格 + 第N学期」；认不出学年或第几学期的自定义名字
+ * 原样返回（只去掉首尾空白），不硬套。
+ */
+fun normalizeSemesterName(raw: String): String {
+    val name = raw.trim()
+    val year = Regex("""(20\d{2})\s*[-–—至]\s*(20\d{2})""").find(name) ?: return name
+    val term = Regex("""第\s*([一二两12])\s*学期""").find(name) ?: return name
+    val index = if (term.groupValues[1] == "二" || term.groupValues[1] == "两" || term.groupValues[1] == "2") 2 else 1
+    return "${year.groupValues[1]}-${year.groupValues[2]} 第${index}学期"
+}
+
+/**
+ * 界面展示用的学期名，统一成「2026-2027 第1学期」。
+ *
+ * 库里可能存着教务原文的变体或旧数据，展示时按 [normalizeSemesterName] 重新拼，
+ * 不照抄原文；认不出学年和第几学期的自定义名字原样返回，不硬套。
+ */
+val Semester.displayName: String
+    get() = normalizeSemesterName(name)
+
+/**
  * 开学年份：由「学年 + 第几学期」唯一确定，不给用户选。
  *
  * 国内学年就是 9 月到次年 8 月：第 1 学期（秋季）在前一年 9 月，第 2 学期（春季）在后一年 3 月，

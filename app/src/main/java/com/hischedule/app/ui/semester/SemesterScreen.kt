@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.domain.Semester
+import com.hischedule.app.domain.displayName
 import com.hischedule.app.ui.DOCK_PILL_GAP
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.DOCK_PILL_ICON_SIZE
@@ -398,7 +399,7 @@ fun SemesterScreen(
  */
 private fun deleteSemestersTitle(pending: PendingDelete): String =
     if (pending.targets.size == 1) {
-        "删除「${semesterLabel(pending.targets.first().name)}」？"
+        "删除「${semesterLabel(pending.targets.first())}」？"
     } else {
         "删除 ${pending.targets.size} 张课表？"
     }
@@ -488,7 +489,7 @@ private fun SemesterRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = semesterLabel(semester.name),
+                    text = semesterLabel(semester),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     color = CardInk,
@@ -604,9 +605,12 @@ private val CheckIconSize = 13.dp
  */
 private val DockWidth = DockPillWidth
 
-private fun semesterLabel(name: String): String {
-    val index = name.indexOf("第")
-    return if (index >= 0) name.substring(index).trim() else name
+private fun semesterLabel(semester: Semester): String {
+    // 先按统一口径归一成「2026-2027 第1学期」，再只取「第N学期」半截：
+    // AI / 教务写进来的「2026-2027学年第一学期」也统一显示成阿拉伯数字的「第1学期」。
+    val normalized = semester.displayName
+    val index = normalized.indexOf("第")
+    return if (index >= 0) normalized.substring(index).trim() else normalized
 }
 
 /**

@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.domain.displayName
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.PageTopBar
 import com.hischedule.app.ui.components.ScrollPage
@@ -63,7 +64,7 @@ fun CourseManageScreen(
         // 和卡片标题同一档灰字，缩进也和卡片标题一致；与下面卡片的间距交给 ScrollPage 的 spacing。
         semester?.let { shown ->
             Text(
-                text = shown.name,
+                text = shown.displayName,
                 style = MaterialTheme.typography.labelLarge,
                 color = TextSecondary,
                 modifier = Modifier.padding(start = SettingsStyle.ScreenPadding + 4.dp),

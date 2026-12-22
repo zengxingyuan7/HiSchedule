@@ -24,6 +24,7 @@ import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.filterEmptyRoomsByCampus
 import com.hischedule.app.domain.parseBackup
 import com.hischedule.app.domain.CourseChangeReport
+import com.hischedule.app.domain.displayName
 import com.hischedule.app.domain.diffCourses
 import com.hischedule.app.domain.planCourseMerge
 import com.hischedule.app.domain.activeSemesterFor
@@ -391,7 +392,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                         if (changes.isNotEmpty()) {
                             changeReport = CourseChangeReport(
                                 semesterId = target.id,
-                                semesterName = target.name,
+                                semesterName = target.displayName,
                                 atMillis = System.currentTimeMillis(),
                                 changes = changes,
                             )
@@ -448,7 +449,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 val target = found ?: semester
                 val current = if (found == null) emptyList() else repo.courses(target.id).first()
                 CourseMergePreview.Term(
-                    semesterName = target.name,
+                    semesterName = target.displayName,
                     plan = planCourseMerge(current, courses.map { it.copy(semesterId = target.id) }),
                 )
             },

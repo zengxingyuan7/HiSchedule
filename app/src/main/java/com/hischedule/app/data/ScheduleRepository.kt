@@ -13,6 +13,7 @@ import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.Grade
 import com.hischedule.app.domain.GradeSubScore
 import com.hischedule.app.domain.MAX_SEMESTER_WEEKS
+import com.hischedule.app.domain.normalizeSemesterName
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.isCourseListShrunken
 import com.hischedule.app.domain.planCourseMerge
@@ -378,7 +379,9 @@ private fun SemesterEntity.toDomain() =
     Semester(id, name, runCatching { LocalDate.parse(startDate) }.getOrNull(), totalWeeks, jwTermKey)
 
 private fun Semester.toEntity() =
-    SemesterEntity(id, name, startDate?.toString().orEmpty(), totalWeeks, jwTermKey)
+    // 写入时就把学期名收口成「2026-2027 第1学期」：新建、教务导入、备份恢复都经过这里，
+    // 以后库里不会再出现「2026-2027学年第一学期」这类原始写法。
+    SemesterEntity(id, normalizeSemesterName(name), startDate?.toString().orEmpty(), totalWeeks, jwTermKey)
 
 private fun ScheduleTemplateEntity.toDomain() = ScheduleTemplate(    id = id,
     classMinutes = classMinutes,
