@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -402,6 +403,8 @@ fun GlassSheetCard(
 
     Box(
         modifier = modifier
+            // 宽屏限宽（M4-b）：最宽 640dp，宿主 BottomCenter 让它居中贴底；竖屏 < 640dp 不生效。
+            .widthIn(max = AppLayout.SheetMaxWidth)
             .fillMaxWidth()
             .heightIn(max = maxCardHeight)
             // 悬浮卡：左右各留一条缝、底边也浮起来；贴底 sheet 零留缝、直接连到屏幕底。
