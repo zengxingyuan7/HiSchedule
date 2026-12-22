@@ -57,7 +57,22 @@ object MotionScale {
     /**
      * 弹簧在移除动画时直接跳终态（HIG Reduce Motion：弹簧收紧、不做位移动画）。
      * 弹簧本身没有 duration，不能靠 [of] 缩；用本函数把 spec 换成 `snap()`。
+     *
+     * [visibilityThreshold] 只透传给弹簧（如 `IntSize.VisibilityThreshold`）：
+     * `snap()` 没有这个参数（只有 delay），瞬时到位时阈值本来就不参与计算。
      */
-    fun <T> springOrSnap(dampingRatio: Float, stiffness: Float): FiniteAnimationSpec<T> =
-        if (isOff) snap<T>() else spring<T>(dampingRatio = dampingRatio, stiffness = stiffness)
+    fun <T> springOrSnap(
+        dampingRatio: Float,
+        stiffness: Float,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (isOff) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = dampingRatio,
+                stiffness = stiffness,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
 }

@@ -10,6 +10,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.hischedule.app.ui.design.MotionScale
 
 /**
  * 「展开一段内容」的唯一动画：更新日志的折叠行、手动添课的候选行都走这里。
@@ -35,10 +36,10 @@ fun ExpandReveal(
         visible = visible,
         modifier = modifier,
         enter = expandVertically(
-            animationSpec = tween(220),
+            animationSpec = tween(MotionScale.of(220)),
             expandFrom = Alignment.Top,
-        ) + fadeIn(tween(180)),
-        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(120)),
+        ) + fadeIn(tween(MotionScale.of(180))),
+        exit = shrinkVertically(animationSpec = tween(MotionScale.of(180))) + fadeOut(tween(MotionScale.of(120))),
         content = content,
     )
 }

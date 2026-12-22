@@ -67,6 +67,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.CenteredHint
 import com.hischedule.app.ui.design.DialogNote
 import com.hischedule.app.ui.design.HintSlot
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.Outline
@@ -203,7 +204,7 @@ fun SemesterScreen(
             GlassDockSlot {
                 val dockTint by animateColorAsState(
                     targetValue = if (selecting) MaterialTheme.colorScheme.error else InteractionInk,
-                    animationSpec = tween(180),
+                    animationSpec = tween(MotionScale.of(180)),
                     label = "dockTint",
                 )
                 GlassDock(
@@ -268,7 +269,7 @@ fun SemesterScreen(
                     content = { tint ->
                         Crossfade(
                             targetState = selecting,
-                            animationSpec = tween(180),
+                            animationSpec = tween(MotionScale.of(180)),
                             label = "dockContent",
                         ) { isSelecting ->
                             // 图标在上、文字在下，随选择态切换；内边距已在

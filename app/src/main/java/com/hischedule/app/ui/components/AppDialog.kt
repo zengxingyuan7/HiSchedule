@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.hischedule.app.ui.design.MotionScale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -153,9 +154,9 @@ fun AppDialogOverlay(backdrop: Backdrop) {
         if (entry != null) {
             retained = entry
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(APP_DIALOG_ENTER_MS))
+            progress.animateTo(1f, tween(MotionScale.of(APP_DIALOG_ENTER_MS)))
         } else if (retained != null) {
-            progress.animateTo(0f, tween(APP_DIALOG_EXIT_MS))
+            progress.animateTo(0f, tween(MotionScale.of(APP_DIALOG_EXIT_MS)))
             retained = null
         }
     }

@@ -354,6 +354,8 @@ private fun UpdateActions(
         //
         // 进度必须补间：M3 的 determinate 进度条是直接按传入值画的，没有任何动画，
         // 而下载只在整数百分比变化时上报一次——不补间就是每 1% 硬跳一格。
+        // （R1 判定：这条不接 MotionScale——它平滑的是数据而非装饰，关动画会让进度条
+        // 一格一格跳，信息反而更难读。见 docs/R1_MOTION_PLAN.md §3.6。）
         if (progress != null) {
             val animated by animateFloatAsState(
                 targetValue = progress / 100f,

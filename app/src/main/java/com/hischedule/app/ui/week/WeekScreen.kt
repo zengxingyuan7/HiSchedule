@@ -134,6 +134,7 @@ import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.LocalAppWindowWidth
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.scaledByFontScale
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.TabularDigits
@@ -1542,7 +1543,7 @@ private fun BackToWeekPill(
     val slide by animateFloatAsState(
         targetValue = if (visible) 0f else 1f,
         animationSpec = tween(
-            durationMillis = if (visible) 200 else 160,
+            durationMillis = MotionScale.of(if (visible) 200 else 160),
             easing = FastOutSlowInEasing,
         ),
         label = "backToWeekPill",
@@ -1650,7 +1651,7 @@ private fun WeekTitle(
     val dark = LocalDarkTheme.current
     val titleColor by animateColorAsState(
         targetValue = if (overTimetable && !dark) OnInteractionInk else InteractionInk,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = MotionScale.of(120)),
         label = "weekTitleColor",
     )
     // 副标题跟着标题一起翻色：灰字压在深色课程块上同样会糊，反白后也要淡一点，
@@ -1661,7 +1662,7 @@ private fun WeekTitle(
         } else {
             TextSecondary
         },
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = MotionScale.of(120)),
         label = "weekSubtitleColor",
     )
     Column(
@@ -1697,7 +1698,7 @@ private fun WeekTitle(
                     val turned = animateFloatAsState(
                         targetValue = if (pickerOpen()) 180f else 0f,
                         animationSpec = tween(
-                            durationMillis = 200,
+                            durationMillis = MotionScale.of(200),
                             easing = FastOutSlowInEasing,
                         ),
                         label = "weekPickerCaret",
@@ -1835,7 +1836,7 @@ private fun TopScrim(
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         // 出现得慢一点：忽然冒出一片灰很突兀，慢慢浮上来才像「玻璃在身边变磨砂」。
-        animationSpec = tween(durationMillis = 240),
+        animationSpec = tween(durationMillis = MotionScale.of(240)),
         label = "topScrimAlpha",
     )
     if (alpha <= 0.001f) return
@@ -1871,7 +1872,7 @@ private fun TopBlurStrip(
     }
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = MotionScale.of(120)),
         label = "topBlurAlpha",
     )
     if (alpha <= 0.001f) return

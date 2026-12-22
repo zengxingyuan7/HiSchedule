@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import com.hischedule.app.ui.design.MotionScale
 
 /** 行展开时长；比收起略长，长出来的东西慢一点更自然。 */
 private const val LIST_ROW_ENTER_MS = 220
@@ -61,12 +62,12 @@ fun AnimatedListRow(
         visibleState = state,
         enter = expandVertically(
             expandFrom = Alignment.Top,
-            animationSpec = tween(LIST_ROW_ENTER_MS, easing = FastOutSlowInEasing),
-        ) + fadeIn(tween(160)),
+            animationSpec = tween(MotionScale.of(LIST_ROW_ENTER_MS), easing = FastOutSlowInEasing),
+        ) + fadeIn(tween(MotionScale.of(160))),
         exit = shrinkVertically(
             shrinkTowards = Alignment.Top,
-            animationSpec = tween(LIST_ROW_EXIT_MS, easing = FastOutSlowInEasing),
-        ) + fadeOut(tween(140)),
+            animationSpec = tween(MotionScale.of(LIST_ROW_EXIT_MS), easing = FastOutSlowInEasing),
+        ) + fadeOut(tween(MotionScale.of(140))),
     ) {
         Column(content = content)
     }

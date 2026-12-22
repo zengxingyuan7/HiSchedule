@@ -79,6 +79,7 @@ import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.GlassSheet
 import com.hischedule.app.ui.design.DialogNote
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.WeekPickerSheet
 import com.hischedule.app.ui.components.WheelColumn
@@ -1078,7 +1079,7 @@ private fun SuggestionArrow(
 ) {
     val angle by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(180),
+        animationSpec = tween(MotionScale.of(180)),
         label = "suggestion-arrow",
     )
     Chevron(

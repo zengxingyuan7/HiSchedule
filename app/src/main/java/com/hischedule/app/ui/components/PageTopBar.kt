@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.scaledByFontScale
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
@@ -120,7 +121,9 @@ fun PageTopBar(
                     // animateGlassSize 默认的 MediumLow：后者要滑一秒才停，
                     // 换字时看着像按钮在慢慢挪（2026-12-09 用户反馈「切换会有移动」）。
                     .animateGlassSize(
-                        animationSpec = spring(
+                        // Reduce Motion（R1，2026-12-23）：关动画时弹簧直接跳终态。
+                        animationSpec = MotionScale.springOrSnap(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
                             stiffness = Spring.StiffnessMedium,
                             visibilityThreshold = IntSize.VisibilityThreshold,
                         ),
@@ -262,6 +265,12 @@ private fun TopBarActionIcon(
     val angle = remember { Animatable(0f) }
     LaunchedEffect(rotating) {
         if (rotating) {
+            // Reduce Motion（R1，2026-12-23）：关动画时不转。「重复动画」是 HIG 明文
+            // 要减少的类别；加载状态仍由调用方的文字 / 读屏表达，图标静止不算丢信息。
+            if (MotionScale.isOff) {
+                angle.snapTo(0f)
+                return@LaunchedEffect
+            }
             delay(TopBarSpinDelayMs.toLong())
             angle.animateTo(
                 targetValue = 360f,
@@ -337,8 +346,8 @@ private fun <T> TopBarContentFade(
     AnimatedContent(
         targetState = target,
         transitionSpec = {
-            (fadeIn(tween(TopBarContentFadeMs)) togetherWith
-                fadeOut(tween(TopBarContentFadeMs))) using null
+            (fadeIn(tween(MotionScale.of(TopBarContentFadeMs))) togetherWith
+                fadeOut(tween(MotionScale.of(TopBarContentFadeMs)))) using null
         },
         contentAlignment = Alignment.Center,
         label = label,
