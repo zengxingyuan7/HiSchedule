@@ -175,22 +175,6 @@ private fun CourseDetailContent(
     onEdit: (Course) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
-
-    // 按课名分组：同名课就是同一门课，一组说清全部；不同名才各自成组。
-    // 组序沿用传入顺序，点中的那门天然排第一。
-    val groups = remember(courses, totalWeeks) {
-        val byName = LinkedHashMap<String, MutableList<Course>>()
-        courses.forEach { byName.getOrPut(it.name) { mutableListOf() }.add(it) }
-        byName.values.map { rows ->
-            CourseGroup(
-                name = rows.first().name,
-                // 点中的那段排第一，其余按时段先后。
-                courses = rows.take(1) + sortCoursesForDetail(rows.drop(1), totalWeeks),
-            )
-        }
-    }
-
     GlassSheet(
         title = "",
         onDismiss = onDismiss,
@@ -209,6 +193,57 @@ private fun CourseDetailContent(
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
         ) {
+            CourseDetailBody(
+                courses = courses,
+                semester = semester,
+                periodTimes = periodTimes,
+                toneMap = toneMap,
+                otherWeekIds = otherWeekIds,
+                currentWeekIds = currentWeekIds,
+                onEdit = onEdit,
+            )
+        }
+    }
+}
+
+/**
+ * 课程详情的**纯内容体**（不含玻璃壳、不含滚动）：标题 / 副题 / 详情行 + 组间发丝线。
+ *
+ * 两处复用（M4-c）：
+ * - 单栏：由 [CourseDetailContent] 包进贴底玻璃面板；
+ * - 双栏（≥1000dp）：直接铺在课表右侧的详情栏里——那里已经是一块实色面板，
+ *   不再叠第二层玻璃（遵守「玻璃里不叠玻璃」）。
+ *
+ * 滚动由调用方决定：面板里要 `weight + verticalScroll`，右栏自己 `verticalScroll`。
+ */
+@Composable
+fun CourseDetailBody(
+    courses: List<Course>,
+    semester: Semester?,
+    periodTimes: List<PeriodTime> = DEFAULT_PERIOD_TIMES,
+    toneMap: Map<String, CourseTone> = emptyMap(),
+    otherWeekIds: Set<Long> = emptySet(),
+    currentWeekIds: Set<Long> = emptySet(),
+    onEdit: (Course) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val totalWeeks = semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS
+
+    // 按课名分组：同名课就是同一门课，一组说清全部；不同名才各自成组。
+    // 组序沿用传入顺序，点中的那门天然排第一。
+    val groups = remember(courses, totalWeeks) {
+        val byName = LinkedHashMap<String, MutableList<Course>>()
+        courses.forEach { byName.getOrPut(it.name) { mutableListOf() }.add(it) }
+        byName.values.map { rows ->
+            CourseGroup(
+                name = rows.first().name,
+                // 点中的那段排第一，其余按时段先后。
+                courses = rows.take(1) + sortCoursesForDetail(rows.drop(1), totalWeeks),
+            )
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
         groups.forEachIndexed { index, group ->
             // 分割线只在「两门课之间」：组与组之间画一条发丝线，组内部不画。
             if (index > 0) {
@@ -230,7 +265,6 @@ private fun CourseDetailContent(
                 currentWeekIds = currentWeekIds,
                 onEdit = onEdit,
             )
-        }
         }
     }
 }
