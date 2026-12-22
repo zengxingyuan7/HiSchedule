@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: 常见问题
-    url: https://github.com/zengxingyuan7/HiSchedule/blob/main/docs/FAQ.md
+    url: https://github.com/zengxingyuan7/HiSchedule/blob/main/FAQ.md
     about: 登录、导课、桌面挂件、备份恢复、更新等问题请先看这里
   - name: Gitee 镜像 Issues
     url: https://gitee.com/zengxingyuan7/HiSchedule/issues

@@ -159,7 +159,7 @@
 
 ## 常见问题与反馈
 
-- 登录、二次认证、导课、桌面挂件、备份恢复、更新等使用问题见 [常见问题](docs/FAQ.md)。
+- 登录、二次认证、导课、桌面挂件、备份恢复、更新等使用问题见 [常见问题](FAQ.md)。
 - Bug 反馈与功能建议：[GitHub Issues](https://github.com/zengxingyuan7/HiSchedule/issues) 或
   [Gitee 镜像 Issues](https://gitee.com/zengxingyuan7/HiSchedule/issues)。
 - 安全问题请按 [安全政策](SECURITY.md) 私下报告，不要在公开 Issue 中写利用细节或真实凭据。
