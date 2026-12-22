@@ -17,12 +17,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -73,7 +78,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -103,7 +107,9 @@ import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.JwSchools
 import com.hischedule.app.ui.components.CreateSemesterSheet
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.LocalAppWindowWidth
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.components.GlassSheetHost
 import com.hischedule.app.ui.components.AppConfirmDialog
@@ -986,7 +992,12 @@ fun AppRoot(
 
     // 整个 App 自己在最底下铺一层页面底色（AppBackground 纯色，2026-12-17 主题重做后
     // 不再铺环境柔光）。二级页（SubPage）、滚动页录制层（ScrollPage）与这里同源。
-    Box(
+    //
+    // BoxWithConstraints（M4，2026-12-22）：全 App 唯一的宽度来源。maxWidth 是根布局实测到的
+    // 可用宽度，旋转 / 分屏 / 自由窗口改大小都会让它重测并触发重组；不读 LocalConfiguration
+    // ——MainActivity 固定了简体中文的 ConfigurationContext，那份配置不会随旋转更新。
+    // 用 CompositionLocal 下发（LocalAppWindowWidth），页面按需读取，不把宽度当参数一层层传。
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             // 页面底：中性系统灰纯色（不再铺环境柔光）。
@@ -1010,6 +1021,8 @@ fun AppRoot(
                 })
             },
     ) {
+        // 下发实测宽度给整棵树（含欢迎页、tab、二级页、dock、浮层）。
+        CompositionLocalProvider(LocalAppWindowWidth provides maxWidth) {
         // 首启欢迎页显示期间不组合底下的整棵 App：欢迎页是实心底盖住整屏的，底下这棵 App
         // 本来也看不见；等欢迎页关掉再挂上，两边的首帧不在同一帧里挤主线程。
         if (!showOnboarding) {
@@ -1099,6 +1112,13 @@ fun AppRoot(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            // 横向安全区（M4）：横屏时三键导航条在右侧、挖孔可能在左侧，
+                            // 不给就让课表最右列与顶栏按钮被压住。只取 Horizontal 方向：
+                            // 上下方向各页自己按 statusBars / navigationBars 处理，不重复叠加；
+                            // 竖屏横向 inset 为 0，行为与改动前完全一致。
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                            )
                             // 二级页转场期锁住底层 tab 的输入：dockVisible 进子页立刻 false、
                             // 返回等子页退干净才 true，正好覆盖「子页在动、tab 还露着」的全程。
                             // 不锁的话这段窗口里点露出来的 tab 按钮，会再开一个二级页。
@@ -1524,9 +1544,14 @@ fun AppRoot(
         //
         // 160dp 是两侧共留的边距（原来是 144dp）。dock 高度缩到 56 之后，
         // 如果宽度不动，格子会显得又宽又扁、图标像是被摊开贴在一条长条上。
-        val dockWidth = with(LocalConfiguration.current) {
-            ((screenWidthDp.dp - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
-        }
+        //
+        // 宽度按根布局实测宽度算（LocalAppWindowWidth），并封顶 DockMaxWidth = 252dp（M4）：
+        // 竖屏 360dp → 200dp、412dp → 252dp，与改动前逐像素一致；横屏 780dp 若照旧公式会拉到
+        // 620dp 几乎通栏，现在停在手机上的最大宽度，宽屏里居中一条胶囊。
+        val dockWidth = minOf(
+            ((LocalAppWindowWidth.current - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp,
+            AppLayout.DockMaxWidth,
+        )
         // dock 隐藏位移按实际（随字号放大的）dock 高度算，保证完全滑出屏幕下沿。
         val dockHiddenShift = dockHeight() + DOCK_BOTTOM_MARGIN + 24.dp
 
@@ -1701,6 +1726,7 @@ fun AppRoot(
         // 这里原来还有一张「开学日期对一下」的提醒卡（教务导完、课表本来是空的就问一句）。
         // 已删除：现在导课的开学日取自校历第 1 周，落库的就是真值，再问一遍只是打扰。
         // 需要改日期的人在「课表管理」里自己改。
+        }
     }
 }
 

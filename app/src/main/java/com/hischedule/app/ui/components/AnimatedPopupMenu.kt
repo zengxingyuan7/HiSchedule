@@ -54,7 +54,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -72,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.LocalAppWindowWidth
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.MenuHighlight
@@ -266,7 +266,8 @@ fun AnimatedPopupMenu(
     }
     val effectiveWidth = minOf(
         maxOf(width, widestLabelDp),
-        LocalConfiguration.current.screenWidthDp.dp - 16.dp,
+        // 上限读根布局实测宽度（M4）：旋转不重建 Activity，LocalConfiguration 是启动时的旧值。
+        LocalAppWindowWidth.current - 16.dp,
     )
     // 0 尺寸占位节点：取父 Box 的边界作锚，和原先 Popup 的 alignment 同口径
     // （相对触发控件所在的 Box，而不是屏幕或占位节点自己）。
