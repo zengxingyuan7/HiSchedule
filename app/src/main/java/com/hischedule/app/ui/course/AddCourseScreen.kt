@@ -1049,15 +1049,15 @@ private fun SlotDeletePill(onClick: () -> Unit) {
 /**
  * 行尾灰色提示：那一行还空着时露一句示例，填进内容后自动让位。
  *
- * 右对齐、和已填的值同一列，但灰比值的灰再浅一档——用户扫一眼就知道这行要填什么，
- * 又不会把提示当成已经填好的内容。
+ * 右对齐、和已填的值同一列，用次级灰实色——不用 alpha 压浅（会跌破 4.5:1）；
+ * 和已填内容的主文字色差已经足够让用户分清提示与内容。
  */
 @Composable
 private fun RowHint(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
-        color = TextSecondary.copy(alpha = 0.7f),
+        color = TextSecondary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.End,
@@ -1107,7 +1107,8 @@ private fun SuggestionChips(
         Text(
             text = emptyHint,
             style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary.copy(alpha = 0.8f),
+            // 不用 alpha 压浅：空提示也是要读的字，实色次级灰保持 ≥4.5:1（2026-12-21 C2）。
+            color = TextSecondary,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = horizontalPadding, end = horizontalPadding, bottom = 16.dp),

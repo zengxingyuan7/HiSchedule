@@ -11,7 +11,9 @@ import androidx.compose.ui.graphics.toArgb
  * 2026-12-17 主题重做（Apple 设计语言口径）后只有三层：
  * 1. 基底：中性系统灰阶（systemBackground / systemGroupedBackground / systemGray 系列），
  *    层次靠明度与留白，页面底不带色相。
- * 2. 强调色：全 App 唯一交互色 [accent]（systemBlue），只给可交互、选中、主操作。
+ * 2. 强调色：全 App 唯一交互色 [accent]（对比度校正蓝：浅 #0066D6 / 深 #0A84FF），
+ *    只给可交互、选中、主操作。浅色比 Apple systemBlue #007AFF 深一档，保证小字/白字 ≥4.5:1
+ *    （2026-12-21 C2 对比度整改，见 docs/C2_CONTRAST_PLAN.md）。
  * 3. 内容与语义色：课程 12 色三件套（见 [CourseTone]）与系统语义红 / 橙 / 绿 / 灰。
  *
  * 与 M3 colorScheme 的关系：
@@ -153,11 +155,11 @@ private val LightCourseTones: List<CourseTone> = listOf(
     CourseTone(header = Color(0xFFD5C2FB), body = Color(0xFFF3F0FE), ink = Color(0xFF6B4FC8)),
     CourseTone(header = Color(0xFFFBC3EC), body = Color(0xFFFFF0FA), ink = Color(0xFFC22C85)),
     CourseTone(header = Color(0xFFC5C4FC), body = Color(0xFFF0EFFE), ink = Color(0xFF5147BE)),
-    CourseTone(header = Color(0xFFFBD98A), body = Color(0xFFFFFAE9), ink = Color(0xFFA87400)),
-    CourseTone(header = Color(0xFFFBC79A), body = Color(0xFFFFF4E8), ink = Color(0xFFC4600F)),
-    CourseTone(header = Color(0xFFA6E4DD), body = Color(0xFFEAF9F7), ink = Color(0xFF0E8C86)),
+    CourseTone(header = Color(0xFFFBD98A), body = Color(0xFFFFFAE9), ink = Color(0xFF8F6200)),
+    CourseTone(header = Color(0xFFFBC79A), body = Color(0xFFFFF4E8), ink = Color(0xFFA85009)),
+    CourseTone(header = Color(0xFFA6E4DD), body = Color(0xFFEAF9F7), ink = Color(0xFF0B756F)),
     CourseTone(header = Color(0xFFF9B4BE), body = Color(0xFFFDEDEF), ink = Color(0xFFC33A52)),
-    CourseTone(header = Color(0xFFCBE7A8), body = Color(0xFFF4FAEB), ink = Color(0xFF4F8A1E)),
+    CourseTone(header = Color(0xFFCBE7A8), body = Color(0xFFF4FAEB), ink = Color(0xFF3F7114)),
     CourseTone(header = Color(0xFFBFDCEA), body = Color(0xFFEEF7FA), ink = Color(0xFF2C7391)),
     CourseTone(header = Color(0xFFE7CCEF), body = Color(0xFFFBF2FE), ink = Color(0xFF8A3FA8)),
     CourseTone(header = Color(0xFFF7D3C4), body = Color(0xFFFFF5F0), ink = Color(0xFFB5502C)),
@@ -185,7 +187,7 @@ private val DarkCourseTones: List<CourseTone> = listOf(
 private val LightDimmedCourseTone = CourseTone(
     header = Color(0xFFD8DBE0),
     body = Color(0xFFF1F2F4),
-    ink = Color(0xFF818892),
+    ink = Color(0xFF596067),
 )
 
 private val DarkDimmedCourseTone = CourseTone(
@@ -236,18 +238,21 @@ val LightAppColors = AppColors(
     onInk = Color.White,
     pale = Color(0xFFE5E5EA),
     fill = Color(0xFFD1D1D6),
-    muted = Color(0xFF8E8E93),
+    muted = Color(0xFF636366),
     textPrimary = Color(0xFF000000),
-    textSecondary = Color(0xFF8E8E93),
+    // 2026-12-21 C2：原系统灰 #8E8E93 在白卡仅 3.26 / 页底 2.92，小字不达 4.5:1；
+    // 压深到 #636366 后白底 5.99 / 页底 5.37 / 灰标签底 #E5E5EA 4.77。
+    textSecondary = Color(0xFF636366),
     divider = Color(0xFFDCDCE0),
     // 卡片内的线：比 divider 淡 15 阶，在白卡上是提示而不是切口。
     cardDivider = Color(0xFFEBEBEB),
     timetableLine = Color(0xFFE1E7EE),
     outline = Color(0xFFC7C7CC),
 
-    // 全 App 唯一强调色：systemBlue。
-    accent = Color(0xFF007AFF),
-    accentPressed = Color(0xFF0066D6),
+    // 全 App 唯一强调色：对比度校正蓝（浅色比 systemBlue 深一档）。
+    // 白字压它 5.42:1；它作字压白底 5.42 / 页底 4.86 / AccentPale 4.72。
+    accent = Color(0xFF0066D6),
+    accentPressed = Color(0xFF0057B8),
     accentPale = Color(0xFFE6F0FF),
     onAccent = Color.White,
 
@@ -269,7 +274,7 @@ val LightAppColors = AppColors(
     warningBg = Color(0xFFFFF4E5),
     warningInk = Color(0xFFC93400),
     dangerInk = Color(0xFFD70015),
-    onlineInk = Color(0xFF248A3D),
+    onlineInk = Color(0xFF237E3A),
     offlineInk = Color(0xFF8E8E93),
     // 成绩五档：绿（深 → 浅）→ 蓝 → 橙 → 红，都是系统语义色，不再用金色 / 翠色 / 朱砂。
     scoreExcellent = Color(0xFF248A3D),

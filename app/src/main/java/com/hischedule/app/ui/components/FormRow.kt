@@ -171,7 +171,8 @@ fun InlineTextField(
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = valueColor.copy(alpha = 0.7f),
+                        // 占位是有效提示，用实色次级灰；不叠 alpha（2026-12-21 C2）。
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,

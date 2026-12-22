@@ -43,9 +43,6 @@ private val AuthFieldLabelWidth = 44.dp
 /** 禁用行（二次认证时锁住的学号 / 密码）的压暗程度。 */
 private const val AuthFieldDisabledAlpha = 0.5f
 
-/** 占位文字比正文淡一档，又比禁用行实一点。 */
-private const val AuthFieldPlaceholderAlpha = 0.55f
-
 /**
  * 卡片表单行：左侧固定标签 + 右侧无边框输入 + 可选尾部部件。
  *
@@ -143,13 +140,12 @@ fun AuthField(
                         Text(
                             text = placeholder,
                             fontSize = AppType.RowTitle,
-                            color = TextSecondary.copy(
-                                alpha = if (enabled) {
-                                    AuthFieldPlaceholderAlpha
-                                } else {
-                                    AuthFieldDisabledAlpha * 0.7f
-                                },
-                            ),
+                            // 可用态不叠 alpha（0.55 会让占位跌到 2.6:1）；禁用态仍可压暗。
+                            color = if (enabled) {
+                                TextSecondary
+                            } else {
+                                TextSecondary.copy(alpha = AuthFieldDisabledAlpha * 0.7f)
+                            },
                             maxLines = 1,
                         )
                     }
