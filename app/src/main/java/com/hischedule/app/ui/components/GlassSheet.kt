@@ -3,8 +3,13 @@ package com.hischedule.app.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -32,10 +39,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,15 +54,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.GlassSheetFadeFill
 import com.hischedule.app.ui.theme.GlassSheetFill
 import com.hischedule.app.ui.theme.InteractionInk
+import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * 底部玻璃面板的宿主。
@@ -108,6 +123,77 @@ val LocalGlassSheetHost = compositionLocalOf<GlassSheetHost?> { null }
 /** 面板内部的采样源，由 [GlassSheetOverlay] 填。 */
 private val LocalSheetBackdrop = compositionLocalOf<Backdrop?> { null }
 
+/** 面板的下拉关闭控制器，由 [GlassSheetOverlay] 填；脱离宿主的卡片（导课页）取到 null。 */
+private val LocalSheetDrag = compositionLocalOf<SheetDragController?> { null }
+
+/**
+ * 下拉关闭的状态机（H2-b，2026-12-22，路线 A 押 iOS 语义）。
+ *
+ * 只挂在两块地方：卡片顶部的抓柄 + [GlassSheet] 的标题 / 说明区（非滚动头部）。
+ * 面板内容里的滚轮 / 周次网格 / 列表滚动一律不接，避免抢它们的竖向手势。
+ *
+ * 拖动只改 [MutableFloatState] 的 `dragOffset`，由 overlay 的 `graphicsLayer` /
+ * `drawBehind` 在绘制期读取——拖拽全程不触发一次重组。
+ */
+@Stable
+private class SheetDragController(
+    private val dragOffset: MutableFloatState,
+    private val heightPx: () -> Float,
+    private val scope: CoroutineScope,
+    private val minDismissPx: Float,
+    private val flingVelocityPx: Float,
+    private val isActive: () -> Boolean,
+    private val onDismiss: () -> Unit,
+) {
+    private var settleJob: Job? = null
+
+    fun dragBy(dy: Float) {
+        if (!isActive()) return
+        settleJob?.cancel()
+        val height = heightPx().takeIf { it > 0f } ?: return
+        dragOffset.floatValue = (dragOffset.floatValue + dy).coerceIn(0f, height)
+    }
+
+    /**
+     * 松手：拖过「面板高度 30% 或至少 56dp」或向下快甩（≥800dp/s）就关，
+     * 否则弹回原位（[MotionScale] 关动画时瞬时归零）。
+     */
+    fun settle(velocityPx: Float) {
+        if (!isActive()) return
+        settleJob?.cancel()
+        val height = heightPx()
+        val threshold = maxOf(height * SHEET_DRAG_DISMISS_FRACTION, minDismissPx)
+        if (dragOffset.floatValue >= threshold || velocityPx >= flingVelocityPx) {
+            // 退场交给 overlay 的退出动画收尾：progress 1→0 与 dragOffset→0 同时走，
+            // 卡片从手指松开处继续滑出屏幕，不回跳。
+            onDismiss()
+        } else {
+            animateBack()
+        }
+    }
+
+    fun cancelDrag() {
+        if (!isActive()) return
+        settleJob?.cancel()
+        animateBack()
+    }
+
+    private fun animateBack() {
+        settleJob = scope.launch {
+            animate(
+                initialValue = dragOffset.floatValue,
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = MotionScale.of(SHEET_SETTLE_MS),
+                    easing = FastOutSlowInEasing,
+                ),
+            ) { value, _ ->
+                dragOffset.floatValue = value
+            }
+        }
+    }
+}
+
 /** 遮罩浓度：够压住页面，又不抢面板本身的对比度。 */
 private val SheetScrim = Color.Black.copy(alpha = 0.18f)
 
@@ -131,6 +217,25 @@ fun GlassSheetOverlay(
     // 不摆在组合期：换面板清零、量到新高度都不该让整张面板跟着重组一次。
     val cardHeightPx = remember { mutableFloatStateOf(0f) }
     val fallbackSlidePx = with(LocalDensity.current) { SHEET_SLIDE.toPx() }
+    // 手指下拉的位移（px）。和 progress 分开存：progress 只管入场 / 退场，拖拽直接改这个值；
+    // 松手回弹、退场收尾各自 animate 回 0。
+    val dragOffset = remember { mutableFloatStateOf(0f) }
+    val dragScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dragController = remember(host, dragScope, density) {
+        SheetDragController(
+            dragOffset = dragOffset,
+            heightPx = {
+                if (cardHeightPx.floatValue > 0f) cardHeightPx.floatValue else fallbackSlidePx
+            },
+            scope = dragScope,
+            minDismissPx = with(density) { SHEET_DRAG_MIN_DISMISS.toPx() },
+            flingVelocityPx = with(density) { SHEET_DRAG_FLING_VELOCITY.toPx() },
+            // 退场动画期间卡片还在画（retained 快照），但不再接受新的拖拽。
+            isActive = { host.sheet != null },
+            onDismiss = { host.dismiss() },
+        )
+    }
 
     // 点下去的这一帧就画 `sheet` 自己，不再等「先把 retained 写上、下一帧再组合内容」：
     // 早先靠 `withFrameNanos {}` 空掉的那一帧，是拿「用户点下去没反应」换来的；
@@ -144,11 +249,30 @@ fun GlassSheetOverlay(
             //（当前这轮组合是在 `sheet != null` 分支短路掉 retained 的，没订阅它）。
             retained = sheet
             cardHeightPx.floatValue = 0f
+            dragOffset.floatValue = 0f
             // 每次打开都从头播：上一张还没退完就点下一张时，不能从半空接上。
             progress.snapTo(0f)
             progress.animateTo(1f, tween(SHEET_ENTER_MS, easing = FastOutSlowInEasing))
         } else if (retained != null) {
-            progress.animateTo(0f, tween(SHEET_EXIT_MS, easing = FastOutSlowInEasing))
+            // 退场时 dragOffset 与 progress 同时往终点走：卡片从松手 / 手指离开的位置
+            // 一路滑到屏幕下沿之外，不会先跳回原位再退出（全程单调向下）。
+            val dragStart = dragOffset.floatValue
+            coroutineScope {
+                launch {
+                    progress.animateTo(0f, tween(SHEET_EXIT_MS, easing = FastOutSlowInEasing))
+                }
+                if (dragStart > 0f) {
+                    launch {
+                        animate(
+                            initialValue = dragStart,
+                            targetValue = 0f,
+                            animationSpec = tween(SHEET_EXIT_MS, easing = FastOutSlowInEasing),
+                        ) { value, _ ->
+                            dragOffset.floatValue = value
+                        }
+                    }
+                }
+            }
             retained = null
         }
     }
@@ -170,13 +294,24 @@ fun GlassSheetOverlay(
                 // 遮罩浓度直接在绘制期写进颜色，不用 `graphicsLayer { alpha }`：
                 // 那会给整屏建一张离屏层并每帧清一次，只为让一层纯色变淡，白白占一次全屏带宽。
                 .drawBehind {
-                    drawRect(SheetScrim.copy(alpha = SheetScrim.alpha * progress.value))
+                    // 下拉时遮罩跟着变淡：拖到整块面板高度就完全透明，与按钮拖出一致。
+                    val height = if (cardHeightPx.floatValue > 0f) {
+                        cardHeightPx.floatValue
+                    } else {
+                        fallbackSlidePx
+                    }
+                    val draggedFraction = (dragOffset.floatValue / height).coerceIn(0f, 1f)
+                    val visible = (progress.value - draggedFraction).coerceIn(0f, 1f)
+                    drawRect(SheetScrim.copy(alpha = SheetScrim.alpha * visible))
                 }
                 // 点遮罩关闭：和无障碍返回键同一条路，都只关面板、不动导航栈。
                 .clickable(interactionSource = null, indication = null) { host.dismiss() },
         )
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            CompositionLocalProvider(LocalSheetBackdrop provides backdrop) {
+            CompositionLocalProvider(
+                LocalSheetBackdrop provides backdrop,
+                LocalSheetDrag provides dragController,
+            ) {
                 Box(
                     Modifier
                         .onSizeChanged { cardHeightPx.floatValue = it.height.toFloat() }
@@ -187,7 +322,8 @@ fun GlassSheetOverlay(
                             } else {
                                 fallbackSlidePx
                             }
-                            translationY = (1f - progress.value) * slidePx
+                            // 入场按 progress 滑入；下拉关闭再叠加手指位移（松手后由动画收回 / 完成退场）。
+                            translationY = (1f - progress.value) * slidePx + dragOffset.floatValue
                         }
                         // 卡片自己吃掉点击：否则点在面板空白处会穿透到遮罩上，面板当场关掉。
                         .clickable(interactionSource = null, indication = null) {},
@@ -206,11 +342,21 @@ fun GlassSheetOverlay(
  * 「选择要导入的学期」（`scraper/TermSyncSheet`）。脱离宿主拿不到 `LocalSheetBackdrop`，
  * 这里退化成 `emptyBackdrop`：**保留库自带的高光、投影和表面填色，只是不折射内容**。
  *
- * 圆角、左右留缝、离底距离与 [GlassSheet] 完全同源，所以两种调用画出来是同一块板。
+ * 两种形态（[connectedToBottom] 切换）：
+ * - 悬浮卡（默认）：四周留缝、离底 8dp——「贴上来的板」，选择面板用这一档；
+ * - 贴底 sheet（[connectedToBottom]）：左右与底边零留缝、只圆上角、顶部带抓柄——
+ *   内容「连接屏幕底部」的详情 / 大面板用这一档（iOS `sheets.md › Mobile`：
+ *   grabber 属于贴底可拖的面板）。
+ *
+ * 圆角、留缝与 [GlassSheet] 完全同源，两种调用画出来是同一块板。
+ *
+ * @param connectedToBottom true = 贴底 sheet：零留缝、只圆上角、自带抓柄。
+ *   抓柄区（含标题 / 说明等非滚动头部，见 [GlassSheet]）接 [LocalSheetDrag] 下拉关闭。
  */
 @Composable
 fun GlassSheetCard(
     modifier: Modifier = Modifier,
+    connectedToBottom: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // 宿主里取真实采样源；脱离宿主（导课页 / 预览）时用空采样，玻璃只剩高光与阴影。
@@ -218,7 +364,12 @@ fun GlassSheetCard(
     val fallbackBackdrop = remember { emptyBackdrop() }
     val backdrop = sheetBackdrop ?: fallbackBackdrop
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val shape = RoundedCornerShape(SHEET_CORNER)
+    // 贴底 sheet 只圆上角：底部连接屏幕，下缘没有「缝」也没有圆角。
+    val shape = if (connectedToBottom) {
+        RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER)
+    } else {
+        RoundedCornerShape(SHEET_CORNER)
+    }
     // 表面色必须在**绘制阶段**读：`onDrawSurface` 只在重绘时被调用，重组不会让绘制节点
     // 失效（同 GlassDock 的坑）。闭包捕获常量的话，面板开着时切深浅会停在旧色上。
     //
@@ -230,13 +381,16 @@ fun GlassSheetCard(
         if (sheetBackdrop == null) GlassSheetFadeFill else GlassSheetFill,
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            // 左右各留一条缝、底边也浮起来：玻璃卡片是一块「贴上来的板」，
-            // 贴死三边就成了一堵墙，也看不出它有厚度。
-            .padding(horizontal = SHEET_SIDE_GAP)
-            .padding(bottom = navBar + SHEET_BOTTOM_GAP)
+            // 悬浮卡：左右各留一条缝、底边也浮起来；贴底 sheet 零留缝、直接连到屏幕底。
+            .then(
+                if (connectedToBottom) Modifier
+                else Modifier
+                    .padding(horizontal = SHEET_SIDE_GAP)
+                    .padding(bottom = navBar + SHEET_BOTTOM_GAP),
+            )
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { shape },
@@ -246,13 +400,78 @@ fun GlassSheetCard(
                     blur(SHEET_BLUR.toPx())
                 },
                 onDrawSurface = { drawRect(surface.value) },
-            )
-            .padding(horizontal = 20.dp)
-            .padding(top = 22.dp, bottom = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        content = content,
-    )
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .then(
+                    if (connectedToBottom) Modifier.padding(bottom = navBar + SHEET_CONNECTED_BOTTOM)
+                    else Modifier.padding(top = 22.dp, bottom = 20.dp),
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content,
+        )
+        // 悬浮卡不画抓柄（iOS 的 grabber 只属于贴底多档位的面板）；
+        // 贴底 sheet 自带抓柄，抓柄区同时是下拉关闭的手势区。
+        if (connectedToBottom) {
+            SheetGrabber()
+        }
+    }
 }
+
+/**
+ * 贴底 sheet 顶部的抓柄：36×5dp 胶囊，水平居中，距顶 [SHEET_GRABBER_TOP]。
+ *
+ * 命中区 96×44dp（大于 HIG 移动端 44pt 的最小命中），比胶囊本身大一圈——
+ * 这是面板上第一颗被摸到的控件，手感优先。整块命中区都接 [LocalSheetDrag]
+ * 下拉关闭；无宿主（预览 / 脱离宿主的卡片）时取到 null，只画不接手势。
+ *
+ * 读屏语义：一个「关闭」的 Button（和系统返回、点遮罩同一条 [GlassSheetHost.dismiss]），
+ * 不再让 VoiceOver / TalkBack 用户对着一条 5dp 的胶囊猜。
+ */
+@Composable
+private fun SheetGrabber() {
+    val drag = LocalSheetDrag.current
+    val currentDrag = rememberUpdatedState(drag)
+    val dragState = rememberDraggableState { delta -> currentDrag.value?.dragBy(delta) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(SheetGrabberHit)
+            .then(
+                if (drag != null) {
+                    Modifier.draggable(
+                        state = dragState,
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocity -> currentDrag.value?.settle(velocity) },
+                    )
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = SHEET_GRABBER_TOP)
+                .size(width = SheetGrabberW, height = SheetGrabberH)
+                .clip(RoundedCornerShape(SheetGrabberH / 2))
+                .background(SheetGrabberInk),
+        )
+    }
+}
+
+/** 抓柄胶囊：36×5dp，距顶 8dp；命中区拉到 96×44dp。 */
+private val SheetGrabberW = 36.dp
+private val SheetGrabberH = 5.dp
+private val SHEET_GRABBER_TOP = 8.dp
+private val SheetGrabberHit = 44.dp
+
+/** 抓柄颜色：半透明墨色——玻璃上不画实色块，跟随深浅色自动翻转。 */
+private val SheetGrabberInk
+    @Composable get() = TextPrimary.copy(alpha = 0.35f)
 
 /**
  * 面板本体：标题 + 内容（滚轮 / 说明）+ 可选的文字按钮（取消 / 确定）。
@@ -260,6 +479,8 @@ fun GlassSheetCard(
  * 所有选择面板共用这一层壳，各自只往 [content] 里放滚轮——
  * 「取消 / 确定」的位置、字号、离底边的高度因此全 App 一致。
  * 按钮不再铺第二层玻璃：苹果要求避免 glass on glass，嵌套控件用 vibrant 标签表现形状。
+ *
+ * 悬浮卡（默认）形态；要贴底 sheet（零留缝 + 抓柄）传 [connectedToBottom] = true。
  */
 @Composable
 fun GlassSheet(
@@ -280,31 +501,55 @@ fun GlassSheet(
     // 确认键是销毁性动作（删除）时给红字：仍是同一枚文字按钮，
     // 只把字色换成 error，不另起一套「红色实心按钮」把面板的质感打断。
     confirmDestructive: Boolean = false,
+    // 贴底 sheet 形态：零留缝、只圆上角、自带抓柄（课程详情用这一档）。
+    connectedToBottom: Boolean = false,
     onConfirm: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    GlassSheetCard(modifier) {
-        Text(
-            text = title,
-            // 与居中弹窗同一档标题（[DialogType]）：原来这里用 titleLarge 22sp，
-            // 同一个确认动作在屏幕中间和贴在底部字不一样大。
-            style = DialogType.Title,
-            fontWeight = FontWeight.SemiBold,
-            color = InteractionInk,
-            // 删除确认的标题是一整句（「删除「第1学期」？」），窄屏会折两行；
-            // 不给居中时短行靠左，和上面的说明、下面的按钮不在一条中轴上。
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (note != null) {
-            Spacer(Modifier.height(AppSpacing.Sm))
+    GlassSheetCard(modifier, connectedToBottom) {
+        val drag = LocalSheetDrag.current
+        val currentDrag = rememberUpdatedState(drag)
+        val headerDragState = rememberDraggableState { delta -> currentDrag.value?.dragBy(delta) }
+        val headerDragModifier = if (drag != null) {
+            Modifier.draggable(
+                state = headerDragState,
+                orientation = Orientation.Vertical,
+                onDragStopped = { velocity -> currentDrag.value?.settle(velocity) },
+            )
+        } else {
+            Modifier
+        }
+        // 标题 + 说明区（非滚动头部）接住下拉关闭；内容区里的滚轮 / 网格 / 列表不接。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(headerDragModifier),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                text = note,
-                style = DialogType.Note,
-                color = TextSecondary,
+                text = title,
+                // 与居中弹窗同一档标题（[DialogType]）：原来这里用 titleLarge 22sp，
+                // 同一个确认动作在屏幕中间和贴在底部字不一样大。
+                style = DialogType.Title,
+                fontWeight = FontWeight.SemiBold,
+                color = InteractionInk,
+                // 删除确认的标题是一整句（「删除「第1学期」？」），窄屏会折两行；
+                // 不给居中时短行靠左，和上面的说明、下面的按钮不在一条中轴上。
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (note != null) {
+                Spacer(Modifier.height(AppSpacing.Sm))
+                Text(
+                    text = note,
+                    style = DialogType.Note,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (note != null) {
             Spacer(Modifier.height(AppSpacing.Md))
         } else {
             Spacer(Modifier.height(AppSpacing.Lg))
@@ -349,6 +594,9 @@ fun GlassSheet(
 private val SHEET_CORNER = 32.dp
 private val SHEET_SIDE_GAP = 8.dp
 private val SHEET_BOTTOM_GAP = 8.dp
+
+/** 贴底 sheet 的内容离屏幕底边（含手势条）再留 16dp：内容不压到屏幕最下沿。 */
+private val SHEET_CONNECTED_BOTTOM = 16.dp
 private val SHEET_BLUR = 16.dp
 
 private const val SHEET_ENTER_MS = 260
@@ -356,3 +604,11 @@ private const val SHEET_EXIT_MS = 180
 
 /** 首帧还没量到实测高度时的兜底位移（量到后立刻按实测高度算）。 */
 private val SHEET_SLIDE = 520.dp
+
+/** 松手即关：下拉超过面板高度 30%，且不少于 56dp；或向下快甩 ≥800dp/s。 */
+private const val SHEET_DRAG_DISMISS_FRACTION = 0.30f
+private val SHEET_DRAG_MIN_DISMISS = 56.dp
+private val SHEET_DRAG_FLING_VELOCITY = 800.dp
+
+/** 未过阈值松手 / 取消拖拽时回弹到原位的时长（走 [MotionScale.of]）。 */
+private const val SHEET_SETTLE_MS = 220
