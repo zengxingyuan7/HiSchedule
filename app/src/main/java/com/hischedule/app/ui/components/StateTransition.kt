@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.MotionScale
 
 /** 内容进场时从下方浮起的距离（很小，只为让替换不是「啪」地一下）。 */
 private val StateEnterShift = 8.dp
@@ -53,9 +54,9 @@ fun <T> StateTransition(
         transitionSpec = {
             (
                 fadeIn(
-                    animationSpec = tween(AppMotion.Fade, easing = FastOutSlowInEasing),
+                    animationSpec = tween(MotionScale.of(AppMotion.Fade), easing = FastOutSlowInEasing),
                 ) + slideInVertically(
-                    animationSpec = tween(AppMotion.Fade, easing = FastOutSlowInEasing),
+                    animationSpec = tween(MotionScale.of(AppMotion.Fade), easing = FastOutSlowInEasing),
                 ) { enterShiftPx }
             ) togetherWith (
                 fadeOut(
@@ -66,7 +67,7 @@ fun <T> StateTransition(
             ) using SizeTransform(
                 clip = false,
                 sizeAnimationSpec = { _, _ ->
-                    tween(AppMotion.Expand, easing = FastOutSlowInEasing)
+                    tween(MotionScale.of(AppMotion.Expand), easing = FastOutSlowInEasing)
                 },
             )
         },

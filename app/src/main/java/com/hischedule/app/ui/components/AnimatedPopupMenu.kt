@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,18 +41,28 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -61,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.MenuHighlight
 import com.hischedule.app.ui.theme.MenuOverlayFill
@@ -85,6 +97,9 @@ import kotlin.math.roundToInt
  *
  * @param iconTint 图标颜色，默认 null 走 [TextSecondary]（与其余菜单一致）。
  *        需要图标与正文同色时（如我的页「登出」要图标加黑）传 `TextPrimary`，别改公共默认值。
+ * @param enabled false = 当前上下文里这项动作没有作用对象（如无课表时的「立即刷新」）。
+ *        按 HIG menus.md「Show people when a menu item is unavailable」保留在菜单里、
+ *        文字与图标降一档、点按无效；不把整项拿掉，否则菜单项数量随状态跳动。
  */
 data class PopupMenuItem(
     val label: String,
@@ -92,6 +107,7 @@ data class PopupMenuItem(
     val checked: Boolean = false,
     val showCheck: Boolean = false,
     val iconTint: Color? = null,
+    val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
 
@@ -123,8 +139,10 @@ private val POPUP_SHADOW_SPACE = 32.dp
  *   略宽一点，像被轻轻捏了一下再松手——仓库里 scaleX/scaleY 各配一套弹簧
  *   （0.6 / 0.7）就是这个手法，只是幅度更小。
  */
-private val GROW_X_SPEC = spring<Float>(dampingRatio = 0.66f, stiffness = 520f)
-private val GROW_Y_SPEC = spring<Float>(dampingRatio = 0.74f, stiffness = 520f)
+// 改成函数而非 val：移除动画时系统缩放为 0，弹簧要当场变 snap()。
+// val 在类加载时求值一次，读不到运行期的 MotionScale；函数每次取 spec 都能拿到当前值。
+private fun growXSpec() = MotionScale.springOrSnap<Float>(dampingRatio = 0.66f, stiffness = 520f)
+private fun growYSpec() = MotionScale.springOrSnap<Float>(dampingRatio = 0.74f, stiffness = 520f)
 
 /**
  * 淡入淡出单独走 tween：alpha 过冲没有意义，而且缩放弹簧落定要 0.35s，
@@ -190,7 +208,7 @@ val LocalPopupMenuHost = compositionLocalOf<PopupMenuHost?> { null }
  * 既能看出玻璃浮在课表上，又不至于花到看不清字。**别调到 0.6 以下**（会回到发花那档）。
  *
  * - 动画：从锚点右上角（向上展开时右下角）缩放 0→1 + 淡入，退出反向收拢。
- *   缩放走仓库那一档低刚度弹簧（见 GROW_X_SPEC），落定前会过冲几个百分点，
+ *   缩放走仓库那一档低刚度弹簧（见 growXSpec），落定前会过冲几个百分点，
  *   横竖阻尼略有差异，于是落定时「弹」一下而不是硬停。
  *   阴影固定为展开态的浓度，靠这一层的缩放跟着放大——「展开时阴影变深」由缩放完成，
  *   不逐帧插值（逐帧插值会让 ShadowNode 每帧用 BlurMaskFilter 重录阴影，实测掉帧）。
@@ -329,12 +347,12 @@ private fun PopupMenuPanel(
     var pendingAction by remember { mutableStateOf<() -> Unit>({}) }
     val growX by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = GROW_X_SPEC,
+        animationSpec = growXSpec(),
         label = "popupMenuGrowX",
     )
     val growY by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = GROW_Y_SPEC,
+        animationSpec = growYSpec(),
         label = "popupMenuGrowY",
     )
     val fade by animateFloatAsState(
@@ -371,7 +389,14 @@ private fun PopupMenuPanel(
             shown = false
         }
     }
-    LaunchedEffect(Unit) { shown = true }
+    // 菜单出现补一记轻触感（HIG §1，2026-12-21）。放在组件内部，课表「+」/
+    // 我的「更多」/ 关于渠道 / 学期选择四处调用方一次覆盖；只认挂载这一次，
+    // 收起动画或拖动不重复触发。
+    val menuHaptic = LocalHapticFeedback.current
+    LaunchedEffect(Unit) {
+        shown = true
+        menuHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
     // 等退出动画真正收敛到 0 再通知调用点移除菜单、执行点击动作（切界面等）。
     // 用 X 轴判收敛：它阻尼更低、先穿过 0；此时面板已缩到 1% 以下，肉眼不可见。
     LaunchedEffect(closing) {
@@ -528,6 +553,13 @@ private fun PopupMenuList(
     val rowHeightPx = with(LocalDensity.current) { rowHeight.roundToPx() }
     val menuWidthPx = with(LocalDensity.current) { width.roundToPx() }
     val topPaddingPx = with(LocalDensity.current) { 6.dp.roundToPx() }
+    // 读屏：菜单展开后把焦点送进第一个可用项，否则 TalkBack 从触发按钮右滑会先遍历页面其余节点，
+    // 也不会一进来就停在一项「不可用」上（无课表时首项「切换学期」就是禁用的）。
+    val firstEnabledIndex = items.indexOfFirst { it.enabled }
+    val firstRowFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstRowFocusRequester.requestFocus() }
+    }
     // 胶囊的显隐仓库没有对应物（dock 的滑块一直可见），这一条留给我们自己：
     // 只是个透明度过渡，不参与弹性。
     val pillAlpha by animateFloatAsState(
@@ -543,7 +575,8 @@ private fun PopupMenuList(
         val y = position.y
         if (x < 0f || x > menuWidthPx || y < 0f) return -1
         val i = (y / rowHeightPx).toInt()
-        return i.takeIf { it in items.indices } ?: -1
+        // 禁用项不命中：按下不出高亮胶囊、松手不执行动作（HIG menus.md：不响应交互）。
+        return i.takeIf { it in items.indices && items[it].enabled } ?: -1
     }
 
     Box(Modifier.width(width)) {
@@ -618,8 +651,17 @@ private fun PopupMenuList(
                     )
                 },
         ) {
-            items.forEach { item ->
-                PopupMenuRow(item, rowHeight)
+            items.forEachIndexed { index, item ->
+                PopupMenuRow(
+                    item = item,
+                    rowHeight = rowHeight,
+                    onActivate = { requestClose(item.onClick) },
+                    modifier = if (index == firstEnabledIndex) {
+                        Modifier.focusRequester(firstRowFocusRequester).focusable()
+                    } else {
+                        Modifier
+                    },
+                )
             }
         }
     }
@@ -627,11 +669,36 @@ private fun PopupMenuList(
 
 /** 单行菜单项：只排内容，高亮由列表底层的弹簧胶囊负责；点击由容器统一处理。 */
 @Composable
-private fun PopupMenuRow(item: PopupMenuItem, rowHeight: Dp) {
+private fun PopupMenuRow(
+    item: PopupMenuItem,
+    rowHeight: Dp,
+    onActivate: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // 不可用项压到二级灰（HIG labels.md：tertiary label 专用于描述不可用项），
+    // 与正常项的 TextPrimary 拉开一档，手指按下也不会亮胶囊（indexAt 已过滤）。
+    val ink = if (item.enabled) TextPrimary else TextSecondary
     Row(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = rowHeight)
             .fillMaxWidth()
+            // 只补读屏动作：行本身仍不加 clickable，手指按下 / 拖动与高亮胶囊全由容器手势统一处理。
+            // TalkBack 双击时直接执行这个语义 onClick（走 requestClose，和松手命中同一收尾）。
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                if (item.enabled) {
+                    onClick(label = "选择") {
+                        onActivate()
+                        true
+                    }
+                } else {
+                    // 读屏读出「不可用」，而不是给一个点了没反应的按钮。
+                    disabled()
+                }
+                if (item.showCheck) {
+                    stateDescription = if (item.checked) "已选中" else "未选中"
+                }
+            }
             .padding(horizontal = 8.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -641,14 +708,14 @@ private fun PopupMenuRow(item: PopupMenuItem, rowHeight: Dp) {
                 item.icon,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
-                tint = item.iconTint ?: TextSecondary,
+                tint = if (item.enabled) item.iconTint ?: TextSecondary else ink,
             )
             Spacer(Modifier.width(12.dp))
         }
         Text(
             item.label,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextPrimary,
+            color = ink,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

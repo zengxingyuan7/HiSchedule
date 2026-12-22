@@ -51,6 +51,7 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTabular
@@ -349,12 +350,12 @@ private fun DayRow(
                 val selected = day == dayOfWeek
                 val fill by animateColorAsState(
                     targetValue = if (selected) Accent else Color.Transparent,
-                    animationSpec = tween(AppMotion.Fade),
+                    animationSpec = tween(MotionScale.of(AppMotion.Fade)),
                     label = "dayFill",
                 )
                 val ink by animateColorAsState(
                     targetValue = if (selected) OnAccent else TextSecondary,
-                    animationSpec = tween(AppMotion.Fade),
+                    animationSpec = tween(MotionScale.of(AppMotion.Fade)),
                     label = "dayInk",
                 )
                 Box(
@@ -424,12 +425,12 @@ private fun SectionRail(
                     val selected = block.first in selectedBlocks
                     val fill by animateColorAsState(
                         targetValue = if (selected) Accent else Color.Transparent,
-                        animationSpec = tween(AppMotion.Fade),
+                        animationSpec = tween(MotionScale.of(AppMotion.Fade)),
                         label = "sectionFill",
                     )
                     val ink by animateColorAsState(
                         targetValue = if (selected) OnAccent else TextSecondary,
-                        animationSpec = tween(AppMotion.Fade),
+                        animationSpec = tween(MotionScale.of(AppMotion.Fade)),
                         label = "sectionInk",
                     )
                     // 取消选中后、颜色淡出期间仍按圆角胶囊保持外轮廓，不先收成直角：
@@ -441,7 +442,7 @@ private fun SectionRail(
                     val roundStart = visible && !leftJoined
                     val roundEnd = visible && !rightJoined
                     val corner = AppRadius.Chip
-                    val cornerSpec = tween<Dp>(AppMotion.Fade)
+                    val cornerSpec = tween<Dp>(MotionScale.of(AppMotion.Fade))
                     val topStart by animateDpAsState(
                         targetValue = if (roundStart) corner else 0.dp,
                         animationSpec = cornerSpec,
@@ -574,7 +575,7 @@ private fun CampusRail(
             } else {
                 (segmentWidth - CampusUnderlineWidth) / 2f
             },
-            animationSpec = tween(AppMotion.Expand, easing = FastOutSlowInEasing),
+            animationSpec = tween(MotionScale.of(AppMotion.Expand), easing = FastOutSlowInEasing),
             label = "campusUnderline",
         )
 

@@ -80,6 +80,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.splitTermKey
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTabular
@@ -281,7 +282,7 @@ fun GradeScreen(
                                                 // 换图标是一帧闪过去，跟下面 220ms 的展开动画对不上。
                                                 val turn by animateFloatAsState(
                                                     targetValue = if (expanded) 180f else 0f,
-                                                    animationSpec = tween(AppMotion.Expand),
+                                                    animationSpec = tween(MotionScale.of(AppMotion.Expand)),
                                                     label = "subScoreChevronTurn",
                                                 )
                                                 Icon(

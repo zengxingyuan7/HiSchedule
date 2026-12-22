@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
@@ -205,7 +206,7 @@ private fun RailTrack(
             barW.snapTo(width)
             positioned.value = true
         } else {
-            val spec = tween<Float>(AppMotion.Expand, easing = FastOutSlowInEasing)
+            val spec = tween<Float>(MotionScale.of(AppMotion.Expand), easing = FastOutSlowInEasing)
             coroutineScope {
                 launch { barX.animateTo(targetValue = target, animationSpec = spec) }
                 launch { barW.animateTo(targetValue = width, animationSpec = spec) }

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.Accent
@@ -426,12 +427,12 @@ fun WeekPresetTabs(
         val barAlpha = remember { Animatable(0f) }
         LaunchedEffect(activeIndex, segPx, barPx) {
             if (activeIndex == null) {
-                barAlpha.animateTo(0f, tween(AppMotion.Fade))
+                barAlpha.animateTo(0f, tween(MotionScale.of(AppMotion.Fade)))
             } else {
-                launch { barAlpha.animateTo(1f, tween(AppMotion.Fade)) }
+                launch { barAlpha.animateTo(1f, tween(MotionScale.of(AppMotion.Fade))) }
                 barX.animateTo(
                     targetValue = segPx * activeIndex + (segPx - barPx) / 2f,
-                    animationSpec = tween(AppMotion.Expand, easing = FastOutSlowInEasing),
+                    animationSpec = tween(MotionScale.of(AppMotion.Expand), easing = FastOutSlowInEasing),
                 )
             }
         }

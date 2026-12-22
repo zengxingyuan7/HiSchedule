@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.design.AppMotion
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.theme.Accent
@@ -63,7 +64,7 @@ fun PagerDots(
             val selected = index == selectedPage
             val width by animateDpAsState(
                 targetValue = if (selected) ActiveDotWidth else DotSize,
-                animationSpec = tween(AppMotion.Fade),
+                animationSpec = tween(MotionScale.of(AppMotion.Fade)),
                 label = "pagerDotWidth",
             )
             Box(

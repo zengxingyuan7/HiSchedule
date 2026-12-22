@@ -46,6 +46,7 @@ import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.LocalWelcomeColors
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -109,7 +110,7 @@ fun WelcomeScreen(
         WelcomeIntroState.played = true
         reveal.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = WelcomeRevealMs, easing = LinearEasing),
+            animationSpec = tween(durationMillis = MotionScale.of(WelcomeRevealMs), easing = LinearEasing),
         )
     }
 
@@ -133,7 +134,7 @@ fun WelcomeScreen(
             exitScope.launch {
                 exit.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = WelcomeExitMs, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = MotionScale.of(WelcomeExitMs), easing = FastOutSlowInEasing),
                 )
                 when (target) {
                     WelcomeExitTarget.Login -> onLogin()
@@ -278,7 +279,7 @@ private fun WelcomeSkipButton(onClick: () -> Unit) {
     val pressed by interaction.collectIsPressedAsState()
     val alpha by animateFloatAsState(
         targetValue = if (pressed) 0.55f else 1f,
-        animationSpec = tween(AppMotion.Press),
+        animationSpec = tween(MotionScale.of(AppMotion.Press)),
         label = "welcomeSkipPress",
     )
     Box(

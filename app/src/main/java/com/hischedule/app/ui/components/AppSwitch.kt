@@ -20,13 +20,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AccentPressed
 import com.hischedule.app.ui.theme.InteractionFill
@@ -63,10 +66,13 @@ fun AppSwitch(
     val pressed by interactionSource.collectIsPressedAsState()
     val enabled = onCheckedChange != null
     val dark = LocalDarkTheme.current
+    // 开关翻转补一记轻触感，对齐 iOS 开关手感（HIG §1，2026-12-21）。
+    val haptic = LocalHapticFeedback.current
 
     val progress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
+        // 移除动画时拇指直接跳终态，不播弹簧（HIG §3，2026-12-21）。
+        animationSpec = MotionScale.springOrSnap(dampingRatio = 0.75f, stiffness = 500f),
         label = "appSwitchProgress",
     )
 
@@ -115,7 +121,10 @@ fun AppSwitch(
                 role = Role.Switch,
                 interactionSource = interactionSource,
                 indication = null,
-                onValueChange = onCheckedChange ?: {},
+                onValueChange = { value ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange?.invoke(value)
+                },
             ),
     ) {
         Box(
