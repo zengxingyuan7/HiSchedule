@@ -1,5 +1,7 @@
 package com.hischedule.app.ui.today
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,7 +69,6 @@ import com.hischedule.app.ui.components.AgendaCard
 import com.hischedule.app.ui.components.AgendaStatusCell
 import com.hischedule.app.ui.components.AgendaDivider
 import com.hischedule.app.ui.components.AgendaRow
-import com.hischedule.app.ui.components.agendaStatusCellHeight
 import com.hischedule.app.ui.components.FadeAwayTitle
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.pressHighlight
@@ -77,6 +78,7 @@ import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.InlineEntry
 import com.hischedule.app.ui.design.InlineEntryRow
 import com.hischedule.app.ui.theme.Accent
@@ -251,6 +253,21 @@ fun TodayScreen(
                 }
                 val hasFocus = focusExam != null || focusSlot != null
 
+                // M2（2026-12-22）：空态卡不再借状态格 170dp 做下限，按内容自然收紧；「有课 ↔ 没课」
+                // 切换时的「不跳」改由这层常驻父容器的高度弹簧补间承担。有课分支与空态分支的
+                // AgendaCard 是两个不同调用点，动画必须挂在跨分支一直存在的节点上才生效。
+                // 用 Column 而不是 Box：每个分支都是「卡 + 卡下小注」的纵向兄弟，Box 会叠在一起。
+                // 只补间高度、内容即时切换（Q2=1）；Reduce Motion 下 springOrSnap 直接跳终态。
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(
+                            animationSpec = MotionScale.springOrSnap(
+                                dampingRatio = 0.9f,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ),
+                ) {
                 if (hasFocus || rows.isNotEmpty()) {
                     AgendaCard(
                         modifier = Modifier
@@ -346,6 +363,9 @@ fun TodayScreen(
                             EmptyDayBody(
                                 text = if (slots.isNotEmpty()) "今天的课都上完啦" else "今天没有课",
                                 icon = if (slots.isNotEmpty()) AppIcons.CalendarCheck else AppIcons.CalendarDays,
+                                // Q4：往后 14 天都没有课时，空态主句下补一句「接下来两周没有课」，
+                                // 回答「下次什么时候来」在算不出来时的真空。
+                                subtitle = if (nextCourse == null) "接下来两周没有课" else null,
                             )
                             if (nextCourse != null) {
                                 AgendaDivider()
@@ -359,6 +379,7 @@ fun TodayScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -736,20 +757,26 @@ private data class EmptyNextStep(
 )
 
 /**
- * 「今天没有课 / 今天的课都上完啦」那张安静区：线稿 + 一句墨色字，居中。
+ * 「今天没有课 / 今天的课都上完啦」那张安静区：线稿 + 一句墨色字（+ 可选副句），居中。
  *
- * 高度以状态格为下限（[agendaStatusCellHeight]），有课 ↔ 没课切换时不跳；用 `heightIn`
- * 而不是 `height`：2.0 字号下文字会长高，写死高度会裁字（H4 只加动作不调空转，M2 另收）。
+ * M2（2026-12-22，用户拍板 Q1=1）：不再借状态格的 170dp 做下限，按内容自然收紧（1.0 字号
+ * 92dp / 带副句约 113dp）；「有课 ↔ 没课」切换的不跳改由外层常驻 Column 的
+ * `animateContentSize` 弹簧补间承担。自然高度也让 2.0 字号不再出现「270dp 高盒装一行字」。
  * 「下次」不写在这里，交给卡内下面那一条 `AgendaRow`——同一张卡里，一行事一行读；
- * 因此这一格也不加动作按钮：空态本身已有下一步。
+ * 因此这一格也不加动作按钮：空态本身已有下一步。副句只在往后两周都没有「下次」课时出现。
  */
 @Composable
-private fun EmptyDayBody(text: String, icon: ImageVector) {
+private fun EmptyDayBody(text: String, icon: ImageVector, subtitle: String? = null) {
     Box(
-        modifier = Modifier.fillMaxWidth().heightIn(min = agendaStatusCellHeight()),
+        modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        EmptyStateHint(icon = icon, text = text, modifier = Modifier.padding(AppSpacing.Xl))
+        EmptyStateHint(
+            icon = icon,
+            text = text,
+            subtitle = subtitle,
+            modifier = Modifier.padding(AppSpacing.Xl),
+        )
     }
 }
 
@@ -780,9 +807,8 @@ private fun NoScheduleCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // 加了动作行后 1.0 字号就可能超过状态格高度，写死 height 会裁字；
-                // heightIn 保住原先的等高校果，又给大字号留生长空间（M2 的空转另收）。
-                .heightIn(min = agendaStatusCellHeight())
+                // M2（2026-12-22，Q3=1）：去掉 170dp 下限，与 EmptyDayBody 统一自然高度
+                // （1.0 字号下内容 161dp，与原先只差 9dp）；大字号 / 副句换行照旧自然长高。
                 .padding(AppSpacing.Lg),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,

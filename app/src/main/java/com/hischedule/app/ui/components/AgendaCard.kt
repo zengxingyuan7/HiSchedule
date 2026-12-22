@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.components.settings.SettingsDivider
@@ -98,7 +97,8 @@ fun AgendaDivider(modifier: Modifier = Modifier) {
  * - **有课**：`进行中` / `下一节` + `10:15` + `– 11:50`（大数字=开始，单位=结束），带 3dp 进度；
  * - **还没开学**：`12` + `天后开学`，没有进度；
  * - **学期已结束**：`20` + `周`，没有进度。
- * 三张卡因此等高（[agendaStatusCellHeight]），「有课 ↔ 没课 ↔ 假期」切换时页面不跳。
+ * 三张卡由同一套固定槽位保证等高，「有课 ↔ 没课 ↔ 假期」切换时状态格这一块不跳
+ * （2026-12-22 M2 起，今日页空态卡改为自然高度 + 共享父容器弹簧补间，不再读外部高度函数）。
  *
  * 层次只用墨色与字号：圆点 + 状态字用 [accent] 上色（课程 `tone.ink` / 考试 `WarningInk` /
  * 假期传 `TextSecondary` 保持中性）；大数字 [value] 墨色，单位 [unit] 17sp 次级灰同基线；
@@ -257,26 +257,6 @@ fun AgendaStatusCell(
             }
         }
     }
-}
-
-/**
- * [AgendaStatusCell] 的固定高度（默认字号 170dp）。
- *
- * 会随状态伸缩的槽位都已固定：标题单行、meta 槽位常驻、进度槽位常驻；槽位行高写死为 sp，
- * 这里按当前 fontScale 换算求和，系统放大字号时整格一起变高。今日页空态卡也读它，
- * 保证「有课 ↔ 今天没课」切换时两张卡等大。
- */
-@Composable
-fun agendaStatusCellHeight(): Dp {
-    val density = LocalDensity.current
-    // 状态行改成 heightIn(min = StatusRowHeight) 后会随文字长高：大字号下实际高度由
-    // 状态字的 lineHeight 撑开，取两者的较大值与 Cell 保持等高（否则空态卡矮一截）。
-    val statusRow = maxOf(StatusRowHeight, with(density) { StatusLineHeight.toDp() })
-    val time = with(density) { MetricLineHeight.toDp() }
-    val title = with(density) { StatusTitleLineHeight.toDp() }
-    val meta = with(density) { StatusMetaLineHeight.toDp() }
-    return AppSpacing.Lg * 2 + statusRow + StatusTimeTopGap + time + StatusTitleTopGap +
-        title + StatusMetaTopGap + meta + StatusProgressTopGap + StatusProgressHeight
 }
 
 // ── 状态格尺寸（只属于这一格，不要扩散到条目行） ──
