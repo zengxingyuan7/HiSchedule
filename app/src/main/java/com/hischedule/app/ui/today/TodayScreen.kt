@@ -1,6 +1,5 @@
 package com.hischedule.app.ui.today
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,7 +47,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hischedule.app.R
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.ExamPhase
@@ -55,6 +54,7 @@ import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.WeekExpression
 import com.hischedule.app.domain.countdown
+import com.hischedule.app.domain.displayName
 import com.hischedule.app.domain.currentTeachingWeek
 import com.hischedule.app.domain.shortExamType
 import com.hischedule.app.domain.semesterWeekOneMonday
@@ -68,7 +68,6 @@ import com.hischedule.app.ui.components.AgendaStatusCell
 import com.hischedule.app.ui.components.AgendaDivider
 import com.hischedule.app.ui.components.AgendaRow
 import com.hischedule.app.ui.components.agendaStatusCellHeight
-import com.hischedule.app.ui.components.EmptyScheduleHint
 import com.hischedule.app.ui.components.FadeAwayTitle
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.pressHighlight
@@ -78,8 +77,9 @@ import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.InlineEntry
+import com.hischedule.app.ui.design.InlineEntryRow
 import com.hischedule.app.ui.theme.Accent
-import com.hischedule.app.ui.theme.AccentPale
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CardDivider
 import com.hischedule.app.ui.theme.CourseTone
@@ -105,14 +105,15 @@ import java.time.temporal.ChronoUnit
  * 这一页只回答「今天是什么日子、此刻最该看哪节课、接下来还有哪些」。
  *
  * 版面自上而下：
- * 1. **日历页头**：顶部 28dp 留白 + 小字眉题 `2026年`，下方大号日号 `19`（`Metric` 44sp）在左，
- *    右侧一列 `12月`（13sp 次级灰）+ Accent 蓝小胶囊 `周六`（全页唯一强调色点缀），整体随滚动淡出
- *    （`FadeAwayTitle`）；留 20dp 后是一行三张等宽白色快捷卡片（空教室 / 考试 / 成绩，图标在上
- *    文字在下、墨色）。页头不写教学周次。
+ * 1. **日历页头**（2026-12-22 按苹果编辑刊头重排，方案 A）：顶部 28dp 留白，强调色眉题
+ *    `● 今天 · 周二`（Accent 圆点 + Accent 小字）；下一行只留整串大日期 `12月22日`
+ *    （`Display` 36sp 粗体墨色，不显示年份）。整个日期块随滚动淡出（`FadeAwayTitle`）；
+ *    留 20dp 后是一行三张等宽白色快捷卡片（空教室 / 考试 / 成绩，图标在上文字在下、
+ *    墨色）。页头不写教学周次。
  * 2. **议程卡**（`AgendaCard`）：一张白卡收住「此刻」和今天剩下的条目，读成一页日程纸。
  *    焦点格（`FocusCell`）：8dp 课程色圆点 + 13sp 状态字（进行中 / 下一节 / 即将开始）；
  *    右上 13sp 倒计时；44sp 开始时间 + 17sp 结束时间（`10:15 – 11:50`，一眼看出起止）；
- *    22sp 课名；12sp 节次 · 地点 · 老师；底部 3dp 进度条（轨道 `CardDivider`、填充 `tone.ink`）。
+ *    22sp 课名；12sp 地点 · 老师；底部 3dp 进度条（轨道 `CardDivider`、填充 `tone.ink`）。
  *    卡内其余课走 `AgendaRow`（68dp 行、3dp 色条、发丝线左右各 16dp）。
  * 3. **今日小注**：卡下一行 12sp 次级灰「今天 N 节 · HH:mm 结束」。
  *
@@ -134,6 +135,10 @@ fun TodayScreen(
     onOpenExams: () -> Unit,
     onOpenGrades: () -> Unit,
     onOpenEmptyRooms: () -> Unit,
+    // H4 空态的下一步：三处直达，均由 AppRoot 决定路由。
+    onOpenAccount: () -> Unit,
+    onOpenSemesters: () -> Unit,
+    onOpenAddCourse: () -> Unit,
 ) {
     val activeSemester by vm.activeSemester.collectAsState()
     val selectedSemester by vm.selectedSemester.collectAsState()
@@ -291,6 +296,15 @@ fun TodayScreen(
                 } else {
                     // 空页面按「为什么空」分四种说法：没课表 / 还没开学 / 已结课 / 今天没课（或课上完了）。
                     // 老写法一律说「今天没有课」，于是在开学前、结课后都会说错话（2026-12-19 修）。
+                    // H4：说法跟着去处一起分流——三种空态各有一条直达动作，不再只写一句「去我的」。
+                    val noScheduleNext = when {
+                        semesters.orEmpty().isEmpty() ->
+                            EmptyNextStep("去登录教务", AppIcons.Login, onOpenAccount)
+                        semester == null ->
+                            EmptyNextStep("去课表管理", AppIcons.Calendars, onOpenSemesters)
+                        else ->
+                            EmptyNextStep("去添加课程", AppIcons.Plus, onOpenAddCourse)
+                    }
                     when {
                         semester == null || courses.isEmpty() -> NoScheduleCard(
                             hint = when {
@@ -299,13 +313,17 @@ fun TodayScreen(
                                 else -> "这张课表还没有课程"
                             },
                             subtitle = when {
-                                semesters.orEmpty().isEmpty() -> "在「我的」里用教务账号导入，也可以手动新建一张。"
-                                semester == null -> "在课表管理里选一张，这里就会显示今天的课。"
-                                else -> "在课表里添加课程，或重新从教务导入。"
+                                semesters.orEmpty().isEmpty() -> "用教务账号导入，或者自己新建一张。"
+                                semester == null -> "选一张课表，这里就会显示今天的课。"
+                                else -> "给这张课表添加课程，就能看到今天的安排。"
                             },
+                            actionLabel = noScheduleNext.label,
+                            actionIcon = noScheduleNext.icon,
+                            onAction = noScheduleNext.onClick,
                         )
 
-                        termStart != null && semester != null && today.isBefore(termStart) -> TermStartCard(
+                        // 走到这里 semester 必非空（上一分支已收走 semester == null）。
+                        termStart != null && today.isBefore(termStart) -> TermStartCard(
                             semester = semester,
                             start = termStart,
                             daysLeft = ChronoUnit.DAYS.between(today, termStart),
@@ -314,7 +332,7 @@ fun TodayScreen(
                             periodTimes = settings.periodTimes,
                         )
 
-                        termEnd != null && termStart != null && semester != null && today.isAfter(termEnd) -> TermEndCard(
+                        termEnd != null && termStart != null && today.isAfter(termEnd) -> TermEndCard(
                             semester = semester,
                             start = termStart,
                             end = termEnd,
@@ -327,11 +345,7 @@ fun TodayScreen(
                         ) {
                             EmptyDayBody(
                                 text = if (slots.isNotEmpty()) "今天的课都上完啦" else "今天没有课",
-                                emojiRes = if (slots.isNotEmpty()) {
-                                    R.drawable.noto_partying_face
-                                } else {
-                                    R.drawable.noto_party_popper
-                                },
+                                icon = if (slots.isNotEmpty()) AppIcons.CalendarCheck else AppIcons.CalendarDays,
                             )
                             if (nextCourse != null) {
                                 AgendaDivider()
@@ -352,12 +366,13 @@ fun TodayScreen(
 }
 
 /**
- * 日历数字块页头：年份眉题 + 大号日号 `19` + 右侧 `12月` / `周六` 胶囊，下方三张等宽白色快捷卡片。
+ * 编辑刊头式日期页头：强调色眉题 `● 今天 · 周二`，下方整串大日期 `12月22日`
+ * （`Display` 36sp 粗体，不显示年份）；再下方三张等宽白色快捷卡片。
  *
- * 参考 Apple 大标题页的呼吸节奏（2026-12-21 再调）：状态栏下方留 28dp，日期块上方加 12sp 灰色
- * 眉题 `2026年`，日期块与快捷卡之间留 20dp；`周六` 做成 `AccentPale` 底 + `Accent` 字的小胶囊，
- * 是全页唯一强调色点缀。整个日期块随滚动淡出（`FadeAwayTitle`），入口行只随页面正常上滚。
- * 日号用 `Metric` 44sp 等宽数字做视觉重心，月份退为 13sp 次级灰，页头不写教学周次。
+ * 方案 A（2026-12-22 用户选定）：删掉原先独立一行的年份眉题与带底色的星期胶囊——
+ * 静态信息不伪装成可点按钮；全页只保留一个左对齐的字体焦点（月日大字），
+ * 强调色只落在眉题圆点与文字上（Apple HIG：color sparingly）。
+ * 整个日期块随滚动淡出（`FadeAwayTitle`），入口行只随页面正常上滚。页头不写教学周次。
  *
  * 三个入口从「周六」右端的一排蓝色小字改成**独立一行三张等宽白卡**：
  * 白卡给出清楚的边界与点击区，墨色与全页黑白灰统一，`Accent` 蓝只留给今日与选中态；
@@ -384,66 +399,46 @@ private fun DayHeader(
     ) {
         FadeAwayTitle(scrollState = scrollState) {
             val weekday = WeekdayLabels[today.dayOfWeek.value - 1]
-            Column {
-                Text(
-                    text = "${today.year}年",
-                    fontSize = AppType.Footnote,
-                    lineHeight = MonthLineHeight,
-                    fontWeight = FontWeight.Medium,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Spacer(Modifier.height(AppSpacing.Xs))
-                Row(
-                    modifier = Modifier.clearAndSetSemantics {
+            // 编辑刊头式日期（方案 A）：强调色眉题「● 今天 · 周二」收住语境，下一行把
+            // 「12月22日」作为唯一的字体焦点（2026-12-22 用户要求去掉年份，只留月日）；
+            // 删掉原先带底色的星期胶囊——静态信息不伪装成按钮（Apple HIG：color sparingly）。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics {
                         contentDescription = "${today.year}年${today.monthValue}月${today.dayOfMonth}日 $weekday"
                     },
-                    verticalAlignment = Alignment.Bottom,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(EmphasisDotSize)
+                            .clip(CircleShape)
+                            .background(Accent),
+                    )
+                    Spacer(Modifier.width(AppSpacing.Sm))
                     Text(
-                        text = today.dayOfMonth.toString(),
-                        style = AppTabular,
-                        fontSize = AppType.Metric,
-                        lineHeight = DayNumberLineHeight,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
+                        text = "今天 · $weekday",
+                        fontSize = AppType.Footnote,
+                        lineHeight = DayMetaLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Accent,
                         maxLines = 1,
                         softWrap = false,
                     )
-                    Spacer(Modifier.width(DayMetaGap))
-                    Column(modifier = Modifier.padding(bottom = DayMetaLift)) {
-                        Text(
-                            text = "${today.monthValue}月",
-                            fontSize = AppType.BodySmall,
-                            lineHeight = MonthLineHeight,
-                            fontWeight = FontWeight.Medium,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Spacer(Modifier.height(DayMetaInnerGap))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(AccentPale)
-                                .padding(
-                                    horizontal = DayPillHPadding,
-                                    vertical = DayPillVPadding,
-                                ),
-                        ) {
-                            Text(
-                                text = weekday,
-                                fontSize = AppType.Footnote,
-                                lineHeight = WeekdayLineHeight,
-                                fontWeight = FontWeight.Medium,
-                                color = Accent,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
                 }
+                Spacer(Modifier.height(AppSpacing.Xs))
+                Text(
+                    text = "${today.monthValue}月${today.dayOfMonth}日",
+                    fontSize = AppType.Display,
+                    lineHeight = DayDateLineHeight,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
         Spacer(Modifier.height(AppSpacing.Xl))
@@ -560,8 +555,9 @@ private fun CourseFocusCell(slot: TodaySlot, tone: CourseTone, now: LocalDateTim
         SlotState.NEXT -> startCountdown(slot, now)
         SlotState.PAST -> null
     }
+    // 不再写「第几节-第几节」（2026-12-22 用户要求）：起止时刻已在大钟点上，
+    // 这一行只留地点与老师。
     val meta = listOfNotNull(
-        slot.periodLabel,
         slot.course.location.takeIf { it.isNotBlank() },
         slot.course.teacher.takeIf { it.isNotBlank() },
     ).joinToString(" · ")
@@ -626,10 +622,8 @@ private fun TodaySlot.toAgendaEntry(tone: CourseTone): AgendaEntry = AgendaEntry
     end = end?.format(TimeLabel),
     bar = tone.ink,
     title = course.name,
-    meta = listOfNotNull(
-        periodLabel,
-        shortLocation(course.location).takeIf { it.isNotBlank() },
-    ).joinToString(" · "),
+    // 同上，不写节次区间：左侧已经有起止时刻，这里只留地点。
+    meta = shortLocation(course.location),
 )
 
 /** 考试 → 议程条目；`WarningInk` 是 composable getter，所以这个映射跟着 @Composable。 */
@@ -683,32 +677,101 @@ private fun TodaySlot.progressAt(now: LocalDateTime): Float? {
 }
 
 /**
- * 「今天没有课 / 今天的课都上完啦」那张安静区：小图 + 一句 13sp 灰字，居中。
+ * 今日页空态的图标 + 文字（2026-12-21 H4）：全仓统一的 `AppIcons` 线稿，不再用 Noto 彩色表情。
  *
- * 两张空态都用上方随包自带的 Noto 彩色表情（不用系统 emoji，避免各手机长相不一）：
- * 「今天没有课」用礼花，「今天的课都上完啦」用派对脸，更贴「上完了、放松了」的语气；
- * 句尾不重复图标，后者文案与桌面挂件同步。
- * 高度与议程卡的状态格一致（[agendaStatusCellHeight]），有课 ↔ 没课切换时卡片不跳；
- * 「下次」不写在这里，交给卡内下面那一条 `AgendaRow`——同一张卡里，一行事一行读。
+ * 不复用 `EmptyScheduleHint`：那一份与周课表共用，带副句与固定的空态版式（H4 只改今日页），
+ * 这里单独写一份带动作行的线稿版，改它不会波及周课表。图标 24dp、与 17sp 正文同重，
+ * `contentDescription = null`（装饰，不参与读屏）；文字仍是墨色主句 + 次级灰副句，
+ * 只是把「彩色表情 + 灰字」换成「线稿 + 墨色字」，空态读起来像一页注解而不是一张海报。
+ *
+ * 苹果口径：`design-principles.md › Delight`「Don't mistake delight for decoration」——
+ * 彩色礼花是装饰，不是此刻该有的愉悦；`writing.md › Provide clear next steps on any blank
+ * screens`——空态要给明确下一步（下一步由调用方的动作行承担）。
  */
 @Composable
-private fun EmptyDayBody(text: String, @DrawableRes emojiRes: Int) {
+private fun EmptyStateHint(
+    icon: ImageVector,
+    text: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = TextSecondary,
+            modifier = Modifier.size(EmptyStateIconSize),
+        )
+        Spacer(Modifier.height(AppSpacing.Sm))
+        Text(
+            text = text,
+            fontSize = AppType.Body,
+            lineHeight = EmptyStateTitleLineHeight,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary,
+        )
+        if (subtitle != null) {
+            Spacer(Modifier.height(AppSpacing.Xs))
+            Text(
+                text = subtitle,
+                fontSize = AppType.Footnote,
+                lineHeight = EmptyStateSubtitleLineHeight,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** 线稿 24dp：比彩色表情的 32dp 画框小一档，但和 17sp 主句同重（图标不做注脚）。 */
+private val EmptyStateIconSize = 24.dp
+private val EmptyStateTitleLineHeight = 20.sp
+private val EmptyStateSubtitleLineHeight = 17.sp
+
+/** 空态的下一步：一句说清去干什么的文案 + 一枚属于该动作的图标 + 直达回调。 */
+private data class EmptyNextStep(
+    val label: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+)
+
+/**
+ * 「今天没有课 / 今天的课都上完啦」那张安静区：线稿 + 一句墨色字，居中。
+ *
+ * 高度以状态格为下限（[agendaStatusCellHeight]），有课 ↔ 没课切换时不跳；用 `heightIn`
+ * 而不是 `height`：2.0 字号下文字会长高，写死高度会裁字（H4 只加动作不调空转，M2 另收）。
+ * 「下次」不写在这里，交给卡内下面那一条 `AgendaRow`——同一张卡里，一行事一行读；
+ * 因此这一格也不加动作按钮：空态本身已有下一步。
+ */
+@Composable
+private fun EmptyDayBody(text: String, icon: ImageVector) {
     Box(
-        modifier = Modifier.fillMaxWidth().height(agendaStatusCellHeight()),
+        modifier = Modifier.fillMaxWidth().heightIn(min = agendaStatusCellHeight()),
         contentAlignment = Alignment.Center,
     ) {
-        EmptyScheduleHint(text = text, emojiRes = emojiRes, modifier = Modifier.padding(AppSpacing.Xl))
+        EmptyStateHint(icon = icon, text = text, modifier = Modifier.padding(AppSpacing.Xl))
     }
 }
 
 /**
- * 还没有课表 / 还没有选课表 / 这张表没有课：卡片里给一句说明 + 一行去处，**不放按钮**。
+ * 还没有课表 / 还没有选课表 / 这张表没有课：一句说明 + **一个**直达下一步的动作。
  *
- * 为什么不在今日页放「去导入」按钮（2026-12-19 用户定）：真要去的地方在「我的 → 教务登录」
- * 或「课表管理」，今日页多一颗按钮就要多一条跳转链路，也和欢迎页的主行动重复。
+ * 2026-12-21 H4 修正：旧版只写「在我的里导入」却不给入口，违背
+ * `writing.md › Provide clear next steps on any blank screens`——「give them a button or
+ * link to do so if possible」。现在按空态原因分三种去处（登录 / 课表管理 / 添加课程），
+ * 卡底只放一条，用 [InlineEntryRow] 单项：44dp 命中区、`Role.Button`、按下反馈，
+ * 与页头那三颗入口同一套视觉语言，不另造按钮样式。
+ *
+ * 为什么仍是一颗而不是两颗：空态这一格只回答「为什么空、下一步去哪」，多一颗就变成导航菜单。
  */
 @Composable
-private fun NoScheduleCard(hint: String, subtitle: String) {
+private fun NoScheduleCard(
+    hint: String,
+    subtitle: String,
+    actionLabel: String,
+    actionIcon: ImageVector,
+    onAction: () -> Unit,
+) {
     AgendaCard(
         modifier = Modifier
             .padding(horizontal = SettingsStyle.ScreenPadding)
@@ -717,19 +780,27 @@ private fun NoScheduleCard(hint: String, subtitle: String) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(agendaStatusCellHeight())
+                // 加了动作行后 1.0 字号就可能超过状态格高度，写死 height 会裁字；
+                // heightIn 保住原先的等高校果，又给大字号留生长空间（M2 的空转另收）。
+                .heightIn(min = agendaStatusCellHeight())
                 .padding(AppSpacing.Lg),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            EmptyScheduleHint(text = hint, emojiRes = R.drawable.noto_beach_umbrella)
+            // 纯日历（Lucide calendar），日期区中间没有点——带点那枚是 CalendarDays。
+            EmptyStateHint(icon = AppIcons.Calendar, text = hint)
             Spacer(Modifier.height(AppSpacing.Sm))
             Text(
                 text = subtitle,
                 fontSize = AppType.Footnote,
-                lineHeight = 17.sp,
+                lineHeight = EmptyStateSubtitleLineHeight,
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(AppSpacing.Sm))
+            InlineEntryRow(
+                entries = listOf(InlineEntry(icon = actionIcon, label = actionLabel, onClick = onAction)),
+                tint = Accent,
             )
         }
     }
@@ -762,7 +833,7 @@ private fun TermStartCard(
             trailing = "${start.monthValue}月${start.dayOfMonth}日",
             value = daysLeft.toString(),
             unit = "天后开学",
-            title = semester.name,
+            title = semester.displayName,
             meta = "${WeekdayLabels[start.dayOfWeek.value - 1]} · 第 1 周 · 共 ${semester.totalWeeks} 周",
         )
     }
@@ -795,7 +866,7 @@ private fun TermEndCard(semester: Semester, start: LocalDate, end: LocalDate) {
             trailing = "${end.monthValue}月${end.dayOfMonth}日 结课",
             value = semester.totalWeeks.toString(),
             unit = "周",
-            title = semester.name,
+            title = semester.displayName,
             meta = "${start.monthValue}月${start.dayOfMonth}日 开学 · ${end.monthValue}月${end.dayOfMonth}日 结课",
         )
     }
@@ -815,13 +886,6 @@ private class TodaySlot(
     val state: SlotState,
     val remainingMinutes: Long,
 ) {
-    /** 「第1-8节」：起止节次相同就只写一节。 */
-    val periodLabel: String = if (course.startPeriod == course.endPeriod) {
-        "第${course.startPeriod}节"
-    } else {
-        "第${course.startPeriod}-${course.endPeriod}节"
-    }
-
     /** 距离上课还有几分钟；没配开始时刻时返回 null（算不出来就别猜）。 */
     fun startInMinutes(now: LocalDateTime): Long? {
         val start = start ?: return null
@@ -917,7 +981,7 @@ private fun examTimeText(exam: Exam): String = when {
     else -> exam.rawTime.trim()
 }
 
-/** 考场 + 座位：地点和座位之间用两格间距，和课程主视觉的 `节次 · 地点 · 老师` 同一种读法。 */
+/** 考场 + 座位：地点和座位之间用两格间距，和课程主视觉的 `地点 · 老师` 同一种读法。 */
 private fun examPlaceText(exam: Exam): String = listOfNotNull(
     exam.location.takeIf { it.isNotBlank() },
     exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" },
@@ -1009,7 +1073,7 @@ private class NextCourse(
     val dayLabel: String,
     val time: String?,
     val name: String,
-    /** 条目副行：`第 1–2 节 · 明德楼A1201`（不写「下次」前缀，也不写老师）。 */
+    /** 条目副行：`明德楼A1201`（不写「下次」前缀、不写老师，也不写节次区间）。 */
     val meta: String,
 )
 
@@ -1036,22 +1100,11 @@ private fun nextCourseAfter(
             dayLabel = dayLabel,
             time = byPeriod[first.startPeriod]?.start?.format(TimeLabel),
             name = first.name,
-            meta = listOfNotNull(
-                coursePeriodLabel(first),
-                shortLocation(first.location).takeIf { it.isNotBlank() },
-            ).joinToString(" · "),
+            meta = shortLocation(first.location),
         )
     }
     return null
 }
-
-/** 「第1-8节」：起止节次相同就只写一节（`NextCourse` 与今日条目同一读法）。 */
-private fun coursePeriodLabel(course: Course): String =
-    if (course.startPeriod == course.endPeriod) {
-        "第${course.startPeriod}节"
-    } else {
-        "第${course.startPeriod}-${course.endPeriod}节"
-    }
 
 /** 向上取整到分钟：08:10 的课在 08:09:01 显示「1 分钟」，不显示「0」。 */
 private fun minutesUntil(from: LocalDateTime, to: LocalDateTime): Long {
@@ -1062,30 +1115,17 @@ private fun minutesUntil(from: LocalDateTime, to: LocalDateTime): Long {
 
 // ── 尺寸与文案 ─────────────────────────────────────────────────────────────
 
-/** 大号日号（`Metric` 44sp）的行高。 */
-private val DayNumberLineHeight = 46.sp
+/** 大号整串日期（`Display` 36sp）的行高。 */
+private val DayDateLineHeight = 42.sp
 
-/** 年份眉题与月份小字的行高（12sp / 13sp）。 */
-private val MonthLineHeight = 18.sp
+/** 眉题「今天 · 周X」前的小圆点直径：6dp 配 12sp 字，是刊头唯一的强调色记号。 */
+private val EmphasisDotSize = 6.dp
 
-/** 星期胶囊文字的行高（12sp）。 */
-private val WeekdayLineHeight = 18.sp
+/** 眉题文字的行高（12sp）。 */
+private val DayMetaLineHeight = 18.sp
 
 /** 页头距状态栏下方的顶部留白：参考 iOS 大标题页，给足呼吸空间。 */
 private val DayHeaderTopPadding = 28.dp
-
-/** 日号与右侧月份/星期列之间的间距。 */
-private val DayMetaGap = 10.dp
-
-/** 右侧信息列整体上提 2dp，让底部的星期胶囊更贴近大号日号。 */
-private val DayMetaLift = 2.dp
-
-/** 月份与星期胶囊之间留 2dp，紧收成一列。 */
-private val DayMetaInnerGap = 2.dp
-
-/** 星期胶囊的内边距：12sp 字配上下 2dp、左右 9dp，圆润但不臃肿。 */
-private val DayPillHPadding = 9.dp
-private val DayPillVPadding = 2.dp
 
 /** 进度条高度：3dp 圆头（2dp 在染底卡片上太细，看不出走了多少）。 */
 private val ProgressHeight = 3.dp

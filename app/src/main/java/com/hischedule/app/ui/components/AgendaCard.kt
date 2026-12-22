@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppTabular
@@ -72,21 +73,22 @@ fun AgendaCard(
 }
 
 /**
- * 议程卡内的发丝线：一条 1dp 的 [CardDivider]，左右两端各内缩 16dp。
+ * 议程卡内的发丝线：直接复用全 App 统一的 [SettingsDivider]（`CardDivider` 色、
+ * 2 物理像素的密度换算线宽），左右两端各内缩 [AgendaContentInset]。
  *
- * 为什么不是 `Divider`：卡内这条线是「同一张纸上的一行提示」，全局分割线在白卡上会切成口子；
- * 为什么左右都缩进：以前只缩左端，空态卡上方居中的提示和下面这条线一对比就像歪向右边，
- * 现在与卡内条目共用同一条左右竖线，居中内容下面也对称。
+ * 为什么不是全局 `Divider`：卡内这条线是「同一张纸上的一行提示」，全局分割线色在白卡上
+ * 会切成口子；但线宽 / 颜色必须和设置卡、添加课程页走同一套（2026-12-22 用户指出
+ * 这里原来自绘 1dp 的 Box，比其他页面的线粗一档，已改为统一走 [SettingsDivider]）。
+ * 为什么左右都缩进：与卡内条目共用同一条左右竖线，居中内容下面也对称。
  */
 @Composable
 fun AgendaDivider(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = AgendaContentInset)
-            .height(AppSpacing.Hairline)
-            .background(CardDivider),
-    )
+    Box(modifier) {
+        SettingsDivider(
+            start = AgendaContentInset,
+            end = AgendaContentInset,
+        )
+    }
 }
 
 /**
@@ -378,7 +380,7 @@ fun AgendaRow(
                 )
             }
         }
-        Spacer(Modifier.width(AgendaGap))
+        Spacer(Modifier.width(AgendaTimeBarGap))
         Box(
             Modifier
                 .width(AgendaBarWidth)
@@ -418,8 +420,16 @@ private val AgendaRowHeight = 68.dp
 /** 时间列 50dp：`HH:mm` 在 15sp 下的实宽约 42dp，留出余量让每行课名起点对齐。 */
 private val AgendaTimeWidth = 50.dp
 
-/** 时间列 / 色条 / 正文之间的间距（13dp）。 */
+/** 色条 / 正文之间的间距（13dp）。 */
 private val AgendaGap = 13.dp
+
+/**
+ * 时间列 → 色条的间距（8dp，2026-12-22）：原与色条→正文同为 13dp，但时间列 50dp 里的
+ * 「14:00」实宽约 42dp，自带 8dp 死空间，视觉上时间离色条（约 21dp）反而比色条离正文
+ * （13dp）远，比例反了。收成 `Sm` 一档后时间→色条约 16dp < 色条→正文 13dp 的反向问题
+ * 解除，呼吸留在「色条 → 课名」这一段活的。
+ */
+private val AgendaTimeBarGap = AppSpacing.Sm
 
 /** 行首课程色条：3dp 宽、30dp 高、1.5dp 圆角（课程色分工里的「小尺寸识别标记」）。 */
 private val AgendaBarWidth = 3.dp
