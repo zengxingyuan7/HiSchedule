@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kyant.shapes.Capsule
 
@@ -29,6 +31,12 @@ val LocalLiquidBottomTabDropLayer =
 @Composable
 fun RowScope.LiquidBottomTab(
     onClick: () -> Unit,
+    /**
+     * 当前 tab 是否被选中。读屏用户在三个 tab 间浏览时，需要「标题 + 选中状态」才能
+     * 知道现在停在哪一页；`Role.Tab` 已由本组件给出，这里只补 `selected` 语义。
+     * 不加这个的话 TalkBack 只会念标题，切页后没有「已选中」反馈（M1，2026-12-21）。
+     */
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -42,6 +50,8 @@ fun RowScope.LiquidBottomTab(
                 role = Role.Tab,
                 onClick = onClick
             )
+            // 与 clickable 落在同一节点：selected 合并进 Role.Tab，读屏一次念完。
+            .semantics { selected = isSelected }
             .fillMaxHeight()
             .weight(1f)
             .graphicsLayer {

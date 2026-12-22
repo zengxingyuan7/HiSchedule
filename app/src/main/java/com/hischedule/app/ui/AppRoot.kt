@@ -1,8 +1,8 @@
 package com.hischedule.app.ui
 
 import android.annotation.SuppressLint
-import androidx.activity.compose.BackHandler
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
@@ -62,6 +62,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
@@ -73,10 +75,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -99,6 +103,8 @@ import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.JwSchools
 import com.hischedule.app.ui.components.CreateSemesterSheet
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.components.GlassSheetHost
 import com.hischedule.app.ui.components.AppConfirmDialog
 import com.hischedule.app.ui.components.AppDialogOverlay
@@ -377,6 +383,11 @@ fun AppRoot(
     // 同步读 SharedPreferences 是有意的：恢复得赶在第一帧之前，走 DataStore 要等异步
     // 首值，会先画一帧今日页再跳到目标页，用户看到的就是「闪一下」。
     val context = LocalContext.current
+    // 系统动画缩放只读一次（HIG §3 Reduce Motion，2026-12-21）；各长动画时长走 MotionScale.of。
+    MotionScale.read(context)
+    // 完成性动作（登录成功 / 备份导出恢复）的确认触感（HIG §1 触感补点，2026-12-21）。
+    // 轻档（切 tab / 开关 / 菜单）在各自组件里就地取，这里只服务于 lambda 回调。
+    val haptic = LocalHapticFeedback.current
     val restored = remember(coldStart) {
         if (!coldStart) {
             null
@@ -701,6 +712,8 @@ fun AppRoot(
             }.onSuccess {
                 // 只有真写成功了才记日期：用户在「另存为」里取消，不该显示「已备份」。
                 // 成功不弹提示（2026-12-19 删轻提示）：「最近备份」那行日期当场更新即反馈。
+                // 导出完成是「动作完成」，补一记确认触感（HIG §1，2026-12-21）。
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 vm.markBackupExported()
             }.onFailure {
                 vm.postMessage("导出失败：${it.message ?: "无法写入所选位置"}")
@@ -803,7 +816,7 @@ fun AppRoot(
                 try {
                     welcomeEnterFade.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(BACK_TO_WELCOME_DURATION, easing = FastOutSlowInEasing),
+                        animationSpec = tween(MotionScale.of(BACK_TO_WELCOME_DURATION), easing = FastOutSlowInEasing),
                     )
                 } finally {
                     welcomeEnterFade.snapTo(1f)
@@ -815,7 +828,7 @@ fun AppRoot(
         try {
             welcomeReveal.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(OPEN_REVEAL_DURATION, easing = FastOutSlowInEasing),
+                animationSpec = tween(MotionScale.of(OPEN_REVEAL_DURATION), easing = FastOutSlowInEasing),
             )
         } finally {
             welcomeReveal.snapTo(1f)
@@ -830,6 +843,8 @@ fun AppRoot(
     // 用户的要求是「登录账号就自动把所有学期导进来，不需要确认」。刷新那条已有自己明确的
     // 单学期动作，再并发一次全量会互相打架，所以唯独它不触发。
     val finishLogin: () -> Unit = {
+        // 登录成功是「动作完成」的确认点，用稍重的 LongPress 档（HIG §1，2026-12-21）。
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         // 认证刚成功：会话一定可用，先把共享离线态落成在线并刷新核验时间戳。
         // 否则登录前那次核验结论会在 20 秒复用窗口内继续生效，
         // 刚登录完进成绩 / 考试页会看到假的「登录已过期」。
@@ -901,15 +916,7 @@ fun AppRoot(
 
     // 二级页的退场时长要等多久，跟着系统「动画时长缩放」一起伸缩：
     // 关闭动画时立刻回来，调慢（无障碍里常见）时也不会抢在二级页前面出现。
-    val animationScale = remember(context) {
-        runCatching {
-            android.provider.Settings.Global.getFloat(
-                context.contentResolver,
-                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            )
-        }.getOrDefault(1f).coerceIn(0f, 10f)
-    }
+    // scale 已在组合开头由 MotionScale.read 读一次，这里只取折算后的时长。
     // 从二级页返回 tab 时重读我的页首卡（在账号页登录 / 退出 / 拉到姓名后回来当次就更新）。
     LaunchedEffect(hasSubPage) {
         if (!hasSubPage) accountRefresh += 1
@@ -921,7 +928,7 @@ fun AppRoot(
         } else {
             // 二级页 popExit 现在是整屏右滑、SUB_PAGE_DURATION 才走完；
             // 等它彻底滑出屏幕再让 dock 出现，否则玻璃会把退场中的页面文字折射出来。
-            kotlinx.coroutines.delay((SUB_PAGE_DURATION.toFloat() * animationScale).toLong().coerceAtLeast(1L))
+            kotlinx.coroutines.delay(MotionScale.of(SUB_PAGE_DURATION).toLong().coerceAtLeast(1L))
             dockVisible = true
         }
     }
@@ -961,7 +968,7 @@ fun AppRoot(
         glassSkipContent.value = true
         tabShift.animateTo(
             targetValue = if (hasSubPage) -TAB_PARALLAX else 0f,
-            animationSpec = tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+            animationSpec = tween(MotionScale.of(SUB_PAGE_DURATION), easing = FastOutSlowInEasing),
         )
         glassSkipContent.value = false
         tabParked = hasSubPage
@@ -1122,6 +1129,11 @@ fun AppRoot(
                                     onOpenExams = { navigateSub(ROUTE_EXAMS) },
                                     onOpenGrades = { navigateSub(ROUTE_GRADES) },
                                     onOpenEmptyRooms = { navigateSub(ROUTE_EMPTY_ROOMS) },
+                                    // H4 空态的下一步：按「为什么空」直达，不再把用户丢在「我的」页自己找。
+                                    // 空表分支必然已有学期，所以加课可以直接进表单，不必复用 week 那套兜底。
+                                    onOpenAccount = { openLogin(LOGIN_ORIGIN_IMPORT) },
+                                    onOpenSemesters = { navigateSub(ROUTE_SEMESTERS) },
+                                    onOpenAddCourse = { navigateSub(ROUTE_ADD_COURSE) },
                                 )
                             },
                             week = {
@@ -1233,7 +1245,7 @@ fun AppRoot(
                         // 这里不淡入：子页一旦半透明，底下的我的页会透出来，看起来像两页叠在一起。
                         enterTransition = {
                             slideInHorizontally(
-                                tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                                tween(MotionScale.of(SUB_PAGE_DURATION), easing = FastOutSlowInEasing),
                             ) { it }
                         },
                         exitTransition = {
@@ -1245,7 +1257,7 @@ fun AppRoot(
                                 // 和新页同一时长、同一条曲线，视觉才是「被新页推着挤出屏幕」，
                                 // 而不是老老实实站在原处被整屏盖住——那样只有新页在动，像换了个页面。
                                 slideOutHorizontally(
-                                    tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                                    tween(MotionScale.of(SUB_PAGE_DURATION), easing = FastOutSlowInEasing),
                                 ) { -(it * TAB_PARALLAX).toInt() }
                             }
                         },
@@ -1256,14 +1268,14 @@ fun AppRoot(
                             } else {
                                 // 返回时被压到左边的那一页再滑回来，和上层页滑出同时倒放。
                                 slideInHorizontally(
-                                    tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                                    tween(MotionScale.of(SUB_PAGE_DURATION), easing = FastOutSlowInEasing),
                                 ) { -(it * TAB_PARALLAX).toInt() }
                             }
                         },
                         popExitTransition = {
                             // 全程不透明滑出：一旦带 fadeOut，二级页半透明时下面的我的页会透出来。
                             slideOutHorizontally(
-                                tween(SUB_PAGE_DURATION, easing = FastOutSlowInEasing),
+                                tween(MotionScale.of(SUB_PAGE_DURATION), easing = FastOutSlowInEasing),
                             ) { it }
                         },
                     ) {
@@ -1303,7 +1315,7 @@ fun AppRoot(
                                             welcomeReveal.animateTo(
                                                 targetValue = 0f,
                                                 animationSpec = tween(
-                                                    BACK_TO_WELCOME_DURATION,
+                                                    MotionScale.of(BACK_TO_WELCOME_DURATION),
                                                     easing = FastOutSlowInEasing,
                                                 ),
                                             )
@@ -1528,7 +1540,7 @@ fun AppRoot(
             animationSpec = tween(
                 // 进二级页瞬间收起（原来的 exit 也是 None：淡出期间玻璃仍会折射入场的二级页文字）；
                 // 返回时等二级页退干净后由 dockVisible 触发滑入，220ms 对齐原 slideInVertically。
-                durationMillis = if (dockVisible) 220 else 0,
+                durationMillis = if (dockVisible) MotionScale.of(220) else 0,
                 easing = FastOutSlowInEasing,
             ),
             label = "dockSlide",
@@ -1563,7 +1575,16 @@ fun AppRoot(
                 tabsCount = TAB_COUNT,
             ) {
                 repeat(TAB_COUNT) { index ->
-                    LiquidBottomTab(onClick = { selectTab(index) }) {
+                    LiquidBottomTab(
+                        onClick = {
+                            // 切 tab 是高频操作，用最轻的一档触感（HIG §1，2026-12-21）。
+                            // 放在 onClick 而非 selectTab：快捷方式 / 登录等程序化切页不该震。
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectTab(index)
+                        },
+                        // 选中的 tab 要向读屏报「已选中」：Role.Tab 已有，差这一位状态。
+                        isSelected = index == tabIndex,
+                    ) {
                         NavIcon(
                             icon = when (index) {
                                 TAB_TODAY -> AppIcons.Sun
@@ -1571,6 +1592,10 @@ fun AppRoot(
                                 else -> AppIcons.User
                             },
                             label = when (index) {
+                                // 「今日」不写 "Today"（2026-12-22 用户复核后定）：App Store 中国区
+                                // 的 "Today" 是 Apple 官方定名的编辑栏目（专有名词），本页是功能页、
+                                // 普通词；且另两颗 tab 是「课表 / 我的」，全 App 文案（今日考试、
+                                // 今天 N 节、今日挂件）也都是中文，统一词汇读屏不切英文音。
                                 TAB_TODAY -> "今日"
                                 // 「课表」而不是「本周」：这一页是整学期的课表（Pager 翻周），
                                 // 叫「本周」会让人以为翻不到别的周（2026-12-18 用户要求）。
@@ -1597,7 +1622,11 @@ fun AppRoot(
                 // 写库期间不允许再按：连点两次会拿同一份备份覆盖两遍。
                 primaryLabel = if (restoring) "正在恢复…" else "替换本机数据",
                 primaryEnabled = !restoring,
-                onPrimary = { vm.confirmRestore(context) },
+                onPrimary = {
+                    // 恢复完成是「动作完成」，补一记确认触感（HIG §1，2026-12-21）。
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    vm.confirmRestore(context)
+                },
                 secondaryLabel = "取消",
                 onSecondary = { if (!restoring) vm.cancelRestore() },
                 // 写库中按返回 / 点空白不关：让人看着它走完，而不是以为「没恢复成」。
@@ -1638,9 +1667,7 @@ fun AppRoot(
         // 确认弹窗和选择面板共用同一份 backdrop，所以必须画在录制层**外面**的同一层。
         // 它不再是独立 Dialog 窗口——那样拿不到真实 backdrop，玻璃会比面板透得多。
         AppDialogOverlay(backdrop = glassBackdrop)
-        }
-
-        // 首启欢迎页画在最上层：实心底盖住 tab，只有新用户第一次进来才出现。
+        }        // 首启欢迎页画在最上层：实心底盖住 tab，只有新用户第一次进来才出现。
         // 海报式欢迎页只管「欢迎」：登录去独立登录页（onboardingDone 在登录成功 / 跳过 /
         // 从登录页退回时写，全生命周期最多出现一次），认证逻辑仍然只有 JwLoginScreen 那一份。
         if (showOnboarding) {
@@ -1787,11 +1814,24 @@ private fun Modifier.parked(): Modifier = layout { measurable, constraints ->
 
 /**
  * dock tab 里「图标 + 文字」两行的尺码。**只属于这颗 tab**，别和 DockMetrics 的
- * `DOCK_PILL_*`（贴底胶囊的 24dp / 10sp）合并：tab 在 48dp 内高里既定的一档就是这套，
- * 用户 2026-12-10 明确要求「tab 不要改，还原」。
+ * `DOCK_PILL_*`（贴底胶囊的 24dp / 10sp）合并：tab 在 48dp 内高里既定的一档就是这套。
+ * 2026-12-10 曾定过「tab 不要改」，2026-12-22 做 H1 时用户拍板把文案从 9sp 升到 12sp
+ * （HIG Typography 最小 11pt），图标 21dp 保持原样。
  */
 private val TAB_ITEM_ICON_SIZE = 21.dp
-private val TAB_ITEM_LABEL_SIZE = 9.sp
+
+/**
+ * dock tab 文案 12sp（`AppType.Footnote`）：HIG Typography 最小 11pt，原 9sp 低于下限（H1，2026-12-22）。
+ * 图标仍 21dp 不动，1.0 下整行 38dp 装得进 48dp 内高。
+ */
+private val TAB_ITEM_LABEL_SIZE = AppType.Footnote
+
+/**
+ * tab 文案跟随系统字号的上限：12sp × 1.4 = 16.8sp（行高 21sp），加 21dp 图标仍在 48dp 内高里，
+ * 3 个字宽也放得下；不封顶的话 2.0 字号下 "Today" 会被裁成 "Toda"（H1 真机实测）。
+ * iOS tab bar 标题本来就不跟 Dynamic Type 放大，这里只让它随字号略增。
+ */
+private const val TAB_LABEL_MAX_FONT_SCALE = 1.4f
 
 /** 图标与文字的间距。 */
 private val TAB_ITEM_GAP = 2.dp
@@ -1808,26 +1848,35 @@ private fun NavIcon(
     // 水滴内图标**保持常规描边、不加粗**（2026-12-17 用户要求）：两层共用同一份 content，
     // 图标几何完全一致，只差水滴层的着色。
     // dock tab 的尺码与贴底胶囊的 DOCK_PILL_* **有意分开**：2026-12-10 用户要求
-    // 「tab 不要改、还原」，改回 21dp + 9sp 之后不要再把这组并进 DockMetrics。
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(TAB_ITEM_GAP),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            modifier = Modifier.size(TAB_ITEM_ICON_SIZE),
-            tint = TextSecondary,
-        )
-        Text(
-            text = label,
-            style = TextStyle(
-                fontSize = TAB_ITEM_LABEL_SIZE,
-                lineHeight = (TAB_ITEM_LABEL_SIZE.value + 1).sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = TextSecondary,
-            maxLines = 1,
-        )
+    // 「tab 不要改、还原」，2026-12-22 H1 用户拍板把文案升到 12sp、不跟上 2.0 的无限放大。
+    val density = LocalDensity.current
+    val labelDensity = remember(density) {
+        Density(density.density, fontScale = density.fontScale.coerceAtMost(TAB_LABEL_MAX_FONT_SCALE))
+    }
+    CompositionLocalProvider(LocalDensity provides labelDensity) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(TAB_ITEM_GAP),
+        ) {
+            Icon(
+                imageVector = icon,
+                // 图标不念 label：下面 Text 已经把「Today / 课表 / 我的」念了一遍，
+                // 图标再带同一句会读成「Today，Today」。图标只是文字的装饰（M1，2026-12-21）。
+                contentDescription = null,
+                modifier = Modifier.size(TAB_ITEM_ICON_SIZE),
+                tint = TextSecondary,
+            )
+            Text(
+                text = label,
+                style = TextStyle(
+                    fontSize = TAB_ITEM_LABEL_SIZE,
+                    // +3：12sp 的行高留到 15sp，"Today" 的 y 下伸部不被裁（H1）。
+                    lineHeight = (TAB_ITEM_LABEL_SIZE.value + 3).sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = TextSecondary,
+                maxLines = 1,
+            )
+        }
     }
 }
