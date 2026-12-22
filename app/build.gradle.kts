@@ -19,7 +19,9 @@ val keystoreProps: Map<String, String> = rootProject.file("keystore.properties")
 android {
     namespace = "com.hischedule.app"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
 
     signingConfigs {
@@ -114,7 +116,7 @@ dependencies {
     implementation(libs.kyant.shapes)
     // 把 baseline-prof.txt 安装到系统（ART）里；没有它，profile 不会自动生效。
     implementation(libs.androidx.profileinstaller)
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation(libs.junit)
     // android.jar 里的 org.json 是 Stub，JVM 单测里会直接抛异常；引入真实实现供测试用。
     testImplementation("org.json:json:20261213")

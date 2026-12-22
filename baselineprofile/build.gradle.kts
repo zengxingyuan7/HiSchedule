@@ -44,7 +44,9 @@ val keystoreProps: Map<String, String> = rootProject.file("keystore.properties")
 android {
     namespace = "com.hischedule.baselineprofile"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
 
     defaultConfig {
