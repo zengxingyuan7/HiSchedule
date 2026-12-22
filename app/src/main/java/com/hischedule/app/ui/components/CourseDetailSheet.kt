@@ -450,13 +450,14 @@ private fun weeksPrefix(group: CourseGroup, totalWeeks: Int): String {
 }
 
 /** 「非本周」描边小签：玻璃上不再多一层「面」，只画一圈边。
- *  字色随副题升墨（2026-12-22 方案一）：墨色副题旁灰签会读成漏改。 */
+ *  字色随副题升墨（2026-12-22 方案一）：墨色副题旁灰签会读成漏改。
+ *  字号 [AppType.Caption]（2026-12-23 R2：原 10sp 低于 HIG 最小 11pt）。 */
 @Composable
 private fun OtherWeekTag() {
     Text(
         text = "非本周",
         style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = AppType.Micro,
+            fontSize = AppType.Caption,
             fontWeight = FontWeight.Medium,
             color = TextPrimary,
         ),

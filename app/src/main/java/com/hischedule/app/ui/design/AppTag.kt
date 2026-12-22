@@ -18,7 +18,8 @@ import com.hischedule.app.ui.theme.InteractionPale
  * 这类东西原来有六份各自实现（更新日志的 `Tag`、关于页的 `FeatureBadge`、
  * 我的页的「测试功能」、学期页的「当前学期」/「浏览中」、课程详情的「非本周」、
  * 节次小胶囊），字号 9/10/11sp、圆角 4/6/8dp 各不相同，并排放在一行里就露馅。
- * 现在统一走这一枚：10sp / 中黑 / 圆角 6dp / 左右 6dp 上下 2dp。
+ * 现在统一走这一枚：11sp / 中黑 / 圆角 6dp / 左右 6dp 上下 2dp。
+ * 字号是 [AppType.Caption]（2026-12-23 R2：原 10sp 低于 HIG 最小 11pt）。
  *
  * @param container 底色。默认取 `InteractionPale`（那枚浅灰），要强调时传 `AccentPale` 等。
  * @param content 文字色。默认 `InteractionMuted`，与浅底配对的灰。
@@ -32,7 +33,7 @@ fun AppTag(
 ) {
     Text(
         text = text,
-        fontSize = AppType.Micro,
+        fontSize = AppType.Caption,
         fontWeight = FontWeight.Medium,
         color = content,
         modifier = modifier

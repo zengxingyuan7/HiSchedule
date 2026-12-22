@@ -35,9 +35,9 @@ internal fun dockHeight(): Dp = DOCK_HEIGHT
  * **dock tab 不读这里**（`AppRoot.NavIcon` 保持 21dp + 9sp 不变）—— 用户明确说 tab 不要动，
  * 那颗标签本来就比胶囊文字小，跟着改反而会变大。
  *
- * 文字这一档用 [AppType.Micro]（10sp），不是随手写的 9sp：
- * 它是设计系统里「标签」那一档，再小下去「获取课表」四个字就糊了。
+ * 文字这一档用 [AppType.Caption]（11sp）：HIG Typography 的最小字号是 11pt（R2，2026-12-23），
+ * 原 10sp 低于下限；11sp 也是课格课名同款，「获取课表」四个字更清楚。
  */
 internal val DOCK_PILL_ICON_SIZE = 24.dp
-internal val DOCK_PILL_LABEL_SIZE: TextUnit = AppType.Micro
+internal val DOCK_PILL_LABEL_SIZE: TextUnit = AppType.Caption
 internal val DOCK_PILL_GAP = 2.dp
