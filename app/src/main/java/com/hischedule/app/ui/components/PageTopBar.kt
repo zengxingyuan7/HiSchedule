@@ -135,7 +135,8 @@ fun PageTopBar(
                     ) { label ->
                         if (label == null) {
                             Box(modifier = Modifier.padding(horizontal = BackIconPaddingH)) {
-                                // 槽位沿用返回圆钮那一档：30dp 槽 + 24dp 箭头 = 40dp 圆。
+                                // 槽位沿用返回圆钮那一档：30dp 槽 + 7dp×2 = 44dp 圆，
+                                // 圆态直径与 [RoundButtonSize] 一致。
                                 // 圆态 ↔「取消」文字胶囊之间补间宽度时才不会先跑偏。
                                 Box(
                                     modifier = Modifier.size(ChevronStyle.Size),
@@ -355,11 +356,11 @@ private fun <T> TopBarContentFade(
 }
 
 /**
- * 返回圆态图标左右的内边距：30dp 的图标槽 + 两侧各 5dp = 40dp，
+ * 返回圆态图标左右的内边距：30dp 的图标槽 + 两侧各 7dp = 44dp，
  * 正好等于 [RoundButtonSize]，LiquidActionButton 的「胶囊」在这个宽高比下就是一个圆。
  * 圆态和文字态之间切换时只差这几像素的内边距，宽度补间因此很轻。
  */
-private val BackIconPaddingH = 5.dp
+private val BackIconPaddingH = 7.dp
 
 /** 顶栏标题行的基准高度（不含状态栏）。ScrollPage 的默认 topBarHeight 与它同源。 */
 internal val PageTopBarBaseHeight = 56.dp

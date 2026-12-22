@@ -556,7 +556,8 @@ internal fun sortCoursesForDetail(courses: List<Course>, totalWeeks: Int): List<
     )
 
 /**
- * 详情面板右上角的编辑入口：40dp 点击区、20dp 铅笔图标，按下用整页同款灰块。
+ * 详情面板右上角的编辑入口：44dp 点击区、22dp 铅笔图标，按下用整页同款灰块。
+ * 尺寸对齐 HIG 控件默认 44×44（accessibility.md › Mobility，R3，2026-12-23）。
  *
  * 只负责跳到整门课详情，不在面板里直接改：面板仍然是一张「看」的面板，
  * 编辑 / 删除在详情页统一做。
@@ -584,5 +585,5 @@ private fun EditCourseAction(onClick: () -> Unit) {
     }
 }
 
-private val EditActionSize = 40.dp
-private val EditIconSize = 20.dp
+private val EditActionSize = 44.dp
+private val EditIconSize = 22.dp

@@ -24,8 +24,9 @@ import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextSecondary
 
-/** 动作胶囊的统一高度：主按钮与旁边的文字按钮同高，并排才不一个高一个矮。 */
-val SoftPillHeight = 40.dp
+/** 动作胶囊的统一高度：主按钮与旁边的文字按钮同高，并排才不一个高一个矮。
+ *  44dp 对齐 HIG 控件默认尺寸（accessibility.md › Mobility，R3，2026-12-23）。 */
+val SoftPillHeight = 44.dp
 
 /** 主胶囊的左右内边距。14dp ≈ 一个字的呼吸量；20dp 会让四字按钮显胖。 */
 val SoftPillPaddingH = 14.dp

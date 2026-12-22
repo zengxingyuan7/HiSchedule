@@ -146,5 +146,5 @@ private fun SuggestRow(
 /** 候选行高 46dp：比设置行（54dp）矮一点，几条叠在一起才不像又把一张表单铺下来。 */
 private val SUGGEST_ROW_HEIGHT = 46.dp
 
-/** × 的触摸区，比图标大一圈。 */
-private val SUGGEST_REMOVE_TOUCH = 40.dp
+/** × 的触摸区，比图标大一圈；44dp 对齐 HIG 控件默认尺寸（R3，2026-12-23）。 */
+private val SUGGEST_REMOVE_TOUCH = 44.dp

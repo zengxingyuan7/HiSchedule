@@ -29,11 +29,12 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.shadow.InnerShadow
 
-/** 圆钮直径：与左上角返回圆钮同尺寸，顶栏一排按钮不分大小。 */
-val RoundButtonSize: Dp = 40.dp
+/** 圆钮直径：与左上角返回圆钮同尺寸，顶栏一排按钮不分大小。44dp 对齐 HIG 控件默认
+ * 尺寸（accessibility.md › Mobility，R3，2026-12-23）——顶栏高 56dp 装得下。 */
+val RoundButtonSize: Dp = 44.dp
 
-/** 圆钮里图标的默认边长：40dp 的圆配 20dp 的符号，四周留白才均匀。 */
-val RoundButtonIconSize: Dp = 20.dp
+/** 圆钮里图标的默认边长：44dp 的圆配 22dp 的符号（直径一半），四周留白才均匀。 */
+val RoundButtonIconSize: Dp = 22.dp
 
 /**
  * 液态玻璃圆形图标按钮，配方来自仓库 demo 的 LiquidButton：
