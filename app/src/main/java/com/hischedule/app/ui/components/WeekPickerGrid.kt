@@ -58,6 +58,7 @@ import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.AccentFill
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.OnAccent
 import com.hischedule.app.ui.theme.TextPrimary
@@ -246,6 +247,9 @@ private fun SolidWeekGrid(
     val baseLabel = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
     // 语义色在组合期先取出来：Canvas 的绘制 lambda 不是 @Composable，读不到主题。
     val accent = Accent
+    // 实心选中格压白字（13sp）：底色走 AccentFill（深色 #0974DF，白字 4.59:1），
+    // 描边 / 文字仍走 Accent。
+    val accentFill = AccentFill
     val divider = Divider
     val onAccent = OnAccent
     val textPrimary = TextPrimary
@@ -292,7 +296,7 @@ private fun SolidWeekGrid(
                 val solid = style == WeekPickStyle.Solid
                 // 只有课表单选铺实心蓝底；添课多选是蓝色描边空心圆，绝不填充。
                 if (selected && solid) {
-                    drawCircle(color = accent, radius = radius, center = center)
+                    drawCircle(color = accentFill, radius = radius, center = center)
                 }
                 // 两面板线宽完全一致：未选 0.5dp 灰边、已选/本周 1.5dp 蓝边。
                 // 差别只在选中态——课表实心填充，添课蓝色描边不填充。

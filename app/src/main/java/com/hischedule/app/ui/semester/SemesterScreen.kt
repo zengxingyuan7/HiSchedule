@@ -77,6 +77,7 @@ import com.hischedule.app.ui.theme.TextSecondary
 import java.time.LocalDate
 import com.hischedule.app.ui.theme.OnAccent
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.AccentFill
 
 /**
  * 课表页（数据层仍是一「学期」一条）：按学年分组列出所有课表，点整行设为当前。
@@ -541,7 +542,7 @@ private fun RowAction(
         modifier = Modifier
             .size(CheckBoxSize)
             .clip(shape)
-            .background(if (isSelected) Accent else AppSurface)
+            .background(if (isSelected) AccentFill else AppSurface)
             .border(
                 width = 1.25.dp,
                 color = if (isSelected) Accent else Outline,

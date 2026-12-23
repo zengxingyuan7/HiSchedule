@@ -44,6 +44,7 @@ import com.hischedule.app.scraper.JwTicketStore
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.givenNameOf
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.LocalIsLandscape
 import com.hischedule.app.ui.components.settings.AccountHero
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
@@ -161,7 +162,11 @@ fun MineScreen(
     val showAccountMenu = showLogin || showLogout
     ScrollPage(
         scrollState = scrollState,
-        contentPadding = PaddingValues(top = 24.dp, bottom = 112.dp),
+        // 横屏 dock 竖排在左侧，底部不再为 dock 留 112dp；竖屏保持原口径。
+        contentPadding = PaddingValues(
+            top = 24.dp,
+            bottom = if (LocalIsLandscape.current) 32.dp else 112.dp,
+        ),
         spacing = SettingsStyle.CardGap,
         // 右上角「更多」圆钮占一个悬浮顶栏槽：topBarHeight 传 0，账号区仍从状态栏下
         // 24dp 起（页面本来没有标题栏，不为一颗按钮把整页往下推）。传了 topBar 也顺带

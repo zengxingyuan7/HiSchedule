@@ -39,7 +39,10 @@ private fun colorScheme(colors: AppColors, dark: Boolean): ColorScheme = if (dar
         onSurface = colors.textPrimary,
         surfaceVariant = colors.surfaceLow,
         onSurfaceVariant = colors.textSecondary,
-        surfaceTint = colors.ink,
+        // 深色不让 M3 用纯白 surfaceTint 给组件「提亮」；明暗层级显式给，不吃 M3 默认的偏紫深色。
+        surfaceTint = Color.Transparent,
+        surfaceBright = colors.surfaceHigh,
+        surfaceDim = colors.background,
 
         surfaceContainerLowest = colors.surfaceLowest,
         surfaceContainerLow = colors.surfaceLow,
@@ -52,8 +55,8 @@ private fun colorScheme(colors: AppColors, dark: Boolean): ColorScheme = if (dar
 
         error = colors.dangerInk,
         onError = Color.White,
-        errorContainer = Color(0xFF3B1512),
-        onErrorContainer = Color(0xFFFFDAD6),
+        errorContainer = colors.errorContainer,
+        onErrorContainer = colors.onErrorContainer,
 
         inverseSurface = colors.ink,
         inverseOnSurface = colors.onInk,
@@ -96,8 +99,8 @@ private fun colorScheme(colors: AppColors, dark: Boolean): ColorScheme = if (dar
 
         error = colors.dangerInk,
         onError = Color.White,
-        errorContainer = Color(0xFFFFE5E3),
-        onErrorContainer = Color(0xFF7A0F0A),
+        errorContainer = colors.errorContainer,
+        onErrorContainer = colors.onErrorContainer,
 
         inverseSurface = colors.ink,
         inverseOnSurface = colors.onInk,
@@ -108,6 +111,7 @@ private fun colorScheme(colors: AppColors, dark: Boolean): ColorScheme = if (dar
 
 private val LightColorScheme = colorScheme(LightAppColors, dark = false)
 private val DarkColorScheme = colorScheme(DarkAppColors, dark = true)
+private val DarkHighContrastColorScheme = colorScheme(DarkHighContrastAppColors, dark = true)
 
 /**
  * 圆角梯度整体放大：M3 默认的 4dp/8dp 在小控件（下拉菜单、Snackbar、输入框、chip）上偏尖，
@@ -132,13 +136,29 @@ private val AppShapes = Shapes(
  */
 val LocalDarkTheme = compositionLocalOf { false }
 
-/** 只用系统暗色开关，不提供应用内设置；状态栏图标跟随明暗反转。 */
+/**
+ * 只用系统暗色开关，不提供应用内设置；状态栏图标跟随明暗反转。
+ *
+ * [highContrast]：系统「高对比度文字」开关（Android 14+）。只在深色下切到
+ * [DarkHighContrastAppColors]（次级文字提亮、细边加硬、玻璃更实）；浅色保持原样。
+ */
 @Composable
 fun HiScheduleTheme(
     dark: Boolean = isSystemInDarkTheme(),
+    highContrast: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (dark) DarkAppColors else LightAppColors
+    val highContrastDark = dark && highContrast
+    val colors = when {
+        highContrastDark -> DarkHighContrastAppColors
+        dark -> DarkAppColors
+        else -> LightAppColors
+    }
+    val scheme = when {
+        highContrastDark -> DarkHighContrastColorScheme
+        dark -> DarkColorScheme
+        else -> LightColorScheme
+    }
     SystemBarsEffect(dark)
     // 这里不用 key(dark) 重建整棵子树。
     //
@@ -164,7 +184,7 @@ fun HiScheduleTheme(
         LocalWelcomeColors provides if (dark) DarkWelcomeColors else LightWelcomeColors,
     ) {
         MaterialTheme(
-            colorScheme = if (dark) DarkColorScheme else LightColorScheme,
+            colorScheme = scheme,
             typography = Typography,
             shapes = AppShapes,
             content = content,

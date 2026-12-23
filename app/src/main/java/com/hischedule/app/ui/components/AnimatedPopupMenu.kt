@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -54,7 +55,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -72,9 +72,11 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.LocalAppWindowWidth
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.MenuHighlight
+import com.hischedule.app.ui.theme.GlassEdge
 import com.hischedule.app.ui.theme.MenuOverlayFill
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -266,7 +268,8 @@ fun AnimatedPopupMenu(
     }
     val effectiveWidth = minOf(
         maxOf(width, widestLabelDp),
-        LocalConfiguration.current.screenWidthDp.dp - 16.dp,
+        // 上限读根布局实测宽度：旋转 / 改窗口不重建 Activity，LocalConfiguration 是旧值。
+        LocalAppWindowWidth.current - 16.dp,
     )
     // 0 尺寸占位节点：取父 Box 的边界作锚，和原先 Popup 的 alignment 同口径
     // （相对触发控件所在的 Box，而不是屏幕或占位节点自己）。
@@ -431,6 +434,8 @@ private fun PopupMenuPanel(
     val outerTop = menuTop - spacePx
 
     val menuFill = MenuOverlayFill
+    // 高光细边：深色白 14%，浅色透明（不画边）；菜单用的是 Highlight.Plain，没有库自带高光。
+    val glassEdge = GlassEdge
     // 阴影 lambda 用 remember 钉住引用：equals 比的是 lambda 身份，
     // 每帧新建一个就等于每帧通知 ShadowNode 重录阴影。固定之后整段动画只录一次。
     val shadow: () -> Shadow = remember {
@@ -514,6 +519,13 @@ private fun PopupMenuPanel(
                         },
                         highlight = { Highlight.Plain },
                         onDrawSurface = { drawRect(menuFill) },
+                    )
+                    .then(
+                        if (glassEdge != Color.Transparent) {
+                            Modifier.border(1.dp, glassEdge, RoundedRectangle(22.dp))
+                        } else {
+                            Modifier
+                        },
                     )
                     // 面板自己吃掉边缘 / 空白点击：否则点到圆角外或列表上下 6dp padding 上
                     // 会穿透到后面的全屏收起层，菜单当场关掉（同 GlassSheetCard 的遮罩坑）。

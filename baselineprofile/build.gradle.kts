@@ -7,8 +7,9 @@ plugins {
 /**
  * Baseline Profile 采集模块（Macrobenchmark）。
  *
- * 它不算业务代码：只在真机 / 模拟器上跑一遍「冷启动 → 进今日页 → 点成绩」的固定路线，
- * 把这次执行真正走到的类与方法记下来，生成 `app/src/main/baseline-prof.txt`。
+ * 它不算业务代码：只在真机 / 模拟器上跑一遍正常使用的固定路线（冷启动 → 今日页 → 成绩 / 考试 /
+ * 空教室 → 课表 → 我的），把这次执行真正走到的类与方法记下来，生成 `app/src/main/baseline-prof.txt`。
+ * 不录横屏旋转、深浅色切换、字号切换这类改系统设置的路径；开头自动注入种子数据。
  * 之后安装 App 时由 `androidx.profileinstaller` 把这份 profile 交给系统预编译，
  * 冷启动和首次进二级页才不会一次性花上百毫秒去现编译。
  *
@@ -16,6 +17,11 @@ plugins {
  * 「禁用权限监控」，否则 instrumentation 拉不起来）：
  *
  *     ./gradlew :baselineprofile:connectedBenchmarkAndroidTest
+ *
+ * 只跑生成器（不跑 jank 套件）：
+ *
+ *     ./gradlew :baselineprofile:connectedBenchmarkAndroidTest \
+ *       -Pandroid.testInstrumentationRunnerArguments.class=com.hischedule.baselineprofile.BaselineProfileGenerator
  *
  * 产物在：
  *     baselineprofile/build/outputs/connected_android_test_additional_output/
@@ -27,7 +33,8 @@ plugins {
  * - macrobenchmark 必须 ≥ 1.4.x。1.3.x 在 Android 16/17 上解析不了 `am start -W` 的启动统计，
  *   报 "Unable to confirm activity launch completion"（一加 ColorOS 上实测）。
  * - **每次跑完测试都会卸载被测 App**（instrumentation 的收尾），本地课表 / 登录态 / 成绩缓存
- *   一起没。真要保数据，跑之前先备份 `files/` 与数据库。
+ *   一起没。生成器开头由 benchmark 变体的 `SeedDataActivity` 整库注入种子数据，不依赖原数据。
+ * - `BaselineProfileRule.collect` 会重复迭代直到 profile 稳定（最多 15 轮，每轮约 40–50 秒）。
  */
 
 // 和 app 用同一份签名：benchmark 模块与被测 App 包名不同但签名必须一致，否则装不上。

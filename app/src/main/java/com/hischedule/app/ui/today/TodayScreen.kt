@@ -36,8 +36,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,6 +78,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.LocalIsLandscape
 import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.MotionScale
@@ -143,6 +146,8 @@ fun TodayScreen(
     onOpenAccount: () -> Unit,
     onOpenSemesters: () -> Unit,
     onOpenAddCourse: () -> Unit,
+    // 议程卡 / 小注首次完成布局时回调一次：宿主据此撤系统 splash（见 AppRoot）。
+    onContentLaidOut: () -> Unit = {},
 ) {
     val activeSemester by vm.activeSemester.collectAsState()
     val selectedSemester by vm.selectedSemester.collectAsState()
@@ -150,6 +155,19 @@ fun TodayScreen(
     val selectedCourses by vm.selectedCourses.collectAsState()
     val semesters by vm.semesters.collectAsState()
     val settings by vm.settings.collectAsState()
+    // 首屏数据就绪（学期 / 当前课表 / 课程都读过一次）。冷启动头几十毫秒里这些流还是初值，
+    // 直接画会把「还没有课表」或「今天没有课」的空态卡先摆出来，数据一到再换聚焦卡，
+    // 中间的 animateContentSize 就会把卡片从矮拉到高：看到卡片只露出下半截、卡下小注
+    // 过一会儿才展开。等 dataReady 之后再画卡片，并让卡片首次出现时不带高度动画。
+    val dataReady by vm.dataReady.collectAsState()
+    var contentReady by remember { mutableStateOf(dataReady) }
+    LaunchedEffect(dataReady) {
+        if (!dataReady || contentReady) return@LaunchedEffect
+        // 多等两帧：dataReady 只保证库读过一次，stateIn 的课程流可能晚一两帧才铺到界面。
+        withFrameNanos { }
+        withFrameNanos { }
+        contentReady = true
+    }
     // 今日页也要读考试：考试那天的第一件事不是「上到哪一节」，是「几点考、在哪考」。
     val exams by vm.exams.collectAsState()
 
@@ -194,7 +212,9 @@ fun TodayScreen(
     }
 
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomContentPadding = navBar + DOCK_BOTTOM_MARGIN + dockHeight() + AppSpacing.Xl
+    // 横屏 dock 竖排在左侧，底部不再为 dock 留白；竖屏保持原口径。
+    val bottomContentPadding = navBar +
+        (if (LocalIsLandscape.current) 0.dp else DOCK_BOTTOM_MARGIN + dockHeight()) + AppSpacing.Xl
 
     // 今天有考试就先摆考试：只挑 `date == 今天` 的场次，不跟学期走——今天这场无论从哪个
     // 学期导进来的都该露出来；同一天上午一场、下午一场时按开考时间排，缺时间的排最后。
@@ -260,9 +280,22 @@ fun TodayScreen(
                 // AgendaCard 是两个不同调用点，动画必须挂在跨分支一直存在的节点上才生效。
                 // 用 Column 而不是 Box：每个分支都是「卡 + 卡下小注」的纵向兄弟，Box 会叠在一起。
                 // 只补间高度、内容即时切换（Q2=1）；Reduce Motion 下 springOrSnap 直接跳终态。
+                // 冷启动数据未就绪前不画议程卡：先画空态再换聚焦卡，高度弹簧会把卡片
+                // 从矮拉到高（卡片先只露下半截、小注后展开）。就绪后整块一次性出现，
+                // animateContentSize 只负责之后「有课 ↔ 没课」的切换。
+                // 首次布局完成时回调一次（onGloballyPositioned 在 layout 阶段触发，
+                // 此时议程卡与小注已经摆好位置，宿主可以立刻放行首屏）。
+                var contentLaidOut by remember { mutableStateOf(false) }
+                if (contentReady) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned {
+                            if (!contentLaidOut) {
+                                contentLaidOut = true
+                                onContentLaidOut()
+                            }
+                        }
                         .animateContentSize(
                             animationSpec = MotionScale.springOrSnap(
                                 dampingRatio = 0.9f,
@@ -381,6 +414,7 @@ fun TodayScreen(
                             }
                         }
                     }
+                }
                 }
                 }
             }

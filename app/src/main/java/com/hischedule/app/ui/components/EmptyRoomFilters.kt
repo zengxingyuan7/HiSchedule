@@ -64,6 +64,7 @@ import kotlin.math.roundToInt
 import java.time.LocalDate
 import com.hischedule.app.ui.theme.OnAccent
 import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.AccentFill
 
 /**
  * 空教室查询条件：周历、节次、地点三段始终可见的查询栏。
@@ -349,7 +350,7 @@ private fun DayRow(
             (1..DaysPerWeek).forEach { day ->
                 val selected = day == dayOfWeek
                 val fill by animateColorAsState(
-                    targetValue = if (selected) Accent else Color.Transparent,
+                    targetValue = if (selected) AccentFill else Color.Transparent,
                     animationSpec = tween(MotionScale.of(AppMotion.Fade)),
                     label = "dayFill",
                 )
@@ -424,7 +425,7 @@ private fun SectionRail(
                 blocks.forEachIndexed { index, block ->
                     val selected = block.first in selectedBlocks
                     val fill by animateColorAsState(
-                        targetValue = if (selected) Accent else Color.Transparent,
+                        targetValue = if (selected) AccentFill else Color.Transparent,
                         animationSpec = tween(MotionScale.of(AppMotion.Fade)),
                         label = "sectionFill",
                     )

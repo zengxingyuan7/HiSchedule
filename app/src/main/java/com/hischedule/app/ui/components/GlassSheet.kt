@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -21,9 +22,14 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,10 +58,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.LocalAppWindowHeight
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.GlassSheetFadeFill
+import com.hischedule.app.ui.theme.GlassEdge
 import com.hischedule.app.ui.theme.GlassSheetFill
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
@@ -380,10 +390,23 @@ fun GlassSheetCard(
     val surface = rememberUpdatedState(
         if (sheetBackdrop == null) GlassSheetFadeFill else GlassSheetFill,
     )
+    // 高光细边：深色白 14%，浅色透明（不画边，浅色外观保持不变）。
+    val glassEdge = GlassEdge
+
+    // 最大高度：横屏高度只有 360dp 上下，长面板不限高会顶出屏幕上沿；超过时由内容自己
+    // 纵向滚动（见 CourseDetailContent）。竖屏内容高度低于上限，观感与改动前一致。
+    // 高度读根布局实测值（LocalAppWindowHeight）：旋转不重建 Activity 时 LocalConfiguration
+    // 是启动时的旧值，不能拿来限高。
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val maxCardHeight: Dp =
+        (LocalAppWindowHeight.current - statusTop - AppLayout.SheetTopGap).coerceAtLeast(0.dp)
 
     Box(
         modifier = modifier
+            // 宽屏限宽 640dp 居中贴底（竖屏 < 640dp 不生效）。
+            .widthIn(max = AppLayout.SheetMaxWidth)
             .fillMaxWidth()
+            .heightIn(max = maxCardHeight)
             // 悬浮卡：左右各留一条缝、底边也浮起来；贴底 sheet 零留缝、直接连到屏幕底。
             .then(
                 if (connectedToBottom) Modifier
@@ -400,15 +423,24 @@ fun GlassSheetCard(
                     blur(SHEET_BLUR.toPx())
                 },
                 onDrawSurface = { drawRect(surface.value) },
+            )
+            .then(
+                if (glassEdge != Color.Transparent) Modifier.border(1.dp, glassEdge, shape)
+                else Modifier,
             ),
     ) {
+        // 矮窗（手机横屏）收紧上下留白：配合滚轮行高收紧，标题 + 滚轮 + 按钮才放得进一屏。
+        val compact = LocalAppWindowHeight.current < AppLayout.CompactSheetHeight
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .then(
                     if (connectedToBottom) Modifier.padding(bottom = navBar + SHEET_CONNECTED_BOTTOM)
-                    else Modifier.padding(top = 22.dp, bottom = 20.dp),
+                    else Modifier.padding(
+                        top = if (compact) 14.dp else 22.dp,
+                        bottom = if (compact) 12.dp else 20.dp,
+                    ),
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             content = content,
@@ -507,6 +539,8 @@ fun GlassSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     GlassSheetCard(modifier, connectedToBottom) {
+        // 矮窗（手机横屏）收紧标题 / 说明 / 按钮之间的留白，把高度让给滚轮与按钮。
+        val compact = LocalAppWindowHeight.current < AppLayout.CompactSheetHeight
         val drag = LocalSheetDrag.current
         val currentDrag = rememberUpdatedState(drag)
         val headerDragState = rememberDraggableState { delta -> currentDrag.value?.dragBy(delta) }
@@ -539,7 +573,7 @@ fun GlassSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (note != null) {
-                Spacer(Modifier.height(AppSpacing.Sm))
+                Spacer(Modifier.height(if (compact) 4.dp else AppSpacing.Sm))
                 Text(
                     text = note,
                     style = DialogType.Note,
@@ -550,13 +584,28 @@ fun GlassSheet(
             }
         }
         if (note != null) {
-            Spacer(Modifier.height(AppSpacing.Md))
+            Spacer(Modifier.height(if (compact) 10.dp else AppSpacing.Md))
         } else {
-            Spacer(Modifier.height(AppSpacing.Lg))
+            Spacer(Modifier.height(if (compact) 10.dp else AppSpacing.Lg))
         }
-        content()
-        if (cancelText != null || confirmText != null) {
-            Spacer(Modifier.height(AppSpacing.Xl))
+        val hasActions = cancelText != null || confirmText != null
+        if (hasActions) {
+            // 内容区可伸缩 + 可滚：矮窗 / 大字号下面板被 GlassSheetCard 限高时，先压缩内容区，
+            // 底部「取消 / 确定」始终留在面板里（以前 Column 顺序测量，内容一高按钮就被挤成 0 高）。
+            // 没有按钮的面板（课程详情）自己管理滚动与 weight，保持原样直出。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                content()
+            }
+        } else {
+            content()
+        }
+        if (hasActions) {
+            Spacer(Modifier.height(if (compact) 12.dp else AppSpacing.Xl))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -1,5 +1,6 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import com.hischedule.app.ui.DOCK_PILL_LABEL_SIZE
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.GlassButtonFill
+import com.hischedule.app.ui.theme.GlassEdge
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.backdrop.drawBackdrop
@@ -111,6 +113,9 @@ fun GlassDock(
     // 换成 State 后：颜色变 → 绘制期读到的是新值，快照系统自动把这一层标脏重绘；
     // 颜色没变则一次都不多画。
     val surfaceColor = rememberUpdatedState(surface)
+    // 高光细边：深色白 14%，浅色透明（不画边）。
+    val glassEdge = GlassEdge
+    val pillShape = RoundedCornerShape(percent = 50)
     val animationScope = rememberCoroutineScope()
     val highlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
@@ -156,6 +161,10 @@ fun GlassDock(
                     )
                 },
                 onDrawSurface = { drawRect(surfaceColor.value) },
+            )
+            .then(
+                if (glassEdge != Color.Transparent) Modifier.border(1.dp, glassEdge, pillShape)
+                else Modifier,
             )
             .clickable(
                 enabled = enabled,

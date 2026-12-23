@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CardDivider
+import com.hischedule.app.ui.theme.CardHairline
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -71,11 +73,18 @@ fun AgendaCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val shape = RoundedCornerShape(AppRadius.Card)
+    // 深色卡片细边：纯黑底上勾出卡片轮廓（浅色 CardHairline 为透明，不画边）。
+    val hairline = CardHairline
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(AppRadius.Card))
-            .background(AppSurface),
+            .clip(shape)
+            .background(AppSurface)
+            .then(
+                if (hairline != Color.Transparent) Modifier.border(0.5.dp, hairline, shape)
+                else Modifier,
+            ),
         content = content,
     )
 }

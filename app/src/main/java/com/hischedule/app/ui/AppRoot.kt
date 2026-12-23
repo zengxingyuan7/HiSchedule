@@ -17,12 +17,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -73,7 +78,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -103,7 +107,11 @@ import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.JwSchools
 import com.hischedule.app.ui.components.CreateSemesterSheet
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.LocalAppWindowHeight
+import com.hischedule.app.ui.design.LocalAppWindowWidth
+import com.hischedule.app.ui.design.LocalIsLandscape
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.components.GlassSheetHost
 import com.hischedule.app.ui.components.AppConfirmDialog
@@ -373,6 +381,11 @@ fun AppRoot(
      * 这里以整个对象为 key 消费——同一落点连点两次也能各自触发一次。
      */
     hotShortcut: ShortcutTarget? = null,
+    /**
+     * 首屏已完整就绪（数据读完、当前页内容已组合并完成布局）：系统 splash 保持到这一下
+     * 才撤（见 MainActivity 的 holdSplashUntilFirstScreen）。回调只会在主线程触发一次。
+     */
+    onFirstScreenReady: () -> Unit = {},
 ) {
     // 上次离开时停在哪一页（见 NavStateStore）。
     //
@@ -521,13 +534,25 @@ fun AppRoot(
     // dataReady 门控：库还没读完时 semester 不确定，此时建 Pager 会先落在第 1 周、
     // 数据到了再滚到本周（闪一下第一周）。等它就绪，第一帧落点就是本周。
     val dataReady by vm.dataReady.collectAsState()
-    LaunchedEffect(dataReady) {
-        if (!dataReady) return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
+    // 首屏已放行（系统 splash 已撤）标志 + 放行动作（只执行一次）。
+    // 预热其它 tab 页要等它之后再做：预热是组合整张课表网格 + 「我的」页，很重；
+    // 以前 dataReady 后两帧就开始预热，正好和首屏卡片组合、绘制以及撤 splash 挤在一起，
+    // 实测把「打开到看见完整首页」多拖了三四百毫秒。现在挪到首屏真正画完之后的空闲帧。
+    var splashReleased by remember { mutableStateOf(false) }
+    val releaseFirstScreen: () -> Unit = {
+        if (!splashReleased) {
+            splashReleased = true
+            onFirstScreenReady()
+        }
+    }
+    LaunchedEffect(dataReady, splashReleased) {
+        if (!dataReady || !splashReleased) return@LaunchedEffect
+        // 放行发生在首屏布局完成、绘制之前：再空三帧，等完整首屏真正画到屏幕上，
+        // 再开始预热其它页，别和首屏绘制抢主线程。
+        repeat(3) { withFrameNanos { } }
         // 恢复进来时当前页可能不是今日页：只预热「当前页旁边那一页」，别把用户正在看的
         // 页当预热层。当前是今日页就预热本周；否则不预热（那页本就在 composedTabs 里可见）。
-        // 用户可能在这两帧里就点了 tab（selectTab 会清空预热集合并把目标页纳入组合）：
+        // 用户可能在这几帧里就点了 tab（selectTab 会清空预热集合并把目标页纳入组合）：
         // 那时 tabIndex 已经变了，别再抢占。
         if (tabIndex != TAB_TODAY) return@LaunchedEffect
         if (TAB_WEEK !in composedTabs) {
@@ -579,9 +604,34 @@ fun AppRoot(
     // 首启引导：只在冷启动、且没做过引导时显示。写在 DataStore，和账号 / 数据无关，不进备份。
     val settingsStore = remember(context) { SettingsDataStore(context.applicationContext) }
     var showOnboarding by remember { mutableStateOf(false) }
+    // 引导标记是否已经读过一次：null 意义上的「还没判断完」——没读完之前既不能说
+    // 「要显示欢迎页」也不能说「直接进 tab 页」，首屏就绪的放行要等它落定。
+    var onboardingChecked by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val firstTime = !settingsStore.onboardingDone.first()
         if (firstTime) showOnboarding = true
+        onboardingChecked = true
+    }
+
+    // 首屏就绪放行（撤系统 splash 的时机），按路径分三种：
+    // - 首启欢迎页：引导标记一读完就放行——欢迎页本身就是完整首屏，不依赖课表数据；
+    // - 今日页（绝大多数冷启动）：TodayScreen 的议程卡 / 小注真正完成布局时直接回调
+    //   releaseFirstScreen（见 TodayScreen 的 onContentLaidOut），零额外帧等待；
+    // - 恢复 / 快捷方式落在其它 tab 页：这些页没有议程卡，dataReady 后两帧内容已布局。
+    // 放行后 splash 撤掉的第一眼就是完整页面，不会先露页头、过一会儿再补卡片。
+    // 热启动 / 旋转重建不会重走系统 splash，这个回调只是把标志置位，无副作用。
+    LaunchedEffect(dataReady, onboardingChecked, showOnboarding, tabIndex) {
+        if (!onboardingChecked) return@LaunchedEffect
+        if (showOnboarding) {
+            releaseFirstScreen()
+            return@LaunchedEffect
+        }
+        if (!dataReady) return@LaunchedEffect
+        if (tabIndex != TAB_TODAY) {
+            withFrameNanos { }
+            withFrameNanos { }
+            releaseFirstScreen()
+        }
     }
     // 我的页账号卡要解密 Keystore 里的密码与票据（首次初始化可能有几十到上百毫秒）。
     // 冷启动就在后台预热并缓存，第一次切到「我的」时不再在主线程现场解密。
@@ -594,8 +644,9 @@ fun AppRoot(
 
     // ---------------------------------------------------------------- 欢迎页退场衔接
     // 冷启动开屏完全交给系统默认 splash（主题里的 windowSplashScreenBackground /
-    // windowSplashScreenAnimatedIcon，深浅色由 values-night 自动切换），首帧画好系统就
-    // 撤掉 splash、直接露出页面，不做任何人为的图标/页面交接动画。
+    // windowSplashScreenAnimatedIcon，深浅色由 values-night 自动切换），不做任何人为的
+    // 图标/页面交接动画；但 splash 不跟着「第一帧」撤，而是保持到首屏完整就绪
+    // （见上面的 onFirstScreenReady 与 MainActivity 的 holdSplashUntilFirstScreen）。
     // 这里只保留「首启欢迎页点按钮离开」时，底层 App 淡入上浮接上欢迎页淡出这一下。
     val welcomeReveal = remember { Animatable(0f) }
     val welcomeRevealActive = remember { mutableStateOf(false) }
@@ -986,7 +1037,11 @@ fun AppRoot(
 
     // 整个 App 自己在最底下铺一层页面底色（AppBackground 纯色，2026-12-17 主题重做后
     // 不再铺环境柔光）。二级页（SubPage）、滚动页录制层（ScrollPage）与这里同源。
-    Box(
+    //
+    // BoxWithConstraints：全 App 唯一窗口尺寸来源。MainActivity 固定了简体中文的
+    // ConfigurationContext，旋转 / 改窗口不重建 Activity 时 LocalConfiguration 不更新，
+    // 宽高一律从根布局实测约束取（横竖屏判断、dock 位置、各页避让都读这里下发的值）。
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             // 页面底：中性系统灰纯色（不再铺环境柔光）。
@@ -1010,6 +1065,13 @@ fun AppRoot(
                 })
             },
     ) {
+        // 横屏（可用宽 > 高）：底部液态玻璃 dock 竖起到左侧、避让摄像头。
+        val landscape = maxWidth > maxHeight
+        CompositionLocalProvider(
+            LocalAppWindowWidth provides maxWidth,
+            LocalAppWindowHeight provides maxHeight,
+            LocalIsLandscape provides landscape,
+        ) {
         // 首启欢迎页显示期间不组合底下的整棵 App：欢迎页是实心底盖住整屏的，底下这棵 App
         // 本来也看不见；等欢迎页关掉再挂上，两边的首帧不在同一帧里挤主线程。
         if (!showOnboarding) {
@@ -1099,6 +1161,20 @@ fun AppRoot(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            // 横屏：tab 页内容收进左侧 dock 右边，并避让摄像头（左）/ 导航条（右）。
+                            // 竖屏不加任何额外 padding，行为与改动前逐像素一致。
+                            .then(
+                                if (landscape) {
+                                    Modifier
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                                        )
+                                        // 8dp 间隙 + 56dp 竖排 dock + 8dp 间隙
+                                        .padding(start = dockHeight() + 16.dp)
+                                } else {
+                                    Modifier
+                                },
+                            )
                             // 二级页转场期锁住底层 tab 的输入：dockVisible 进子页立刻 false、
                             // 返回等子页退干净才 true，正好覆盖「子页在动、tab 还露着」的全程。
                             // 不锁的话这段窗口里点露出来的 tab 按钮，会再开一个二级页。
@@ -1134,6 +1210,9 @@ fun AppRoot(
                                     onOpenAccount = { openLogin(LOGIN_ORIGIN_IMPORT) },
                                     onOpenSemesters = { navigateSub(ROUTE_SEMESTERS) },
                                     onOpenAddCourse = { navigateSub(ROUTE_ADD_COURSE) },
+                                    // 议程卡 / 小注完成布局：放行首屏（撤 splash），
+                                    // 零额外帧等待，第一眼就是完整页面。
+                                    onContentLaidOut = releaseFirstScreen,
                                 )
                             },
                             week = {
@@ -1238,7 +1317,18 @@ fun AppRoot(
                         // 首启点登录：欢迎页淡出后 NavHost 首帧直接落在登录页，不再经 tab 根
                         // 闪一下再滑入。该值在 NavHost 存活期稳定；欢迎页重新显示时才复位。
                         startDestination = if (welcomeStartAtLogin) ROUTE_LOGIN else ROUTE_TABS,
-                        modifier = Modifier.fillMaxSize(),
+                        // 横屏二级页避让左右安全区（摄像头 / 侧边导航条）；竖屏横向 inset 为 0。
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (landscape) {
+                                    Modifier.windowInsetsPadding(
+                                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
                         // 二级页统一走水平 push/pop：
                         // 子页从右边整屏滑入、盖住我的页；我的页同时被挤到左边（tab 页用 tabShift，
                         // 二级页叠二级页时用 exitTransition 让同样一段 22%），返回时两者一起倒放。
@@ -1524,16 +1614,21 @@ fun AppRoot(
         //
         // 160dp 是两侧共留的边距（原来是 144dp）。dock 高度缩到 56 之后，
         // 如果宽度不动，格子会显得又宽又扁、图标像是被摊开贴在一条长条上。
-        val dockWidth = with(LocalConfiguration.current) {
-            ((screenWidthDp.dp - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp
-        }
-        // dock 隐藏位移按实际（随字号放大的）dock 高度算，保证完全滑出屏幕下沿。
+        // 宽度读根布局实测宽度（LocalAppWindowWidth）并封顶 252dp：竖屏与改动前一致，
+        // 宽屏不拉长。横屏时 dock 竖排在左侧，用不到这个宽度。
+        val dockWidth = minOf(
+            ((LocalAppWindowWidth.current - 160.dp - 8.dp) / 3f) * TAB_COUNT.toFloat() + 8.dp,
+            AppLayout.DockMaxWidth,
+        )
+        // dock 隐藏位移：竖屏从下沿滑出（按 dock 高度算）；横屏从左沿滑出（160dp 足够越过
+        // 摄像头避让区 + dock 宽度）。
         val dockHiddenShift = dockHeight() + DOCK_BOTTOM_MARGIN + 24.dp
+        val dockHiddenShiftX = 160.dp
 
         // dock 常驻组合、显隐只用 offset 平移（布局阶段，不建绘制层）。
         // 之前用 AnimatedVisibility + fadeIn/slideInVertically，二者都走 graphicsLayer，
         // 会建离屏合成层 —— 玻璃阴影首帧按矩形画、呈方角，随后弹回圆角，就是「闪一下」的根因
-        // （和回到本周胶囊同源）。这里保留组合、把整条推到屏幕下沿外来隐藏。
+        // （和回到本周胶囊同源）。这里保留组合、把整条推到屏幕外隐藏。
         val dockSlide by animateFloatAsState(
             // 只跟 dockVisible 走：dock 与二级页永不同框，玻璃下面永远是 tab 页内容。
             targetValue = if (dockVisible) 0f else 1f,
@@ -1545,34 +1640,47 @@ fun AppRoot(
             ),
             label = "dockSlide",
         )
+        val dockReveal = maxOf(
+            dockSlide,
+            if (welcomeRevealActive.value) 1f - welcomeReveal.value else 0f,
+        )
         // 直接使用 Kyant0/AndroidLiquidGlass 官方示例的 LiquidBottomTabs 组件源码，
         // 不是自己用 Modifier 拼的毛玻璃。
         //
         // dock 本体：两侧不再挂任何按钮——切周回到课表左上角标题，
-        // 导入移到课表右上角「更多」右边。外层不再为侧边按钮预留空间，
-        // dock 宽度就是它自己，位置仍是屏幕正中。
+        // 导入移到课表右上角「更多」右边。竖屏贴底居中；横屏同一套液态玻璃竖起来立在
+        // 左侧，先让开左侧摄像头（挖孔）安全区再留 8dp，材质 / 折射 / 水滴动画完全不变。
         Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .width(dockWidth)
-                .navigationBarsPadding()
-                // 和 DOCK_HEIGHT 一起定义在 DockMetrics：周课表要靠这两个数把内容停在 dock 上沿。
-                .padding(bottom = DOCK_BOTTOM_MARGIN)
-                // slide=1 时整条滑到屏幕下沿外；slide=0 就位。平移全程不建绘制层，
-                // 玻璃阴影的圆角不会因合成而闪一下。
-                // 欢迎页退场衔接时 dock 跟着页面淡入一起从下沿滑上来；其余时候 0。
-                .offset(
-                    y = dockHiddenShift * maxOf(
-                        dockSlide,
-                        if (welcomeRevealActive.value) 1f - welcomeReveal.value else 0f,
-                    ),
-                ),
+            modifier = if (landscape) {
+                Modifier
+                    .align(Alignment.CenterStart)
+                    // 避让摄像头：横屏挖孔在左侧，safeDrawing.left 给出避让宽度；
+                    // 窗口本身已避让时该值为 0，x=0 即摄像头右侧，再留 8dp 呼吸。
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Left))
+                    .padding(start = 8.dp)
+                    .width(dockHeight())
+                    .height(dockHeight() * TAB_COUNT + 8.dp)
+                    .offset(x = -dockHiddenShiftX * dockReveal)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .width(dockWidth)
+                    .navigationBarsPadding()
+                    // 和 DOCK_HEIGHT 一起定义在 DockMetrics：周课表要靠这两个数把内容停在 dock 上沿。
+                    .padding(bottom = DOCK_BOTTOM_MARGIN)
+                    // slide=1 时整条滑到屏幕下沿外；slide=0 就位。平移全程不建绘制层，
+                    // 玻璃阴影的圆角不会因合成而闪一下。
+                    // 欢迎页退场衔接时 dock 跟着页面淡入一起从下沿滑上来；其余时候 0。
+                    .offset(y = dockHiddenShift * dockReveal)
+            },
         ) {
             LiquidBottomTabs(
                 selectedTabIndex = { tabIndex },
                 onTabSelected = selectTab,
                 backdrop = glassBackdrop,
                 tabsCount = TAB_COUNT,
+                vertical = landscape,
+                modifier = if (landscape) Modifier.fillMaxSize() else Modifier,
             ) {
                 repeat(TAB_COUNT) { index ->
                     LiquidBottomTab(
@@ -1701,6 +1809,7 @@ fun AppRoot(
         // 这里原来还有一张「开学日期对一下」的提醒卡（教务导完、课表本来是空的就问一句）。
         // 已删除：现在导课的开学日取自校历第 1 周，落库的就是真值，再问一遍只是打扰。
         // 需要改日期的人在「课表管理」里自己改。
+        }
     }
 }
 

@@ -33,11 +33,12 @@ val LightWelcomeColors = WelcomeColors(
 
 val DarkWelcomeColors = WelcomeColors(
     base = Color(0xFF000000),
-    glow = Color(0xFF0A84FF).copy(alpha = 0.20f),
+    // 2026-12-23 暗色重做：柔光取 2025-06 参考档 systemBlue #0091FF（与 Accent 同源）。
+    glow = Color(0xFF0091FF).copy(alpha = 0.20f),
     cardFill = Color(0xFF1C1C1E),
     cardStroke = Color(0x1FFFFFFF),
     wellFill = Color(0xFF2C2C2E),
-    swash = Color(0xFF0A84FF).copy(alpha = 0.24f),
+    swash = Color(0xFF0091FF).copy(alpha = 0.24f),
 )
 
 /** 必须用 compositionLocalOf（追踪读取），切深浅时欢迎页才会跟着翻转。 */

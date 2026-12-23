@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -197,27 +199,37 @@ private fun CourseDetailContent(
         cancelText = null,
         connectedToBottom = true,
     ) {
-        groups.forEachIndexed { index, group ->
-            // 分割线只在「两门课之间」：组与组之间画一条发丝线，组内部不画。
-            if (index > 0) {
-                Spacer(Modifier.height(AppSpacing.Xl))
-                CourseGroupHairline()
-                Spacer(Modifier.height(AppSpacing.Xl))
+        // 内容区可滚：横屏 / 矮窗下面板被 GlassSheetCard 限高，多组详情放不下时在这里纵向
+        // 滚动。weight(fill = false) 只占内容实际需要的高度、超出才滚动，竖屏观感不变；
+        // 滚动区不接 LocalSheetDrag，下拉关闭仍只挂在抓柄 + 标题区，滑详情不会误关面板。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            groups.forEachIndexed { index, group ->
+                // 分割线只在「两门课之间」：组与组之间画一条发丝线，组内部不画。
+                if (index > 0) {
+                    Spacer(Modifier.height(AppSpacing.Xl))
+                    CourseGroupHairline()
+                    Spacer(Modifier.height(AppSpacing.Xl))
+                }
+                // 一组只讲一门课：它的行全都不在本周，才算「非本周」组。
+                // 同格既压着本周课、又压着别的周的非本周课时，两组各自说各自的状态。
+                val groupOtherWeek = group.courses.all { it.id in otherWeekIds }
+                CourseDetailSection(
+                    group = group,
+                    totalWeeks = totalWeeks,
+                    periodTimes = periodTimes,
+                    // 同一门课的圆点取和课表格子一样的色；非本周统一用灰调。
+                    tone = if (groupOtherWeek) DimmedCourseTone
+                           else toneMap[group.name] ?: courseTone(group.name, CourseTones),
+                    isOtherWeek = groupOtherWeek,
+                    currentWeekIds = currentWeekIds,
+                    onEdit = onEdit,
+                )
             }
-            // 一组只讲一门课：它的行全都不在本周，才算「非本周」组。
-            // 同格既压着本周课、又压着别的周的非本周课时，两组各自说各自的状态。
-            val groupOtherWeek = group.courses.all { it.id in otherWeekIds }
-            CourseDetailSection(
-                group = group,
-                totalWeeks = totalWeeks,
-                periodTimes = periodTimes,
-                // 同一门课的圆点取和课表格子一样的色；非本周统一用灰调。
-                tone = if (groupOtherWeek) DimmedCourseTone
-                       else toneMap[group.name] ?: courseTone(group.name, CourseTones),
-                isOtherWeek = groupOtherWeek,
-                currentWeekIds = currentWeekIds,
-                onEdit = onEdit,
-            )
         }
     }
 }

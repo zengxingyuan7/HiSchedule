@@ -1,5 +1,6 @@
 package com.hischedule.app.ui.components.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +24,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CardDivider
+import com.hischedule.app.ui.theme.CardHairline
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextSecondary
 
@@ -202,9 +205,12 @@ fun SettingsCard(
         CompositionLocalProvider(
             LocalSettingsDividerInsets provides SettingsDividerInsets(dividerStart, dividerEnd),
         ) {
+            // 深色卡片细边：纯黑底上勾出卡片轮廓（浅色 CardHairline 为透明，不画边）。
+            val hairline = CardHairline
             Surface(
                 shape = RoundedCornerShape(SettingsStyle.CardCorner),
                 color = AppSurface,
+                border = if (hairline != Color.Transparent) BorderStroke(0.5.dp, hairline) else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SettingsStyle.ScreenPadding),

@@ -127,6 +127,7 @@ import com.hischedule.app.domain.displayName
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.LocalIsLandscape
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.scaledByFontScale
 import com.hischedule.app.ui.design.AppType
@@ -863,8 +864,10 @@ fun WeekScreen(
     //
     // 再叠一段 [WEEK_BOTTOM_SLACK]：上面这三项只是「刚好不被挡住」，想让它离开
     // dock 上沿、留出一道呼吸缝，就得有额外的可滚动距离。
+    // 横屏 dock 竖排在左侧，底部不再需要为 dock 留白；竖屏保持原口径。
+    val landscape = LocalIsLandscape.current
     val bottomSpacer = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-        DOCK_BOTTOM_MARGIN + dockHeight() + WEEK_BOTTOM_SLACK
+        (if (landscape) 0.dp else DOCK_BOTTOM_MARGIN + dockHeight()) + WEEK_BOTTOM_SLACK
     // 顶栏 = 状态栏 + 64dp 标题行。滚动区从屏幕顶端开始，表头可以一直滑进状态栏；
     // 静止时用同高的 Spacer 把表头顶回标题行下方。
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -1371,7 +1374,12 @@ private fun BackToWeekPill(
         enabled = visible,
         modifier = modifier
             // 底部让开手势条 + dock，再留 72dp —— 24dp 时用户仍嫌太靠下。
-            .padding(bottom = navBar + DOCK_BOTTOM_MARGIN + dockHeight() + 72.dp)
+            // 横屏 dock 在左侧，底部只让手势条。
+            .padding(
+                bottom = navBar +
+                    (if (LocalIsLandscape.current) 0.dp else DOCK_BOTTOM_MARGIN + dockHeight()) +
+                    72.dp,
+            )
             .width(pillWidth)
             // 用 heightIn 而不是定高：大字号下行高变高时胶囊跟着长，不裁字。
             .heightIn(min = BACK_TO_WEEK_HEIGHT)

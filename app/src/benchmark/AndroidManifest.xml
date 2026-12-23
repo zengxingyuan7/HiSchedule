@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  只进 benchmark 变体（app/src/benchmark 源集）：性能基线跑之前由测试用 am start 拉起，
+  把 assets/perf-fixture.json 整库写进本地库（学期 / 课表 / 考试 / 成绩 / 设置），
+  再把自己关掉。release / debug 包都不含这个入口，正式用户看不到。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".benchmark.SeedDataActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>

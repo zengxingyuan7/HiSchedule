@@ -41,7 +41,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import com.hischedule.app.ui.design.AppLayout
+import com.hischedule.app.ui.design.LocalAppWindowHeight
 import com.hischedule.app.ui.theme.Divider
+import com.hischedule.app.ui.theme.LocalDarkTheme
 import com.hischedule.app.ui.theme.TextPrimary
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -72,11 +75,21 @@ import kotlinx.coroutines.launch
  */
 @Composable
 private fun wheelRowHeight(itemHeight: Dp, centerStyle: TextStyle): Dp {
+    // 矮窗（手机横屏）行高收紧到 44dp 上限：三行滚轮 132dp，配合 GlassSheet 的紧凑留白
+    // 才能让标题 + 滚轮 + 底部按钮一屏放得下。大字号仍按文字行高兜底，不裁字。
+    val compact = LocalAppWindowHeight.current < AppLayout.CompactSheetHeight
+    val base = if (compact) minOf(itemHeight, 44.dp) else itemHeight
     val lineHeight = centerStyle.lineHeight
-    if (!lineHeight.isSpecified) return itemHeight
+    if (!lineHeight.isSpecified) return base
     val textHeight = with(LocalDensity.current) { lineHeight.toDp() }
-    return maxOf(itemHeight, textHeight + 8.dp)
+    return maxOf(base, textHeight + 8.dp)
 }
+
+/** 矮窗（手机横屏）可见行数封顶 3 行：五行滚轮在 360dp 高的窗口里放不下，滚动也难找。 */
+@Composable
+private fun effectiveVisibleRows(visibleRows: Int): Int =
+    if (LocalAppWindowHeight.current < AppLayout.CompactSheetHeight) minOf(visibleRows, 3)
+    else visibleRows
 
 @Composable
 fun WheelFrame(
@@ -94,8 +107,9 @@ fun WheelFrame(
     // 每行一大片空白）。改成只保证「正中一行文字放得下」：1.0 字号仍是 itemHeight，
     // 大字号时只长到文字行高 + 上下 4dp。
     val rowHeight = wheelRowHeight(itemHeight, centerStyle)
+    val rows = effectiveVisibleRows(visibleRows)
     val dividerColor = Divider
-    Box(modifier = modifier.height(rowHeight * visibleRows)) {
+    Box(modifier = modifier.height(rowHeight * rows)) {
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -214,7 +228,12 @@ fun WheelColumn(
     // 与所在 [WheelFrame] 的 visibleRows 保持一致，否则首尾项到不了正中、选中项会偏。
     visibleRows: Int = 3,
     centerColor: Color = MaterialTheme.colorScheme.onSurface,
-    sideColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+    // 深色侧行必须够亮：文字是 bodyLarge（16sp 常规），按小字 4.5:1 算；
+    // #98989D @ 0.45 合成只有 2.25:1，@ 0.62 也只有 3.19:1，0.85 合成 #848489 → 4.86:1。
+    // 浅色保持 0.45 不动。
+    sideColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+        alpha = if (LocalDarkTheme.current) 0.85f else 0.45f,
+    ),
     // 时间等长文本列把选中行放大、旁行缩小，读起来才不会一片同样粗的数字糊在一起。
     centerStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     sideStyle: TextStyle = MaterialTheme.typography.bodyLarge,
@@ -277,12 +296,13 @@ fun WheelColumn(
 
     // 与 WheelFrame 同一个口径：只保证正中文字放得下，不把整行按 fontScale 翻倍。
     val scaledItemHeight = wheelRowHeight(itemHeight, centerStyle)
+    val rows = effectiveVisibleRows(visibleRows)
     // 正中一行两侧各留 (visibleRows - 1) / 2 行空白：首项、末项也能被拖到正中，
     // 选中项永远停在描边框里。
-    val sidePadding = scaledItemHeight * ((visibleRows - 1) / 2)
+    val sidePadding = scaledItemHeight * ((rows - 1) / 2)
     Box(
         modifier = modifier
-            .height(scaledItemHeight * visibleRows)
+            .height(scaledItemHeight * rows)
             // 手指一落到这一列上就认作「用户在自己滚」：拖拽的 DragInteraction 要等过了
             // 触摸阈值才发，轻轻一按就松开（点选一行）时根本不会发，光靠它会把点选吞掉。
             .pointerInput(Unit) {

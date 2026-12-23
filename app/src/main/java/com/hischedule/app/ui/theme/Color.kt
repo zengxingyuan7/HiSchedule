@@ -36,6 +36,11 @@ data class AppColors(
     val muted: Color,
     val textPrimary: Color,
     val textSecondary: Color,
+    /**
+     * 三级文字：只给大号辅助 / 占位 / 禁用（≥18sp 或非文本），**不要用于 ≤15sp 正文**。
+     * 深色 #6E6E73 压卡片 #1C1C1E 仅 3.36:1；浅色未启用（沿用占位灰，不参与现有界面）。
+     */
+    val textTertiary: Color,
     val divider: Color,
     /**
      * 设置卡片内部的分割线：只给 `SettingsDivider` 用，**不要拿它去替 [divider]**。
@@ -47,6 +52,11 @@ data class AppColors(
      */
     val cardDivider: Color,
     /**
+     * 深色卡片 0.5dp 细边：纯黑底上勾出卡片轮廓（白 14% 合成 #3C3C3E，压卡片 #1C1C1E 1.55:1）。
+     * 浅色取 [Color.Transparent]——白卡靠底色与页面灰分离，不画边。
+     */
+    val cardHairline: Color,
+    /**
      * 课表网格的虚线色：沿用主题重做前的值（浅 #E1E7EE / 深 #353B44），比全局 divider 淡。
      * 课表网格密，线一重就抢课块；2026-12-17 用户指出课表页分割线被改后单独拆出来。
      */
@@ -55,6 +65,12 @@ data class AppColors(
 
     val accent: Color,
     val accentPressed: Color,
+    /**
+     * 承载白字的主按钮底色（深色 #0974DF，白字 4.59:1）。[accent] 只做字 / 图标 / 选中态，
+     * 白字不直接压在 [accent] 上（深色 #0091FF 只有 3.23:1）。浅色与 [accent] 同值。
+     */
+    val accentFill: Color,
+    val accentFillPressed: Color,
     val accentPale: Color,
     val onAccent: Color,
 
@@ -96,12 +112,20 @@ data class AppColors(
      * 中性白 / 中性深灰，不带色相：材质从内容取色，不自己染色。
      */
     val glassDock: Color,
+    /**
+     * 玻璃浮层的高光细边（1dp 内描边）：深色白 14%，浅色透明（浅色保持不变）。
+     * 给面板 / 胶囊在深色纯黑底上勾出一条边，避免玻璃与背景融成一片。
+     */
+    val glassEdge: Color,
     val rowPressed: Color,
     val idleCell: Color,
 
     val warningBg: Color,
     val warningInk: Color,
     val dangerInk: Color,
+    /** M3 errorContainer / onErrorContainer：原先硬编码在 Theme.kt，收进 token。 */
+    val errorContainer: Color,
+    val onErrorContainer: Color,
     /**
      * 「在线」状态（状态点 + 文字）：系统绿，只表示账号当前可直连。
      */
@@ -166,22 +190,24 @@ private val LightCourseTones: List<CourseTone> = listOf(
 )
 
 /**
- * 深色十二色：色相与浅色一一对应，明度整体下移。
- * body 压到近黑但仍带色相，header 是同色相中间调，ink 提亮保证小字可读。
+ * 深色十二色（2026-12-23 暗色重做，见 docs/DARK_MODE_COLOR_PLAN.md §3.5）：色相与浅色一一对应，
+ * 提亮、增饱和、去浊——header 在课表纸面 #1C1C1E 上立得住（2.0–2.9:1），body 是同色相深底但比
+ * 旧值略亮，ink 是同色相高明度（压 body 9.6–12.1:1、压 header 4.7–5.2:1）。
+ * 改色前先跑 ContrastContractTest 的深色断言。
  */
 private val DarkCourseTones: List<CourseTone> = listOf(
-    CourseTone(header = Color(0xFF2E4A6E), body = Color(0xFF172231), ink = Color(0xFFA9C9F5)),
-    CourseTone(header = Color(0xFF473B73), body = Color(0xFF211D33), ink = Color(0xFFC7B6F7)),
-    CourseTone(header = Color(0xFF6B3057), body = Color(0xFF2E1C29), ink = Color(0xFFF4AED6)),
-    CourseTone(header = Color(0xFF3E3A78), body = Color(0xFF1E1D36), ink = Color(0xFFB9B5FA)),
-    CourseTone(header = Color(0xFF6B531F), body = Color(0xFF2B2417), ink = Color(0xFFF1D38A)),
-    CourseTone(header = Color(0xFF6B4423), body = Color(0xFF2B2018), ink = Color(0xFFF3BE8F)),
-    CourseTone(header = Color(0xFF235A55), body = Color(0xFF152927), ink = Color(0xFF95DCD4)),
-    CourseTone(header = Color(0xFF6A3541), body = Color(0xFF2C1D22), ink = Color(0xFFF3AFBC)),
-    CourseTone(header = Color(0xFF3B5527), body = Color(0xFF1F2918), ink = Color(0xFFC0E39A)),
-    CourseTone(header = Color(0xFF2E5264), body = Color(0xFF17262E), ink = Color(0xFFA6D1E3)),
-    CourseTone(header = Color(0xFF573A66), body = Color(0xFF271D2E), ink = Color(0xFFDAB3ED)),
-    CourseTone(header = Color(0xFF67402F), body = Color(0xFF2A1F1A), ink = Color(0xFFF0BBA2)),
+    CourseTone(header = Color(0xFF2B578C), body = Color(0xFF16263A), ink = Color(0xFFB0D6FF)),
+    CourseTone(header = Color(0xFF514490), body = Color(0xFF1F1C3D), ink = Color(0xFFD3C6FF)),
+    CourseTone(header = Color(0xFF82376B), body = Color(0xFF2E1B2A), ink = Color(0xFFFFB8E0)),
+    CourseTone(header = Color(0xFF46409C), body = Color(0xFF1E1D42), ink = Color(0xFFC6C2FF)),
+    CourseTone(header = Color(0xFF7E6018), body = Color(0xFF2E2513), ink = Color(0xFFFFE49A)),
+    CourseTone(header = Color(0xFF82491B), body = Color(0xFF2E2014), ink = Color(0xFFFFC996)),
+    CourseTone(header = Color(0xFF1C6660), body = Color(0xFF132A28), ink = Color(0xFF93ECE3)),
+    CourseTone(header = Color(0xFF843644), body = Color(0xFF2E1B20), ink = Color(0xFFFFB8C2)),
+    CourseTone(header = Color(0xFF3C6620), body = Color(0xFF1E2A15), ink = Color(0xFFC3EC9E)),
+    CourseTone(header = Color(0xFF275C71), body = Color(0xFF15262F), ink = Color(0xFFA3D9ED)),
+    CourseTone(header = Color(0xFF68407B), body = Color(0xFF261A2F), ink = Color(0xFFE6B8F8)),
+    CourseTone(header = Color(0xFF82482D), body = Color(0xFF2C1D16), ink = Color(0xFFFFC5A8)),
 )
 
 private val LightDimmedCourseTone = CourseTone(
@@ -193,7 +219,8 @@ private val LightDimmedCourseTone = CourseTone(
 private val DarkDimmedCourseTone = CourseTone(
     header = Color(0xFF3A404A),
     body = Color(0xFF21252C),
-    ink = Color(0xFF9BA4AF),
+    // 2026-12-23：原 #9BA4AF 压 header 只有 4.14:1（<4.5），提亮到 #A7B0BC → header 4.76 / body 7.01。
+    ink = Color(0xFFA7B0BC),
 )
 
 /**
@@ -243,9 +270,13 @@ val LightAppColors = AppColors(
     // 2026-12-21 C2：原系统灰 #8E8E93 在白卡仅 3.26 / 页底 2.92，小字不达 4.5:1；
     // 压深到 #636366 后白底 5.99 / 页底 5.37 / 灰标签底 #E5E5EA 4.77。
     textSecondary = Color(0xFF636366),
+    // 浅色未启用：占位取 systemGray，仅深色启用三级文字。
+    textTertiary = Color(0xFF8E8E93),
     divider = Color(0xFFDCDCE0),
     // 卡片内的线：比 divider 淡 15 阶，在白卡上是提示而不是切口。
     cardDivider = Color(0xFFEBEBEB),
+    // 浅色不画卡片细边：白卡靠底色与页面灰分离。
+    cardHairline = Color.Transparent,
     timetableLine = Color(0xFFE1E7EE),
     outline = Color(0xFFC7C7CC),
 
@@ -253,6 +284,9 @@ val LightAppColors = AppColors(
     // 白字压它 5.42:1；它作字压白底 5.42 / 页底 4.86 / AccentPale 4.72。
     accent = Color(0xFF0066D6),
     accentPressed = Color(0xFF0057B8),
+    // 浅色与 accent 同值：白字压它已 5.42:1，主按钮底色与强调色仍是同一颗蓝。
+    accentFill = Color(0xFF0066D6),
+    accentFillPressed = Color(0xFF0057B8),
     accentPale = Color(0xFFE6F0FF),
     onAccent = Color.White,
 
@@ -267,6 +301,8 @@ val LightAppColors = AppColors(
     glassContainer = Color(0xFFFAFAFA).copy(alpha = 0.4f),
     glassSheet = Color(0xFFFAFAFA).copy(alpha = 0.72f),
     glassDock = Color.White,
+    // 浅色玻璃保持原样，不加高光边。
+    glassEdge = Color.Transparent,
     rowPressed = Color(0xFFE5E5EA),
     idleCell = Color(0xFFF2F2F7),
 
@@ -274,6 +310,8 @@ val LightAppColors = AppColors(
     warningBg = Color(0xFFFFF4E5),
     warningInk = Color(0xFFC93400),
     dangerInk = Color(0xFFD70015),
+    errorContainer = Color(0xFFFFE5E3),
+    onErrorContainer = Color(0xFF7A0F0A),
     onlineInk = Color(0xFF237E3A),
     offlineInk = Color(0xFF8E8E93),
     // 成绩五档：绿（深 → 浅）→ 蓝 → 橙 → 红，都是系统语义色，不再用金色 / 翠色 / 朱砂。
@@ -290,11 +328,16 @@ val LightAppColors = AppColors(
     avatarTones = LightAvatarTones,
 )
 
+/**
+ * 深色色板（2026-12-23 暗色重做，见 docs/DARK_MODE_COLOR_PLAN.md）。
+ * 保留官方灰阶骨架（#000 → #1C1C1E → #2C2C2E → #3A3A3C → #48484A），
+ * 强调 / 语义色升到 2025-06 参考档，玻璃基色抬到 elevated #1C1C1E，课程 12 色见 [DarkCourseTones]。
+ */
 val DarkAppColors = AppColors(
-    // 纯黑底 + 浮起的深灰卡片（#1C1C1E），越浮越亮。
+    // 纯黑底 + 浮起的深灰卡片（#1C1C1E），越浮越亮；最低层就是 base，不造比纯黑更亮的「最低」。
     background = Color(0xFF000000),
     surface = Color(0xFF1C1C1E),
-    surfaceLowest = Color(0xFF141414),
+    surfaceLowest = Color(0xFF000000),
     surfaceLow = Color(0xFF2C2C2E),
     surfaceContainer = Color(0xFF2C2C2E),
     surfaceHigh = Color(0xFF3A3A3C),
@@ -307,47 +350,79 @@ val DarkAppColors = AppColors(
     muted = Color(0xFF98989D),
     textPrimary = Color(0xFFFFFFFF),
     textSecondary = Color(0xFF98989D),
+    // 只给大号辅助 / 占位 / 禁用：压 #1C1C1E 3.36:1，不用于 ≤15sp 正文。
+    textTertiary = Color(0xFF6E6E73),
     divider = Color(0xFF38383A),
     // 深色卡 #1C1C1E 上比 divider 淡一档：仍然看得见分组，但不把卡片割成条形。
     cardDivider = Color(0xFF2E2E30),
+    // 0.5dp 细边：合成 #3C3C3E，压卡片 1.55:1（0.07 只有 1.22:1，等于看不见）。
+    cardHairline = Color.White.copy(alpha = 0.14f),
     timetableLine = Color(0xFF353B44),
     outline = Color(0xFF636366),
 
-    accent = Color(0xFF0A84FF),
-    accentPressed = Color(0xFF409CFF),
-    accentPale = Color(0xFF0A2540),
+    // 2025-06 参考档：作字压 #000 6.49 / #1C1C1E 5.26 / accentPale 4.54。
+    accent = Color(0xFF0091FF),
+    accentPressed = Color(0xFF4DABFF),
+    // 白字主按钮底色：白字压它 4.59:1；按下变深一档（5.28:1），不靠「变亮」丢对比。
+    accentFill = Color(0xFF0974DF),
+    accentFillPressed = Color(0xFF0A6BCB),
+    accentPale = Color(0xFF0A2A45),
     onAccent = Color.White,
 
     dockInk = Color(0xFFFFFFFF),
-    dockIdleIcon = Color(0xFF98989D),
+    // 压 glassDock #2C2C2E 6.30:1（旧值 #98989D 为 4.85:1 刚好过线）。
+    dockIdleIcon = Color(0xFFAEAEB2),
     overlayFill = Color.Black.copy(alpha = 0.45f),
-    overlayStroke = Color.White.copy(alpha = 0.22f),
-    // 深色同理：0.78 让近黑面板透出玻璃的明暗与边缘色散，同时压住底下亮色格子。
-    menuOverlayFill = Color(0xFF121212).copy(alpha = 0.78f),
+    overlayStroke = Color.White.copy(alpha = 0.18f),
+    // 基色抬到 elevated #1C1C1E：0.82 让面板在纯黑页上能看出是浮起的玻璃，仍压得住彩色格子。
+    menuOverlayFill = Color(0xFF1C1C1E).copy(alpha = 0.82f),
     // 深玻璃上提亮 12% 白：实灰 #2C2C2E 在近黑玻璃上会亮成一块补丁，提亮才是「被按到的玻璃」。
     menuHighlight = Color(0x1FFFFFFF),
-    glassContainer = Color(0xFF121212).copy(alpha = 0.4f),
-    glassSheet = Color(0xFF121212).copy(alpha = 0.72f),
+    glassContainer = Color(0xFF1C1C1E).copy(alpha = 0.45f),
+    // 承载文字的面板用 regular 档：0.78 够实、透出一点明暗。
+    glassSheet = Color(0xFF1C1C1E).copy(alpha = 0.78f),
+    // 保持 #2C2C2E：抬到 #3A3A3C 会变成比卡片亮两档的灰块，还把未选中标签压到 3.95:1。
     glassDock = Color(0xFF2C2C2E),
+    glassEdge = Color.White.copy(alpha = 0.14f),
     rowPressed = Color(0xFF2C2C2E),
     idleCell = Color(0xFF2C2C2E),
 
-    warningBg = Color(0xFF33270F),
-    warningInk = Color(0xFFFF9F0A),
-    dangerInk = Color(0xFFFF453A),
+    warningBg = Color(0xFF3A2A0C),
+    warningInk = Color(0xFFFF9230),
+    dangerInk = Color(0xFFFF4245),
+    errorContainer = Color(0xFF3B1512),
+    onErrorContainer = Color(0xFFFFDAD6),
     onlineInk = Color(0xFF30D158),
     offlineInk = Color(0xFF98989D),
     scoreExcellent = Color(0xFF30D158),
     scoreGood = Color(0xFF6BDB8A),
-    scoreAverage = Color(0xFF0A84FF),
-    scorePass = Color(0xFFFF9F0A),
-    scoreFail = Color(0xFFFF453A),
+    scoreAverage = Color(0xFF0091FF),
+    scorePass = Color(0xFFFF9230),
+    scoreFail = Color(0xFFFF4245),
     scrim = Color.Black,
     topScrim = Color(0xFF000000),
 
     courseTones = DarkCourseTones,
     dimmedCourseTone = DarkDimmedCourseTone,
     avatarTones = DarkAvatarTones,
+)
+
+/**
+ * 深色「高对比度」档（Apple Color › Best practices：自定义色给浅 / 深 / 高对比度三档变体）。
+ * 系统打开「高对比度文字」（Android 14+ `HIGH_TEXT_CONTRAST_ENABLED`）时替换 [DarkAppColors]：
+ * 次级文字与 dock 标签提亮、细边加硬、玻璃面板更实（接近不透明，降低背景透出对文字的干扰）。
+ */
+val DarkHighContrastAppColors = DarkAppColors.copy(
+    muted = Color(0xFFC7C7CC),
+    textSecondary = Color(0xFFC7C7CC),
+    textTertiary = Color(0xFF98989D),
+    dockIdleIcon = Color(0xFFE5E5EA),
+    cardHairline = Color.White.copy(alpha = 0.24f),
+    glassEdge = Color.White.copy(alpha = 0.24f),
+    overlayStroke = Color.White.copy(alpha = 0.30f),
+    glassContainer = Color(0xFF1C1C1E).copy(alpha = 0.72f),
+    glassSheet = Color(0xFF1C1C1E).copy(alpha = 0.92f),
+    menuOverlayFill = Color(0xFF1C1C1E).copy(alpha = 0.94f),
 )
 
 /**
@@ -391,6 +466,11 @@ val Accent: Color
     @Composable get() = LocalAppColors.current.accent
 val AccentPressed: Color
     @Composable get() = LocalAppColors.current.accentPressed
+/** 白字主按钮的底色（深色 #0974DF / 浅色同 [Accent]）；白字只压在它上面。 */
+val AccentFill: Color
+    @Composable get() = LocalAppColors.current.accentFill
+val AccentFillPressed: Color
+    @Composable get() = LocalAppColors.current.accentFillPressed
 val AccentPale: Color
     @Composable get() = LocalAppColors.current.accentPale
 val OnAccent: Color
@@ -422,6 +502,9 @@ val GlassContainer: Color
     @Composable get() = LocalAppColors.current.glassContainer
 val GlassSheetFill: Color
     @Composable get() = LocalAppColors.current.glassSheet
+/** 玻璃浮层的高光细边（深色白 14% / 浅色透明，透明时调用方不画边）。 */
+val GlassEdge: Color
+    @Composable get() = LocalAppColors.current.glassEdge
 
 /**
  * 玻璃面板在「空采样」档下的表面色：0.96 的 [GlassSheetFill]，只有一处定义 alpha。
@@ -433,12 +516,18 @@ val TextPrimary: Color
     @Composable get() = LocalAppColors.current.textPrimary
 val TextSecondary: Color
     @Composable get() = LocalAppColors.current.textSecondary
+/** 三级文字：只给大号辅助 / 占位 / 禁用，不用于 ≤15sp 正文。 */
+val TextTertiary: Color
+    @Composable get() = LocalAppColors.current.textTertiary
 val Divider: Color
     @Composable get() = LocalAppColors.current.divider
 
 /** 设置卡片内部的分割线（只给 `SettingsDivider`）：比 [Divider] 淡，白卡上是提示不是切口。 */
 val CardDivider: Color
     @Composable get() = LocalAppColors.current.cardDivider
+/** 深色卡片 0.5dp 细边；浅色为透明（不画边）。 */
+val CardHairline: Color
+    @Composable get() = LocalAppColors.current.cardHairline
 val TimetableLine: Color
     @Composable get() = LocalAppColors.current.timetableLine
 val Outline: Color
@@ -454,6 +543,10 @@ val WarningInk: Color
     @Composable get() = LocalAppColors.current.warningInk
 val DangerInk: Color
     @Composable get() = LocalAppColors.current.dangerInk
+val ErrorContainer: Color
+    @Composable get() = LocalAppColors.current.errorContainer
+val OnErrorContainer: Color
+    @Composable get() = LocalAppColors.current.onErrorContainer
 val OnlineInk: Color
     @Composable get() = LocalAppColors.current.onlineInk
 val OfflineInk: Color

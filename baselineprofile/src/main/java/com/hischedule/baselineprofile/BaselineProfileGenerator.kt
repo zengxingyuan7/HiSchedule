@@ -3,34 +3,61 @@ package com.hischedule.baselineprofile
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Until
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
+import com.hischedule.baselineprofile.jank.APP
+import com.hischedule.baselineprofile.jank.SEED_DIST_TOTAL
+import com.hischedule.baselineprofile.jank.SEED_EXAM_PAST_PREV_YEAR
+import com.hischedule.baselineprofile.jank.SEED_EXAM_UPCOMING
+import com.hischedule.baselineprofile.jank.SEED_GRADE_TOTAL
+import com.hischedule.baselineprofile.jank.SEED_WEEK
+import com.hischedule.baselineprofile.jank.WEEKS_SHEET_NOTE
+import com.hischedule.baselineprofile.jank.await
+import com.hischedule.baselineprofile.jank.awaitDesc
+import com.hischedule.baselineprofile.jank.awaitText
+import com.hischedule.baselineprofile.jank.awaitWeekSettled
+import com.hischedule.baselineprofile.jank.center
+import com.hischedule.baselineprofile.jank.dateOfWeekdayInCurrentWeek
+import com.hischedule.baselineprofile.jank.displayHeight
+import com.hischedule.baselineprofile.jank.displayWidth
+import com.hischedule.baselineprofile.jank.dockTab
+import com.hischedule.baselineprofile.jank.dragSlow
+import com.hischedule.baselineprofile.jank.findObject
+import com.hischedule.baselineprofile.jank.fling
+import com.hischedule.baselineprofile.jank.pressBack
+import com.hischedule.baselineprofile.jank.pressBackAndWaitGone
+import com.hischedule.baselineprofile.jank.restoreDeviceState
+import com.hischedule.baselineprofile.jank.scrollToText
+import com.hischedule.baselineprofile.jank.seedData
+import com.hischedule.baselineprofile.jank.skipWelcomeIfNeeded
+import com.hischedule.baselineprofile.jank.swipeUp
+import com.hischedule.baselineprofile.jank.tapDesc
+import com.hischedule.baselineprofile.jank.tapDock
+import com.hischedule.baselineprofile.jank.tapText
+import com.hischedule.baselineprofile.jank.tapWeekBlock
+import com.hischedule.baselineprofile.jank.waitMineReady
+import com.hischedule.baselineprofile.jank.waitTodayReady
+import com.hischedule.baselineprofile.jank.waitUntil
+import com.hischedule.baselineprofile.jank.waitWeekReady
+import com.hischedule.baselineprofile.jank.weekHeader
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 采集 Baseline Profile：把 App 真正会走的热路径跑一遍，让 ART 记住这些类和方法。
+ * 采集 Baseline Profile（ART 预编译用的热路径清单）：只走**正常使用**路线——
+ * 冷启动 → 今日页 → 成绩 / 成绩分布 / 考试 / 空教室 → 课表（翻周、选周、加号菜单、
+ * 课程详情、手动添课 + 节数滚轮）→ 我的（教学周数、课表管理）→ 回今日。
  *
- * 覆盖四段，正好是用户感觉得到卡顿的地方：
- * - 冷启动（含首启欢迎页，若出现就点「暂不登录，先看看」进主界面）；
- * - 今日页首屏（玻璃 dock、页头、议程卡、周课量柱）；
- * - **成绩页**：冷启动后第一个二级页（顶栏玻璃按钮 + ScrollPage 录制层 + 汇总卡 Pager
- *   都是第一次加载，2026-12-19 实测首帧 ~150ms）；
- * - 课表页：Pager 网格与切 tab。
+ * 不录横屏旋转、深浅色切换、字号切换这类「改系统设置」的路径：预热只服务日常打开即用的场景。
  *
- * **每一次跳转都必须断言到位**（2026-12-20 修）：之前所有点击都是 `?.click()`，一旦页面
- * 停在欢迎页就静默跳过，测试照样「通过」，采出来的 profile 里 `GradeScreenKt` /
- * `WeekScreenKt` 全是 0——等于白跑。现在找不到目标页就直接 `assertNotNull` / fail。
+ * 数据来自 benchmark 变体里的 `SeedDataActivity`（`app/src/benchmark` 源集，只进 benchmark 包），
+ * 开头整库覆盖注入：3 学期 / 19 门课 / 35 场考试 / 56 条成绩，未登录、浅色、1.0 字号。
+ * 不带数据跑的话成绩汇总卡、分布柱、课表网格、教学周数面板一个都不会组合，profile 等于白采。
  *
- * **必须带数据跑**（2026-12-20 补）：空缓存时成绩页渲染的是 `LoginRequiredHint`，
- * 汇总卡、Pager、成绩分布、课程行、学期轨道**一个都不会组合**；空课表同理没有网格。
- * 这样的 profile 只覆盖启动与导航，`GradeSummaryCard` / `ScoreDistributionBar` /
- * `TermRailPicker` / `HeroMetricContent` 计数全是 0。所以这里显式断言「加权绩点」
- * 与「每周课量」存在——没数据就失败，宁可红一次，也不要再产出一份只覆盖空页面的 profile。
+ * 每次跳转都断言到位（等不到目标文案 / 描述直接失败），不静默跳过。
  *
- * 跑法见 `baselineprofile/build.gradle.kts` 的注释。
+ * 采集产物在 `baselineprofile/build/outputs/connected_android_test_additional_output/benchmark/connected/<设备>/`
+ * 下的 `BaselineProfileGenerator_generate-startup-prof.txt`，整份覆盖到 `app/src/main/baseline-prof.txt` 后
+ * `./gradlew :app:assembleRelease` 即合进 APK 的 `assets/dexopt/baseline.prof`。
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -40,69 +67,170 @@ class BaselineProfileGenerator {
 
     @Test
     fun generate() {
-        rule.collect(
-            packageName = "com.hischedule.app",
-            includeInStartupProfile = true,
-        ) {
-            pressHome()
-            startActivityAndWait()
+        try {
+            rule.collect(
+                packageName = APP,
+                includeInStartupProfile = true,
+            ) {
+                // ---- 0. 注入种子数据并冷启动到今日页 ------------------------------------------
+                seedData()
+                startActivityAndWait()
+                skipWelcomeIfNeeded()
+                waitTodayReady()
+                Thread.sleep(600)
 
-            // 首启会停在欢迎页；有就点「暂不登录，先看看」进今日页。数据被清空后的
-            // 每一次采集都会走到这里，所以不能假设它不存在。
-            val skipWelcome = device.findObject(By.text("暂不登录，先看看"))
-            if (skipWelcome != null) {
-                skipWelcome.click()
+                val w = displayWidth.toFloat()
+                val h = displayHeight.toFloat()
+
+                // ---- 1. 今日 → 成绩 → 成绩分布 → 返回 ------------------------------------------
+                tapText("成绩")
+                awaitText("成绩查询")
+                awaitText("加权绩点")
+                awaitText(SEED_GRADE_TOTAL)
+                Thread.sleep(300)
+                tapText("成绩分布")
+                awaitText(SEED_DIST_TOTAL)
+                Thread.sleep(500)
+                pressBack()
+                waitTodayReady()
+                Thread.sleep(200)
+
+                // ---- 2. 今日 → 考试 → 切学年 → 列表滚动 → 返回 ---------------------------------
+                tapText("考试")
+                awaitText("考试查询")
+                awaitText(SEED_EXAM_UPCOMING)
+                Thread.sleep(250)
+                tapText("2025-2026")
+                awaitText(SEED_EXAM_PAST_PREV_YEAR)
+                Thread.sleep(250)
+                swipeUp(w * 0.5f, h * 0.78f, h * 0.34f, 300)
+                Thread.sleep(200)
+                swipeUp(w * 0.5f, h * 0.78f, h * 0.34f, 300)
+                Thread.sleep(200)
+                pressBack()
+                waitTodayReady()
+                Thread.sleep(200)
+
+                // ---- 3. 今日 → 空教室 → 切星期 → 返回 -----------------------------------------
+                tapText("空教室")
+                awaitText("空教室查询")
+                awaitDesc("选择周次")
+                awaitText("1-2")
+                Thread.sleep(250)
+                tapText("五")
+                awaitText(dateOfWeekdayInCurrentWeek(5))
+                Thread.sleep(250)
+                pressBack()
+                waitTodayReady()
+                Thread.sleep(200)
+
+                // ---- 4. dock 点课表 → 翻周 Pager（下一周再翻回本周）----------------------------
+                tapDock("课表")
+                waitWeekReady()
+                awaitWeekSettled(SEED_WEEK)
+                Thread.sleep(350)
+                val left = w * 0.83f
+                val right = w * 0.17f
+                val midY = h * 0.54f
+                fling(left, midY, right, midY, durationMs = 260)
+                awaitWeekSettled(SEED_WEEK + 1)
+                Thread.sleep(200)
+                fling(right, midY, left, midY, durationMs = 260)
+                awaitWeekSettled(SEED_WEEK)
+                Thread.sleep(250)
+
+                // ---- 5. 选周浮层：打开 → 选第 6 周 → 再打开选回第 4 周 -------------------------
+                tapDesc("选择周次")
+                awaitDesc("第6周，1月4日")
+                awaitText("取消")
+                Thread.sleep(200)
+                tapDesc("第6周，1月4日")
+                awaitWeekSettled(SEED_WEEK + 2)
+                Thread.sleep(250)
+                tapDesc("选择周次")
+                awaitDesc("第4周，12月21日，本周")
+                Thread.sleep(200)
+                tapDesc("第4周，12月21日，本周")
+                awaitWeekSettled(SEED_WEEK)
+                Thread.sleep(250)
+
+                // ---- 6. 加号玻璃菜单 开 / 关 --------------------------------------------------
+                tapDesc("添加与管理课程")
+                awaitText("手动添课")
+                awaitText("切换学期")
+                Thread.sleep(250)
+                pressBack()
+                waitUntil(3_000, "加号菜单关闭") { findObject(By.text("手动添课")) == null }
+                Thread.sleep(200)
+
+                // ---- 7. 课程详情面板（周三 3-4 节「编译原理」）---------------------------------
+                tapWeekBlock(day = 3, startPeriod = 3, endPeriod = 4, header = weekHeader())
+                awaitText("编译原理", 4_000)
+                awaitText("周三 · 第3-4节", 3_000)
+                Thread.sleep(250)
+                pressBackAndWaitGone("编译原理")
+                Thread.sleep(200)
+
+                // ---- 8. 手动添课：长表单滚动 + 课程节数三列滚轮 --------------------------------
+                tapDesc("添加与管理课程")
+                awaitText("手动添课")
+                Thread.sleep(150)
+                tapText("手动添课")
+                awaitText("添加课程")
+                awaitText("保存")
+                awaitText("请选择课程节数")
+                Thread.sleep(250)
+                swipeUp(w * 0.5f, h * 0.72f, h * 0.34f, 300)
+                Thread.sleep(200)
+                scrollToText("请选择课程节数").click()
+                awaitText("确定")
+                awaitText("周一")
+                val startCol = await(By.text("第1节"))
+                val sc = startCol.center()
+                Thread.sleep(200)
+                dragSlow(sc.x, sc.y + 30f, sc.x, sc.y - 140f, durationMs = 260, holdMs = 0)
+                Thread.sleep(300)
+                pressBackAndWaitGone("确定")
+                Thread.sleep(200)
+                pressBack()
+                waitWeekReady()
+                Thread.sleep(200)
+
+                // ---- 9. dock 点我的 → 教学周数面板 + 滚轮 --------------------------------------
+                tapDock("我的")
+                waitMineReady()
+                Thread.sleep(300)
+                tapText("教学周数")
+                awaitText(WEEKS_SHEET_NOTE)
+                awaitText("确定")
+                Thread.sleep(250)
+                val weeksWheel = awaitText("20周")
+                val wc = weeksWheel.center()
+                dragSlow(wc.x, wc.y + 60f, wc.x, wc.y - 150f, durationMs = 260, holdMs = 0)
+                Thread.sleep(300)
+                pressBackAndWaitGone(WEEKS_SHEET_NOTE)
+                Thread.sleep(200)
+
+                // ---- 10. 课表管理 → 列表滚动 → 返回 -------------------------------------------
+                tapText("课表管理")
+                awaitText("2026-2027学年")
+                awaitText("新建")
+                Thread.sleep(300)
+                swipeUp(w * 0.5f, h * 0.70f, h * 0.34f, 300)
+                Thread.sleep(250)
+                swipeUp(w * 0.5f, h * 0.70f, h * 0.34f, 300)
+                Thread.sleep(250)
+                pressBack()
+                awaitText("备份与恢复")
+                Thread.sleep(200)
+
+                // ---- 11. dock 回今日页收尾 -----------------------------------------------------
+                tapDock("今日")
+                waitTodayReady()
+                Thread.sleep(400)
             }
-
-            // 今日页首屏：等玻璃 dock 与页头落位。
-            val today = device.wait(Until.findObject(By.text("今日")), 8_000)
-            assertNotNull("没有进入今日页（可能仍停在欢迎页）", today)
-            assertTrue(
-                "今日页没有课表数据（缺「每周课量」）：采集必须带已导入的课表，" +
-                    "否则议程卡 / 周课量柱不会被组合",
-                device.wait(Until.hasObject(By.text("每周课量")), 5_000),
-            )
-            Thread.sleep(1_200)
-
-            // 成绩：冷启动后第一个二级页（首用成本最高的一段）。
-            val grades = device.wait(Until.findObject(By.text("成绩")), 3_000)
-            assertNotNull("今日页没有找到「成绩」入口", grades)
-            grades.click()
-            assertTrue(
-                "成绩页没有打开（没等到「成绩查询」标题）",
-                device.wait(Until.hasObject(By.text("成绩查询")), 5_000),
-            )
-            assertTrue(
-                "成绩页没有缓存数据（等不到「加权绩点」）：先登录并刷新一次成绩再采集，" +
-                    "否则汇总卡 / 分布 Pager / 课程行都不会组合",
-                device.wait(Until.hasObject(By.text("加权绩点")), 5_000),
-            )
-            Thread.sleep(1_500)
-
-            // 汇总卡是「汇总 / 成绩分布」两页 HorizontalPager。相邻页会被 Pager 提前组合，
-            // 但分布页的柱子生长动画只在它成为当前页（active=true）时才跑。显式点「成绩分布」
-            // 标签切过去，把 ScoreDistributionBar 的 active 路径也录进 profile，别只靠预组合。
-            val distTab = device.wait(Until.findObject(By.text("成绩分布")), 3_000)
-            assertNotNull("成绩页没有「成绩分布」标签（汇总卡只剩一页？）", distTab)
-            distTab.click()
-            assertTrue(
-                "点「成绩分布」后没到分布页（等不到「累计 X 门」统计行）",
-                device.wait(Until.hasObject(By.textStartsWith("累计")), 4_000),
-            )
-            Thread.sleep(1_000)
-
-            device.pressBack()
-            Thread.sleep(600)
-
-            // 课表：Pager + 网格（没有课表时是空态，同样会加载页面骨架）。
-            val week = device.wait(Until.findObject(By.text("课表")), 3_000)
-            assertNotNull("没有找到「课表」tab", week)
-            week.click()
-            Thread.sleep(1_500)
-
-            // 回到今日，保证退出时停在首屏。
-            device.findObject(By.text("今日"))?.click()
-            Thread.sleep(500)
+        } finally {
+            restoreDeviceState()
         }
     }
 }

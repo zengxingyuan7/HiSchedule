@@ -30,14 +30,14 @@ import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
-import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.theme.AccentFill
 import com.hischedule.app.ui.theme.OnAccent
 
 /** 全宽主按钮高度（欢迎页、登录页共用，和玻璃 dock 胶囊同一分量）。 */
 private val PrimaryPillHeight = 56.dp
 
 /**
- * 全宽主行动按钮：`Accent` 实心胶囊 + `OnAccent` 文字，按下轻缩到 0.97、松手回弹。
+ * 全宽主行动按钮：`AccentFill` 实心胶囊 + `OnAccent` 文字（深色白字 4.59:1），按下轻缩到 0.97、松手回弹。
  *
  * 什么时候用：欢迎页「登录教务，导入课表」、登录页「登录 / 完成认证」这种
  * **一屏只有一颗、按下就推进主流程**的按钮。
@@ -72,7 +72,7 @@ fun PrimaryPillButton(
                 alpha = if (enabled) 1f else 0.4f
             }
             .clip(AppRadius.Capsule)
-            .background(Accent)
+            .background(AccentFill)
             .clickable(
                 interactionSource = interaction,
                 indication = null,

@@ -3,6 +3,8 @@ package com.hischedule.app
 import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -41,22 +43,45 @@ class MainActivity : ComponentActivity() {
     private var shortcutSeq = 0
 
     /**
+     * 首屏是否已经完整就绪（由 AppRoot 的 onFirstScreenReady 置位）。
+     * 系统 splash 会保持到这一下才撤：库读完 + 今日页的议程卡 / 小注组合并布局完，
+     * 第一眼露出来的就是完整页面，而不是先露页头、过一会儿再补卡片。
+     */
+    private var firstScreenReady = false
+
+    /** 挂在 content 上的 preDraw 闸门：返回 false 阻止绘制，系统 splash 就会继续盖着。 */
+    private var splashHoldListener: ViewTreeObserver.OnPreDrawListener? = null
+
+    /**
      * 当前是否深色。
      * LocalConfiguration 来自本 Activity 的 resources —— 见下面 attachBaseContext，
      * 这里的 resources 是 `createConfigurationContext` 造出来的**独立一份**，
-     * 系统更新全局配置时带不上它。声明了 `configChanges="uiMode"`（切暗色不重建 Activity，
-     * 才不会把当前 tab、导航栈一起打回出生点）之后，
-     * 那份 resources 里的 uiMode 就永远停在启动那一刻，Compose 也就永远看不到变化。
-     * 所以深浅改由 [onConfigurationChanged] 从系统真实配置里接过来，再喂给 HiScheduleTheme。
+     * 系统更新全局配置时带不上它。声明了 `configChanges="uiMode|orientation|screenSize|
+     * screenLayout|smallestScreenSize"`（切暗色、旋转、改窗口大小都不重建 Activity，
+     * 才不会把当前 tab、导航栈、进行中的导课 / 刷新一起打回出生点）之后，
+     * 那份 resources 里的 uiMode / 屏幕尺寸就永远停在启动那一刻，Compose 也就永远看不到变化。
+     * 所以深浅改由 [onConfigurationChanged] 从系统真实配置里接过来，再喂给 HiScheduleTheme；
+     * 横竖屏与窗口尺寸不从这里取——由 AppRoot 根的 BoxWithConstraints 实测约束驱动
+     * （见 LocalAppWindowWidth / LocalIsLandscape），旋转后自动更新。
      */
     private var systemDark by mutableStateOf(false)
+
+    /**
+     * 系统「高对比度文字」开关（Android 14+ `Settings.Secure.HIGH_TEXT_CONTRAST_ENABLED`）。
+     * 只影响深色：开启时切到高对比度深色档（见 Theme 的 highContrast 参数）。设置页里改完
+     * 不会走 onConfigurationChanged，用 ContentObserver 监听，改完立刻生效。
+     */
+    private var systemHighContrast by mutableStateOf(false)
+
+    private var highContrastObserver: android.database.ContentObserver? = null
 
     /**
      * App 文案全部为中文，这里把应用内语言固定为简体中文，
      * 让 Material 3 官方组件（日期/时间选择器等）的系统文案与界面保持一致。
      *
      * 副作用：这份 context 的 Resources 不参与系统配置的全局更新，uiMode 之类的变化
-     * 只能靠 [onConfigurationChanged] 自己接（见 [systemDark] 的注释）。
+     * 只能靠 [onConfigurationChanged] 自己接（见 [systemDark] 的注释）；屏幕尺寸同理，
+     * 宽高一律从根布局的实测约束取，不读这里的 configuration。
      */
     override fun attachBaseContext(newBase: android.content.Context) {
         val config = android.content.res.Configuration(newBase.resources.configuration)
@@ -82,8 +107,36 @@ class MainActivity : ComponentActivity() {
      * 就是新任务，不恢复。
      */
     override fun onDestroy() {
+        highContrastObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
+        highContrastObserver = null
         if (isFinishing) NavStateStore.clear(applicationContext)
         super.onDestroy()
+    }
+
+    /** 读系统「高对比度文字」开关；Android 14 以下没有这个设置，恒为 false。 */
+    private fun readHighContrastText(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        return runCatching {
+            android.provider.Settings.Secure.getInt(
+                contentResolver,
+                HIGH_TEXT_CONTRAST_KEY,
+                0,
+            ) == 1
+        }.getOrDefault(false)
+    }
+
+    private fun registerHighContrastObserver() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val uri = android.provider.Settings.Secure.getUriFor(HIGH_TEXT_CONTRAST_KEY)
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                systemHighContrast = readHighContrastText()
+            }
+        }
+        runCatching {
+            contentResolver.registerContentObserver(uri, false, observer)
+            highContrastObserver = observer
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,9 +155,11 @@ class MainActivity : ComponentActivity() {
         UpdateDownloadManager.restore(applicationContext)
         // 冷启动时的那一次不会经过 onConfigurationChanged。
         systemDark = resources.configuration.isNightMode()
+        systemHighContrast = readHighContrastText()
+        registerHighContrastObserver()
 
         setContent {
-            HiScheduleTheme(dark = systemDark) {
+            HiScheduleTheme(dark = systemDark, highContrast = systemHighContrast) {
                 val context = LocalContext.current
                 val vm: ScheduleViewModel = viewModel {
                     ScheduleViewModel(ScheduleRepository.get(context.applicationContext))
@@ -117,6 +172,7 @@ class MainActivity : ComponentActivity() {
                     // （热启动那一路走 hotShortcut 的 onNewIntent effect。）
                     initialShortcut = shortcutTargetOf(intent),
                     hotShortcut = hotShortcut,
+                    onFirstScreenReady = ::markFirstScreenReady,
                 )
                 // 挂件刷新的订阅必须隔离在这个小 composable 里：
                 // 周课表每翻一周都会写「上次浏览的周次」，settings 会跟着重新发射；
@@ -128,6 +184,8 @@ class MainActivity : ComponentActivity() {
                 AutoUpdateCheckEffect(context.applicationContext)
             }
         }
+        // 首帧绘制前挂上闸门：此刻还在 onCreate 主线程，首次 traversal 尚未发生。
+        holdSplashUntilFirstScreen()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -137,7 +195,49 @@ class MainActivity : ComponentActivity() {
         // 解析为 null，不覆盖旧事件（effect 只在实例变化时跑，留着也无副作用）。
         shortcutTargetOf(intent)?.let { hotShortcut = it.copy(seq = ++shortcutSeq) }
     }
+
+    /**
+     * 让系统 splash 保持到首屏完整就绪。
+     *
+     * 在 content 的 preDraw 上拦：标志没置位就返回 false，这一帧不绘制，系统 splash
+     * （API 31+ 的 SplashScreen，低版本是主题 windowBackground）就一直盖着；等
+     * [markFirstScreenReady] 放行，下一帧直接把已经布局好的完整首屏画出来。
+     *
+     * 兜底：数据异常时最多多停 [SplashMaxHoldMs]，绝不让开屏常驻。
+     */
+    private fun holdSplashUntilFirstScreen() {
+        val content = findViewById<ViewGroup>(android.R.id.content) ?: return
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!firstScreenReady) return false
+                content.viewTreeObserver.removeOnPreDrawListener(this)
+                splashHoldListener = null
+                return true
+            }
+        }
+        splashHoldListener = listener
+        content.viewTreeObserver.addOnPreDrawListener(listener)
+        content.postDelayed({ markFirstScreenReady() }, SplashMaxHoldMs)
+    }
+
+    /** 放行首屏：摘掉 preDraw 闸门，并主动唤醒一次遍历把完整首屏画出来。 */
+    private fun markFirstScreenReady() {
+        if (firstScreenReady) return
+        firstScreenReady = true
+        val content = findViewById<ViewGroup>(android.R.id.content) ?: return
+        splashHoldListener?.let { content.viewTreeObserver.removeOnPreDrawListener(it) }
+        splashHoldListener = null
+        content.postInvalidate()
+    }
 }
+
+/**
+ * 系统「高对比度文字」开关的 Settings.Secure key（Android 14+）。SDK 没有导出同名常量，写字符串。
+ */
+private const val HIGH_TEXT_CONTRAST_KEY = "high_text_contrast_enabled"
+
+/** splash 最多多停多久：兜底上限，正常路径是数据读完 + 四帧就放行（约百毫秒内）。 */
+private const val SplashMaxHoldMs = 1_500L
 
 /**
  * 快捷方式落点：tab 序号 + 可选二级页路由。

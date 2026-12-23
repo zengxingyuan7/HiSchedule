@@ -4,8 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -28,8 +26,20 @@ internal val LocalLiquidBottomTabScale =
 val LocalLiquidBottomTabDropLayer =
     staticCompositionLocalOf { false }
 
+/**
+ * tab 项所在的布局槽位（横排 dock 是 Row，竖排 dock 是 Column）。
+ *
+ * 横排时返回 `fillMaxHeight().weight(1f)`，竖排时返回 `fillMaxWidth().weight(1f)`，
+ * 让同一份 tab 内容在两种方向下都铺满自己那一格。
+ */
+class LiquidTabScope internal constructor(
+    private val slot: (Modifier) -> Modifier,
+) {
+    fun Modifier.tabSlot(): Modifier = slot(this)
+}
+
 @Composable
-fun RowScope.LiquidBottomTab(
+fun LiquidTabScope.LiquidBottomTab(
     onClick: () -> Unit,
     /**
      * 当前 tab 是否被选中。读屏用户在三个 tab 间浏览时，需要「标题 + 选中状态」才能
@@ -52,8 +62,7 @@ fun RowScope.LiquidBottomTab(
             )
             // 与 clickable 落在同一节点：selected 合并进 Role.Tab，读屏一次念完。
             .semantics { selected = isSelected }
-            .fillMaxHeight()
-            .weight(1f)
+            .tabSlot()
             .graphicsLayer {
                 val scale = scale()
                 scaleX = scale
