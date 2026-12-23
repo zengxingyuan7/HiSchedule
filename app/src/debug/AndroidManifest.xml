@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅 debug 构建合并：演练台不进正式版，桌面多一个独立入口，随时可打开。 -->
+    <application>
+        <activity
+            android:name=".debug.DebugLabActivity"
+            android:exported="true"
+            android:label="@string/debug_lab_label"
+            android:theme="@style/Theme.HiSchedule">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

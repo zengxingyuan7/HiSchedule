@@ -568,7 +568,7 @@ private val QuickEntryLabelLineHeight = 16.sp
 private val QuickEntryOpticalShift = 1.dp
 
 @Composable
-private fun CourseFocusCell(slot: TodaySlot, tone: CourseTone, now: LocalDateTime) {
+internal fun CourseFocusCell(slot: TodaySlot, tone: CourseTone, now: LocalDateTime) {
     val status = when (slot.state) {
         SlotState.NOW -> "进行中"
         SlotState.PAST -> "已结束"
@@ -933,10 +933,10 @@ private fun TermEndCard(semester: Semester, start: LocalDate, end: LocalDate) {
 // ── 数据 ──────────────────────────────────────────────────────────────────
 
 /** 一门课在今天这一刻处在哪一段。 */
-private enum class SlotState { PAST, NOW, NEXT }
+internal enum class SlotState { PAST, NOW, NEXT }
 
 /** 一节课：课程 + 起止时刻 + 当前状态 + 距离结束的分钟。 */
-private class TodaySlot(
+internal class TodaySlot(
     val course: Course,
     val start: LocalTime?,
     val end: LocalTime?,
