@@ -107,11 +107,12 @@ import java.time.temporal.ChronoUnit
  * 这一页只回答「今天是什么日子、此刻最该看哪节课、接下来还有哪些」。
  *
  * 版面自上而下：
- * 1. **日历页头**（2026-12-22 按苹果编辑刊头重排，方案 A）：顶部 28dp 留白，强调色眉题
- *    `● 今天 · 周二`（Accent 圆点 + Accent 小字）；下一行只留整串大日期 `12月22日`
- *    （`Display` 36sp 粗体墨色，不显示年份）。整个日期块随滚动淡出（`FadeAwayTitle`）；
- *    留 20dp 后是一行三张等宽白色快捷卡片（空教室 / 考试 / 成绩，图标在上文字在下、
- *    墨色）。页头不写教学周次。
+ * 1. **日历页头**（2026-12-22 按苹果编辑刊头重排，方案 A；2026-12-23 日期收敛）：
+ *    顶部 20dp 留白，强调色眉题 `● 今天 · 周二`（Accent 圆点 + Accent 小字）；
+ *    下一行只留整串日期 `12月22日`（`Hero` 22sp SemiBold 墨色，不显示年份）。
+ *    日期只是静态语境，焦点留给议程卡的 44sp 开始时间；整个日期块随滚动淡出
+ *    （`FadeAwayTitle`）；留 16dp 后是一行三张等宽白色快捷卡片
+ *    （空教室 / 考试 / 成绩，图标在上文字在下、墨色）。页头不写教学周次。
  * 2. **议程卡**（`AgendaCard`）：一张白卡收住「此刻」和今天剩下的条目，读成一页日程纸。
  *    焦点格（`FocusCell`）：8dp 课程色圆点 + 13sp 状态字（进行中 / 下一节 / 即将开始）；
  *    右上 13sp 倒计时；44sp 开始时间 + 17sp 结束时间（`10:15 – 11:50`，一眼看出起止）；
@@ -387,12 +388,14 @@ fun TodayScreen(
 }
 
 /**
- * 编辑刊头式日期页头：强调色眉题 `● 今天 · 周二`，下方整串大日期 `12月22日`
- * （`Display` 36sp 粗体，不显示年份）；再下方三张等宽白色快捷卡片。
+ * 编辑刊头式日期页头：强调色眉题 `● 今天 · 周二`，下方整串日期 `12月22日`
+ * （`Hero` 22sp SemiBold，不显示年份）；再下方三张等宽白色快捷卡片。
  *
  * 方案 A（2026-12-22 用户选定）：删掉原先独立一行的年份眉题与带底色的星期胶囊——
- * 静态信息不伪装成可点按钮；全页只保留一个左对齐的字体焦点（月日大字），
- * 强调色只落在眉题圆点与文字上（Apple HIG：color sparingly）。
+ * 静态信息不伪装成可点按钮；强调色只落在眉题圆点与文字上（Apple HIG：color sparingly）。
+ * 2026-12-23 日期从 `Display` 36sp 降到 `Hero` 22sp：日期在锁屏与状态栏已有，
+ * 唯一的主视觉让给议程卡里的 44sp 开始时间（连着倒计时、课名、地点，才是行动信息）；
+ * 日期只需清楚可读、一眼确认，不抢第一落点。
  * 整个日期块随滚动淡出（`FadeAwayTitle`），入口行只随页面正常上滚。页头不写教学周次。
  *
  * 三个入口从「周六」右端的一排蓝色小字改成**独立一行三张等宽白卡**：
@@ -416,13 +419,13 @@ private fun DayHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = SettingsStyle.ScreenPadding)
-            .padding(top = DayHeaderTopPadding),
+            .padding(top = AppSpacing.Xl),
     ) {
-        FadeAwayTitle(scrollState = scrollState) {
+        FadeAwayTitle(scrollState = scrollState, distance = 72.dp) {
             val weekday = WeekdayLabels[today.dayOfWeek.value - 1]
-            // 编辑刊头式日期（方案 A）：强调色眉题「● 今天 · 周二」收住语境，下一行把
-            // 「12月22日」作为唯一的字体焦点（2026-12-22 用户要求去掉年份，只留月日）；
-            // 删掉原先带底色的星期胶囊——静态信息不伪装成按钮（Apple HIG：color sparingly）。
+            // 编辑刊头式日期：强调色眉题「● 今天 · 周二」收住语境，下一行给整串「12月22日」
+            // （2026-12-22 用户要求去掉年份，只留月日；2026-12-23 收敛到 Hero 22sp SemiBold，
+            // 主视觉让给议程卡的 44sp 开始时间）。静态信息不伪装成按钮（Apple HIG：color sparingly）。
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -453,16 +456,16 @@ private fun DayHeader(
                 Spacer(Modifier.height(AppSpacing.Xs))
                 Text(
                     text = "${today.monthValue}月${today.dayOfMonth}日",
-                    fontSize = AppType.Display,
+                    fontSize = AppType.Hero,
                     lineHeight = DayDateLineHeight,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = TextPrimary,
                     maxLines = 1,
                     softWrap = false,
                 )
             }
         }
-        Spacer(Modifier.height(AppSpacing.Xl))
+        Spacer(Modifier.height(AppSpacing.Lg))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(QuickEntryGap),
@@ -1141,17 +1144,14 @@ private fun minutesUntil(from: LocalDateTime, to: LocalDateTime): Long {
 
 // ── 尺寸与文案 ─────────────────────────────────────────────────────────────
 
-/** 大号整串日期（`Display` 36sp）的行高。 */
-private val DayDateLineHeight = 42.sp
+/** 刊头整串日期（`Hero` 22sp）的行高。 */
+private val DayDateLineHeight = 28.sp
 
 /** 眉题「今天 · 周X」前的小圆点直径：6dp 配 12sp 字，是刊头唯一的强调色记号。 */
 private val EmphasisDotSize = 6.dp
 
 /** 眉题文字的行高（12sp）。 */
 private val DayMetaLineHeight = 18.sp
-
-/** 页头距状态栏下方的顶部留白：参考 iOS 大标题页，给足呼吸空间。 */
-private val DayHeaderTopPadding = 28.dp
 
 /** 进度条高度：3dp 圆头（2dp 在染底卡片上太细，看不出走了多少）。 */
 private val ProgressHeight = 3.dp
