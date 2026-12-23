@@ -39,7 +39,6 @@ import com.hischedule.app.ui.components.PopupMenuHost
 import com.hischedule.app.ui.components.PopupMenuOverlay
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
-import com.hischedule.app.ui.design.LocalAppWindowWidth
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.SoftPillButton
 import com.hischedule.app.ui.theme.AppBackground
@@ -103,20 +102,18 @@ private fun DebugToolbox(env: DebugEnv, onEnvChange: (DebugEnv) -> Unit) {
                 .statusBarsPadding()
                 .layerBackdrop(glassBackdrop),
         ) {
-            CompositionLocalProvider(LocalAppWindowWidth provides maxWidth) {
-                DebugToolboxContent(env, page, scrollState, glassSheet, popupMenu,
-                    onPageChange = { page = it },
-                    onEnvChange = onEnvChange,
-                    envExpanded = envExpanded,
-                    onToggleExpanded = { envExpanded = !envExpanded },
-                    motionHint = motionHint,
-                    onToggleMotion = {
-                        val cmd = writeAnimatorScale(context, env.animatorScale != 0f)
-                        motionHint = cmd
-                        onEnvChange(env.copy(animatorScale = readAnimatorScale(context)))
-                    },
-                )
-            }
+            DebugToolboxContent(env, page, scrollState, glassSheet, popupMenu,
+                onPageChange = { page = it },
+                onEnvChange = onEnvChange,
+                envExpanded = envExpanded,
+                onToggleExpanded = { envExpanded = !envExpanded },
+                motionHint = motionHint,
+                onToggleMotion = {
+                    val cmd = writeAnimatorScale(context, env.animatorScale != 0f)
+                    motionHint = cmd
+                    onEnvChange(env.copy(animatorScale = readAnimatorScale(context)))
+                },
+            )
         }
     }
 
