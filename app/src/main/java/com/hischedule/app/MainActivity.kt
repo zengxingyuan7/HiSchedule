@@ -44,13 +44,10 @@ class MainActivity : ComponentActivity() {
      * 当前是否深色。
      * LocalConfiguration 来自本 Activity 的 resources —— 见下面 attachBaseContext，
      * 这里的 resources 是 `createConfigurationContext` 造出来的**独立一份**，
-     * 系统更新全局配置时带不上它。声明了 `configChanges="uiMode|orientation|screenSize|
-     * screenLayout|smallestScreenSize"`（切暗色、旋转、改窗口大小都不重建 Activity，
-     * 才不会把当前 tab、导航栈、进行中的导课 / 刷新一起打回出生点）之后，
-     * 那份 resources 里的 uiMode / 屏幕尺寸就永远停在启动那一刻，Compose 也就永远看不到变化。
-     * 所以深浅改由 [onConfigurationChanged] 从系统真实配置里接过来，再喂给 HiScheduleTheme；
-     * 横竖屏与窗口宽度不从这里取——由 AppRoot 根的 BoxWithConstraints 实测约束驱动
-     * （见 LocalAppWindowWidth），旋转后自动更新。
+     * 系统更新全局配置时带不上它。声明了 `configChanges="uiMode"`（切暗色不重建 Activity，
+     * 才不会把当前 tab、导航栈一起打回出生点）之后，
+     * 那份 resources 里的 uiMode 就永远停在启动那一刻，Compose 也就永远看不到变化。
+     * 所以深浅改由 [onConfigurationChanged] 从系统真实配置里接过来，再喂给 HiScheduleTheme。
      */
     private var systemDark by mutableStateOf(false)
 
@@ -59,8 +56,7 @@ class MainActivity : ComponentActivity() {
      * 让 Material 3 官方组件（日期/时间选择器等）的系统文案与界面保持一致。
      *
      * 副作用：这份 context 的 Resources 不参与系统配置的全局更新，uiMode 之类的变化
-     * 只能靠 [onConfigurationChanged] 自己接（见 [systemDark] 的注释）；屏幕尺寸同理，
-     * 宽度一律从根布局的实测约束取，不读这里的 configuration。
+     * 只能靠 [onConfigurationChanged] 自己接（见 [systemDark] 的注释）。
      */
     override fun attachBaseContext(newBase: android.content.Context) {
         val config = android.content.res.Configuration(newBase.resources.configuration)
@@ -71,7 +67,6 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         // 这里的 newConfig 是系统真实配置（不是上面那份固定 locale 的副本），uiMode 可信。
-        // 旋转 / 改窗口大小也会走到这里，但宽度不从这里接：根布局 BoxWithConstraints 自己会重测。
         systemDark = newConfig.isNightMode()
     }
 

@@ -5,9 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -200,15 +197,6 @@ private fun CourseDetailContent(
         cancelText = null,
         connectedToBottom = true,
     ) {
-        // 内容区可滚（M4）：横屏 / 宽屏下面板被 GlassSheetCard 限高，多组详情放不下时在这里
-        // 纵向滚动。weight(fill = false) 让它只占内容实际需要的高度、超出才滚动，竖屏观感不变；
-        // 滚动区不接 LocalSheetDrag，下拉关闭仍只挂在抓柄 + 标题区，滑详情不会误关面板。
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState()),
-        ) {
         groups.forEachIndexed { index, group ->
             // 分割线只在「两门课之间」：组与组之间画一条发丝线，组内部不画。
             if (index > 0) {
@@ -230,7 +218,6 @@ private fun CourseDetailContent(
                 currentWeekIds = currentWeekIds,
                 onEdit = onEdit,
             )
-        }
         }
     }
 }

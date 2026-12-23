@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -39,7 +38,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.scaledByFontScale
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -157,26 +155,17 @@ fun ScrollPage(
                 // 静止时内容从顶栏下方开始；往上拖时这一段空白先滚走，
                 // 之后内容就一路滑进标题行和状态栏。
                 Spacer(Modifier.height(contentTop))
-                // 宽屏单栏收口（M4-b）：内容列最宽 [AppLayout.ContentMaxWidth]（600dp）居中，
-                // 横屏 / 平板上正文不再一行拉满整屏。竖屏手机（< 600dp）widthIn 不生效，
-                // 行为与改动前逐像素一致；垂直滚动仍在外面这层 Column 上，录制范围不变。
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.TopCenter,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(contentPadding),
+                    verticalArrangement = if (spacing > 0.dp) {
+                        Arrangement.spacedBy(spacing)
+                    } else {
+                        Arrangement.Top
+                    },
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = AppLayout.ContentMaxWidth)
-                            .fillMaxWidth()
-                            .padding(contentPadding),
-                        verticalArrangement = if (spacing > 0.dp) {
-                            Arrangement.spacedBy(spacing)
-                        } else {
-                            Arrangement.Top
-                        },
-                    ) {
-                        content()
-                    }
+                    content()
                 }
             }
         }
@@ -194,39 +183,15 @@ fun ScrollPage(
         // 顶栏 / 底栏里的玻璃按钮真采样「滚动区」这一层：它们在录制层外面（是兄弟节点），
         // 采自己不会形成自引用。只要录制层挂着就一直下发——
         // 别再跟着滚动状态开关，否则回顶那一刻按钮的材质会换档（见 [backdropMounted]）。
-        // 顶栏 / 底栏与正文同一版心（M4-b）：左右边缘对齐，宽屏下不会出现「按钮贴屏幕边、
-        // 正文居中」的错位。外层 Box 仍通栏，顶栏自己的 statusBarsPadding 照常生效。
         val glassSource = if (backdropMounted) topBlurBackdrop else null
         if (topBar != null) {
             CompositionLocalProvider(LocalGlassSamplingBackdrop provides glassSource) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .widthIn(max = AppLayout.ContentMaxWidth)
-                            .fillMaxWidth(),
-                    ) { topBar() }
-                }
+                Box(modifier = Modifier.align(Alignment.TopCenter)) { topBar() }
             }
         }
         if (bottomBar != null) {
             CompositionLocalProvider(LocalGlassSamplingBackdrop provides glassSource) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .widthIn(max = AppLayout.ContentMaxWidth)
-                            .fillMaxWidth(),
-                    ) { bottomBar() }
-                }
+                Box(modifier = Modifier.align(Alignment.BottomCenter)) { bottomBar() }
             }
         }
     }

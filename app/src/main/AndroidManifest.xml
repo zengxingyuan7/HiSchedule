@@ -35,21 +35,19 @@
         <!-- Macrobenchmark / baseline profile 要能对 release 包做 shell 性能剖析。
              shell profiling 不开放调试能力，正式包也保留。 -->
         <profileable android:shell="true" />
-        <!-- uiMode / 方向 / 窗口尺寸都不重建 Activity（M4 解锁横屏后，2026-12-22）：
-             重建会把导入页的 WebView、当前 tab、导航栈、加课表单、登录输入一起打回
-             出生点，进行中的导课 / 刷新也会中断。深浅状态由 MainActivity 的
-             onConfigurationChanged 自己接（见那里的 systemDark 说明）；横竖屏与窗口
-             宽度的变化全部由根布局 BoxWithConstraints 实测约束驱动（LocalAppWindowWidth），
-             不依赖那份固定 locale 的 Configuration 副本。 -->
+        <!-- uiMode 不重建 Activity：切暗色时重建会把导入页的 WebView、当前 tab、导航栈
+             一起打回出生点（WebView 变空白页）。深浅状态由 MainActivity 的
+             onConfigurationChanged 自己接，见那里的 systemDark 说明。 -->
         <!-- launchMode=singleTask：桌面快捷方式在 App 活着时点下，系统应给已有实例派发
              onNewIntent（MainActivity 据此切到快捷方式目标页），而不是在任务顶上再压一个
              新实例盖住原状态。标准 launcher 入口不受影响（任务不存在时照常新建）。 -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="uiMode"
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:theme="@style/Theme.HiSchedule"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

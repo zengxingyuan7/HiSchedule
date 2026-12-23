@@ -21,12 +21,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,12 +50,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.GlassSheetFadeFill
@@ -387,26 +381,9 @@ fun GlassSheetCard(
         if (sheetBackdrop == null) GlassSheetFadeFill else GlassSheetFill,
     )
 
-    // 最大高度（M4）：横屏 / 宽屏下屏幕高度只有 360–420dp，长面板（课程详情多组、长列表）
-    // 若不限高会顶出屏幕上沿。用窗口容器实测高度减顶部状态栏与 16dp 呼吸；超过时由内容
-    // 自己纵向滚动（见 CourseDetailContent）。不读 LocalConfiguration——旋转不重建 Activity，
-    // 那份配置停在启动时。容器高度未就绪（预览 / 首帧）时不给上限。
-    val windowInfo = LocalWindowInfo.current
-    val density = LocalDensity.current
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val containerHeight = with(density) { windowInfo.containerSize.height.toDp() }
-    val maxCardHeight: Dp = if (containerHeight > 0.dp) {
-        (containerHeight - statusTop - AppLayout.SheetTopGap).coerceAtLeast(0.dp)
-    } else {
-        Dp.Infinity
-    }
-
     Box(
         modifier = modifier
-            // 宽屏限宽（M4-b）：最宽 640dp，宿主 BottomCenter 让它居中贴底；竖屏 < 640dp 不生效。
-            .widthIn(max = AppLayout.SheetMaxWidth)
             .fillMaxWidth()
-            .heightIn(max = maxCardHeight)
             // 悬浮卡：左右各留一条缝、底边也浮起来；贴底 sheet 零留缝、直接连到屏幕底。
             .then(
                 if (connectedToBottom) Modifier

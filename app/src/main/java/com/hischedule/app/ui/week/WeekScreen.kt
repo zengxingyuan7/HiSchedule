@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +36,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -127,7 +125,6 @@ import com.hischedule.app.domain.compactCourseLocation
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.displayName
 import com.hischedule.app.ui.design.AppIcons
-import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.MotionScale
@@ -920,18 +917,10 @@ fun WeekScreen(
             ) {
             // app 自绘顶栏：左上角「第 X 周 ▾」切周，右侧一颗「+」圆钮。
             // 透明底，不再用 Material TopAppBar。
-            // 宽屏单栏收口（M4-b）：顶栏内容最宽 WeekMaxWidth（840dp）居中，与表头 / 网格
-            // 左右对齐；statusBarsPadding 留在通栏外层，横屏挖孔 / 状态栏区域照常避让。
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-                contentAlignment = Alignment.Center,
-            ) {
             Row(
                 modifier = Modifier
-                    .widthIn(max = AppLayout.WeekMaxWidth)
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .height(topBarRowHeight)
                     // 右边留 16dp，和二级页顶栏（PageTopBar 的返回圆钮 / 右侧胶囊）
                     // 同一个边距 —— 之前 8dp 时两个圆几乎贴住屏幕右边缘，像被挤出去。
@@ -1052,7 +1041,6 @@ fun WeekScreen(
                 }
             }
             }
-            }
         },
     ) { _ ->
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1125,18 +1113,8 @@ fun WeekScreen(
                             // 滚到尽头继续拖是一段橡皮筋位移，松手弹回；不用系统拉伸，
                             // 那玩意儿每帧都要把自绘的课表网格重新栅格化一遍。
                             Box(modifier = Modifier.weight(1f)) {
-                            // 宽屏单栏收口（M4-b）：表头 + 网格最宽 WeekMaxWidth（840dp）居中。
-                            // 只在外层限宽：WeekHeader 与 WeekGrid 的 maxWidth 自然变成 840dp，
-                            // colW / 日期圆 / 命中测试 / 绘制视觉全走同一份几何（同源），无需逐处改。
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
                             RubberBandScrollBox(
-                                modifier = Modifier
-                                    .widthIn(max = AppLayout.WeekMaxWidth)
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(),
+                                modifier = Modifier.fillMaxSize(),
                                 scrollState = gridScrollState,
                             ) {
                                 // 静止时把表头推到整个顶栏下方（状态栏 + 标题行）；
@@ -1241,7 +1219,6 @@ fun WeekScreen(
                                 // 这段留白只决定「还能再往上滑多少」，不参与任何定位：
                                 // 没滚到底时它在视口外面，所以不会在课上完的周里多出一片空白。
                                 Spacer(Modifier.height(bottomSpacer))
-                            }
                             }
 
                             // 不加上沿虚化层：星期/日期表头随滚动滑上去时保持原样显示，
