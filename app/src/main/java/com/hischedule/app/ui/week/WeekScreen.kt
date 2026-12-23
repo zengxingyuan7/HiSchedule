@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -90,10 +89,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -133,7 +130,6 @@ import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
-import com.hischedule.app.ui.design.LocalAppWindowWidth
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.scaledByFontScale
 import com.hischedule.app.ui.design.AppType
@@ -142,7 +138,6 @@ import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronDirection
-import com.hischedule.app.ui.components.CourseDetailBody
 import com.hischedule.app.ui.components.CourseDetailSheet
 import com.hischedule.app.ui.components.EmptyScheduleHint
 import com.hischedule.app.ui.components.GlassSheet
@@ -161,7 +156,6 @@ import com.hischedule.app.ui.DOCK_BOTTOM_MARGIN
 import com.hischedule.app.ui.dockHeight
 import com.hischedule.app.ui.LocalTabVisible
 import com.hischedule.app.ui.theme.AppSurface
-import com.hischedule.app.ui.theme.SurfaceLow
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.WarningInk
 import com.hischedule.app.domain.ChangeType
@@ -702,21 +696,6 @@ fun WeekScreen(
     // 改成派生值，谁需要谁在很小的范围里读。
     val selectedWeekState = remember(pagerState) { derivedStateOf { pagerState.currentPage + 1 } }
 
-    // 双栏（M4-c）：只有课表 tab 会走到这里，所以「窗口 ≥ TwoPaneMinWidth（1000dp）」即双栏。
-    // 宽度读根布局实测值（LocalAppWindowWidth），旋转 / 改窗口大小自动切换，不读设备类型。
-    // 1000dp 以下（含 840–999dp 的竖屏平板）仍走单栏 + 贴底面板：不把课表列挤窄。
-    val windowWidth = LocalAppWindowWidth.current
-    val twoPane = windowWidth >= AppLayout.TwoPaneMinWidth
-    // 双栏块宽 = 课表上限 840 + 间隔 16 + 右栏 340 = 1196dp；窗口更宽时整块居中。
-    val twoPaneBlockWidth = AppLayout.WeekMaxWidth + AppLayout.TwoPaneGap + AppLayout.DetailPaneWidth
-    // 课表（左栏）宽度：单栏 = min(窗口, 840)；双栏 = min(窗口, 1196) − 间隔 − 右栏。
-    // 顶栏也按它对齐：双栏时顶栏只跨左栏，标题在课表左缘、「+」在课表右缘，不飘到右栏上方。
-    val weekPaneWidth = if (twoPane) {
-        minOf(windowWidth, twoPaneBlockWidth) - AppLayout.TwoPaneGap - AppLayout.DetailPaneWidth
-    } else {
-        minOf(windowWidth, AppLayout.WeekMaxWidth)
-    }
-
     // 点中的那一叠课：通常只有一节，课时撞在一起时会有两门（点到的 + 被它压住的）。
     var selectedCourses by remember { mutableStateOf<List<Course>>(emptyList()) }
     // 点到的这叠课里哪些行是这一周不上的：同一格可能压着本周课和其他周的非本周课，
@@ -947,18 +926,11 @@ fun WeekScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding(),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-            // 双栏时顶栏只跨左栏：外层块宽与下方 Row 同口径，标题 /「+」贴着课表左右缘。
-            Box(
-                modifier = Modifier
-                    .widthIn(max = if (twoPane) twoPaneBlockWidth else AppLayout.WeekMaxWidth)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = Alignment.Center,
             ) {
             Row(
                 modifier = Modifier
-                    .widthIn(max = weekPaneWidth)
+                    .widthIn(max = AppLayout.WeekMaxWidth)
                     .fillMaxWidth()
                     .height(topBarRowHeight)
                     // 右边留 16dp，和二级页顶栏（PageTopBar 的返回圆钮 / 右侧胶囊）
@@ -1081,23 +1053,9 @@ fun WeekScreen(
             }
             }
             }
-            }
         },
     ) { _ ->
         Box(modifier = Modifier.fillMaxSize()) {
-        // 宽屏（M4-b/c）：课表与右栏整体按块宽居中。单栏时块宽 = 课表上限 840，
-        // 左栏占满整行（与 M4-b 的限宽居中完全等价）；双栏时左栏 = 课表、右栏 = 详情。
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = if (twoPane) twoPaneBlockWidth else AppLayout.WeekMaxWidth)
-                .fillMaxWidth()
-                .fillMaxHeight(),
-        ) {
-        // 左栏：课表。weight(1f) 在单栏时 = 整行（≤840），双栏时 = 块宽 − 间隔 − 右栏。
-        // 顶栏的模糊条 / 灰幕 / 状态栏图标也挂在这一层：双栏时只作用于课表这一侧，
-        // 不会糊到右栏详情上。
-        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
         Column(
             // 滚动区从屏幕顶端开始，表头可以一直滑进状态栏；
             // 静止位置由内容里的 topBarHeight Spacer 保证。
@@ -1317,7 +1275,7 @@ fun WeekScreen(
             pageVisible = tabVisible,
         )
         // 右下角「回到本周」：只在离开本周时出现。读周次放在按钮自己的作用域里，
-        // 翻周时只重组这一颗，不会把带 Pager 的整页拉进来。挂在左栏里：双栏时贴着课表右下角。
+        // 翻周时只重组这一颗，不会把带 Pager 的整页拉进来。
         BackToWeekPill(
             week = { selectedWeekState.value },
             todayWeek = todayWeek,
@@ -1325,68 +1283,8 @@ fun WeekScreen(
             modifier = Modifier.align(Alignment.BottomEnd),
         )
         }
-        if (twoPane) {
-            Spacer(Modifier.width(AppLayout.TwoPaneGap))
-            WeekDetailPane(
-                courses = selectedCourses,
-                semester = semester,
-                periodTimes = periodTimes,
-                toneMap = toneMap,
-                otherWeekIds = selectedOtherWeekIds,
-                currentWeekIds = selectedWeekIds,
-                topInset = topBarHeight,
-                bottomInset = bottomSpacer,
-                onEdit = { course ->
-                    selectedCourses = emptyList()
-                    selectedOtherWeekIds = emptySet()
-                    selectedWeekIds = emptySet()
-                    onOpenCourseEditor(course.id)
-                },
-                modifier = Modifier
-                    .width(AppLayout.DetailPaneWidth)
-                    .fillMaxHeight(),
-            )
-        }
-        }
-        }
-        }
     }
 
-    // 双栏（M4-c）的选中态衔接：
-    // 1) 从单栏跨入双栏时若课程详情面板正开着：关掉面板，选中内容原样落到右栏
-    //    （selectedCourses 不动；面板是宿主画的，不关会盖在双栏上）。
-    // 2) 切周（翻页停稳）后：选中课程若还在新一周的课表里就保留，并按新一周重算
-    //    「本周真上 / 非本周」两组 id；课程已不存在（删课 / 换课表）则清空。
-    // 3) 换课表：选中态属于旧课表，直接清空。
-    LaunchedEffect(twoPane) {
-        if (twoPane && selectedCourses.isNotEmpty()) glassSheet?.dismiss()
-    }
-    LaunchedEffect(semester?.id) {
-        selectedCourses = emptyList()
-        selectedOtherWeekIds = emptySet()
-        selectedWeekIds = emptySet()
-    }
-    LaunchedEffect(twoPane, pagerState) {
-        if (!twoPane) return@LaunchedEffect
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (selectedCourses.isEmpty()) return@collect
-            val weekData = weekCoursesMap[page + 1]
-            val allIds = weekData?.all.orEmpty().map { it.id }.toSet()
-            val otherIds = weekData?.otherAll.orEmpty().map { it.id }.toSet()
-            val kept = selectedCourses.filter { it.id in allIds || it.id in otherIds }
-            if (kept.isEmpty()) {
-                selectedCourses = emptyList()
-                selectedOtherWeekIds = emptySet()
-                selectedWeekIds = emptySet()
-            } else {
-                selectedCourses = kept
-                selectedWeekIds = allIds
-                selectedOtherWeekIds = kept.filter { it.id !in allIds }.map { it.id }.toSet()
-            }
-        }
-    }
-
-    if (!twoPane) {
     CourseDetailSheet(
         // 点课序号当 key 传下去：内容相同的两次点击（面板开着时点遮罩关掉，
         // 再点同一门课）也要当成新事件弹面板，见 courseTapSeq 的注释。
@@ -1415,89 +1313,6 @@ fun WeekScreen(
     selectedWeekIds = emptySet()
 }
 }
-}
-
-/**
- * 双栏（M4-c）右侧详情栏：窗口 ≥ [AppLayout.TwoPaneMinWidth]（1000dp）且当前是课表 tab 时，
- * 常驻在课表右侧（宽 [AppLayout.DetailPaneWidth] = 340dp）。
- *
- * 依据 HIG `designing-for-ipados.md › Best practices`：大屏上利用空间、尽量少用模态面板——
- * 单栏里点课弹贴底玻璃面板，这里直接换成常驻右栏，点哪门课换哪门课。
- *
- * - 实色面板（[SurfaceLow] + 20dp 圆角），**不叠玻璃**：遵守「玻璃里不叠玻璃」，
- *   复用 [CourseDetailBody] 纯内容体（与贴底面板同一份排版与配色）；
- * - 空态（Q5-A）：克制线稿日历 + 「点一门课查看详情」；
- * - 顶部让出顶栏高度、底部让出 dock 区域，右栏不会压到顶栏按钮或 dock；
- * - 读屏：整栏挂 `liveRegion = Polite`，选中课程变化时播报，焦点不被抢走。
- */
-@Composable
-private fun WeekDetailPane(
-    courses: List<Course>,
-    semester: Semester?,
-    periodTimes: List<PeriodTime>,
-    toneMap: Map<String, CourseTone>,
-    otherWeekIds: Set<Long>,
-    currentWeekIds: Set<Long>,
-    topInset: Dp,
-    bottomInset: Dp,
-    onEdit: (Course) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scrollState = rememberScrollState()
-    // 换一门课 / 切周重算后回到顶部：新详情从标题开始读。
-    LaunchedEffect(courses) { scrollState.scrollTo(0) }
-    Box(
-        modifier = modifier
-            .padding(top = topInset, bottom = bottomInset, end = AppSpacing.Lg)
-            .clip(RoundedCornerShape(AppRadius.Card))
-            .background(SurfaceLow)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-    ) {
-        if (courses.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(AppSpacing.Xl),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = AppIcons.Calendar,
-                    contentDescription = null,
-                    tint = TextSecondary,
-                    modifier = Modifier.size(PaneEmptyIconSize),
-                )
-                Spacer(Modifier.height(AppSpacing.Sm))
-                Text(
-                    text = "点一门课查看详情",
-                    fontSize = AppType.Body,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary,
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scrollState)
-                    .padding(AppSpacing.Xl),
-            ) {
-                CourseDetailBody(
-                    courses = courses,
-                    semester = semester,
-                    periodTimes = periodTimes,
-                    toneMap = toneMap,
-                    otherWeekIds = otherWeekIds,
-                    currentWeekIds = currentWeekIds,
-                    onEdit = onEdit,
-                )
-            }
-        }
-    }
-}
-
-/** 右栏空态线稿图标：与 EmptyScheduleHint 的 24dp 同档，略放大一档作栏内视觉中心。 */
-private val PaneEmptyIconSize = 28.dp
 
 /**
  * 右下角「回到本周」胶囊：总宽比露出来的多一截，多出来的右端刻意留在屏幕外。
