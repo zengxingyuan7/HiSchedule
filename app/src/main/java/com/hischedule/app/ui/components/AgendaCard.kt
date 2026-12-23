@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -150,23 +152,27 @@ fun AgendaStatusCell(
             )
             .padding(AppSpacing.Lg),
     ) {
-        Row(
-            // 状态行包着 13sp 状态字与右上角小字：用 heightIn 让大字号下能长高，不裁字。
+        FlowRow(
+            // 状态行包着 13sp 状态字与右上角小字：放得下时一行两端对齐（与 1.0 字号一致），
+            // 大字号下挤不下时让 trailing 折到下一行完整显示；heightIn 让这一格能长高、不裁字。
             modifier = Modifier.fillMaxWidth().heightIn(min = StatusRowHeight),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.Center,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(StatusDotSize).background(accent, CircleShape))
-            Spacer(Modifier.width(StatusDotGap))
-            Text(
-                text = status,
-                fontSize = AppType.BodySmall,
-                lineHeight = StatusLineHeight,
-                fontWeight = FontWeight.SemiBold,
-                color = accent,
-                maxLines = 1,
-                softWrap = false,
-            )
-            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(StatusDotSize).background(accent, CircleShape))
+                Spacer(Modifier.width(StatusDotGap))
+                Text(
+                    text = status,
+                    fontSize = AppType.BodySmall,
+                    lineHeight = StatusLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
             if (trailing != null) {
                 Text(
                     text = trailing,
