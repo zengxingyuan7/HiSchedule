@@ -115,8 +115,9 @@ import java.time.temporal.ChronoUnit
  *    （空教室 / 考试 / 成绩，图标在上文字在下、墨色）。页头不写教学周次。
  * 2. **议程卡**（`AgendaCard`）：一张白卡收住「此刻」和今天剩下的条目，读成一页日程纸。
  *    焦点格（`FocusCell`）：8dp 课程色圆点 + 13sp 状态字（进行中 / 下一节 / 即将开始）；
- *    右上 13sp 倒计时；44sp 开始时间 + 17sp 结束时间（`10:15 – 11:50`，一眼看出起止）；
- *    22sp 课名；12sp 地点 · 老师；底部 3dp 进度条（轨道 `CardDivider`、填充 `tone.ink`）。
+ *    右上 13sp 倒计时；44sp 主视觉时刻（课前放大开始时刻 `10:15 – 11:50`、课中放大结束时刻
+ *    `11:50 下课`，状态切换时淡切 180ms）；22sp 课名；14sp 地点 · 老师；
+ *    底部 3dp 进度条（轨道 `CardDivider`、填充 `tone.ink`）。
  *    卡内其余课走 `AgendaRow`（68dp 行、3dp 色条、发丝线左右各 16dp）。
  * 3. **今日小注**：卡下一行 12sp 次级灰「今天 N 节 · HH:mm 结束」。
  *
@@ -585,13 +586,13 @@ private fun CourseFocusCell(slot: TodaySlot, tone: CourseTone, now: LocalDateTim
         slot.course.location.takeIf { it.isNotBlank() },
         slot.course.teacher.takeIf { it.isNotBlank() },
     ).joinToString(" · ")
+    val (value, unit) = focusMetric(slot.start, slot.end, slot.state == SlotState.NOW)
     AgendaStatusCell(
         accent = tone.ink,
         status = status,
         trailing = trailing,
-        value = slot.start?.format(TimeLabel) ?: "--:--",
-        // 开始时刻都没配就别报结束：「--:-- – 11:50」比只写「--:--」更像坏掉了。
-        unit = slot.end?.format(TimeLabel)?.let { "– $it" }.takeIf { slot.start != null },
+        value = value,
+        unit = unit,
         title = slot.course.name,
         meta = meta,
         progress = slot.progressAt(now),
@@ -599,25 +600,52 @@ private fun CourseFocusCell(slot: TodaySlot, tone: CourseTone, now: LocalDateTim
 }
 
 /**
+ * 聚焦卡主视觉时刻：课前 / 未开考放大开始时刻，进行中放大结束时刻（配「下课 / 结束」标签）。
+ * 缺结束时刻时一律退回开始时刻，不把未知时刻报成下课；开始时刻都没配就别报结束
+ * （「--:-- – 11:50」比只写「--:--」更像坏掉了）。
+ */
+internal fun focusMetric(
+    start: LocalTime?,
+    end: LocalTime?,
+    ongoing: Boolean,
+    missingStart: String = "--:--",
+    endLabel: String = "下课",
+): Pair<String, String?> {
+    if (ongoing && start != null && end != null) return end.format(TimeLabel) to endLabel
+    val startText = start?.format(TimeLabel) ?: missingStart
+    val unit = end?.format(TimeLabel)?.let { "– $it" }.takeIf { start != null }
+    return startText to unit
+}
+
+/**
  * 考试日焦点格：同一副骨架换成暖色（`WarningBg` 底 + `WarningInk` 标记），整格可点去考试页。
  *
  * 这是白卡里**唯一会染底的一格**：考试日的第一件事是「几点考、在哪考」，暖色面比一个圆点
  * 更能把这件事和普通课区分开；卡片本身仍是白的，页面不会退回「一张彩卡」。
+ * 开考后主视觉同样切到结束时刻（配「结束」）；教务原文里的时间（缺解析时）退回在下面这行里，不丢信息。
  */
 @Composable
 private fun ExamFocusCell(exam: Exam, now: LocalDateTime, onClick: () -> Unit) {
     val status = examStatusText(exam, now)
-    // 大钟点只报开考时刻；教务原文里的时间（缺解析时）退回在下面这行里，不丢信息。
     val meta = listOfNotNull(
         examTimeText(exam).takeIf { exam.start == null && it.isNotBlank() },
         examPlaceText(exam).takeIf { it.isNotBlank() },
     ).joinToString(" · ")
+    val ongoing = exam.countdown(now).phase == ExamPhase.TODAY &&
+        examStartAt(exam)?.let { !now.isBefore(it) } == true
+    val (value, unit) = focusMetric(
+        exam.start,
+        exam.end,
+        ongoing,
+        missingStart = "待定",
+        endLabel = "结束",
+    )
     AgendaStatusCell(
         accent = WarningInk,
         status = "${shortExamType(exam.examType)} · $status",
         trailing = examCountdownText(exam, now),
-        value = exam.start?.format(TimeLabel) ?: "待定",
-        unit = exam.end?.format(TimeLabel)?.let { "– $it" }.takeIf { exam.start != null },
+        value = value,
+        unit = unit,
         title = exam.courseName,
         meta = meta,
         progress = examProgressAt(exam, now),

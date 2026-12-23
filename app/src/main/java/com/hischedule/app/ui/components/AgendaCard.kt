@@ -1,5 +1,10 @@
 package com.hischedule.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -33,8 +38,10 @@ import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.AppTabular
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CardDivider
 import com.hischedule.app.ui.theme.RowPressed
@@ -104,13 +111,13 @@ fun AgendaDivider(modifier: Modifier = Modifier) {
  *
  * 层次只用墨色与字号：圆点 + 状态字用 [accent] 上色（课程 `tone.ink` / 考试 `WarningInk` /
  * 假期传 `TextSecondary` 保持中性）；大数字 [value] 墨色，单位 [unit] 17sp 次级灰同基线；
- * 课名 / 标题 22sp 墨色；副行 12sp 次级灰。
+ * 课名 / 标题 22sp 墨色；副行（地点 · 老师）14sp 次级灰（2026-12-23 从 12sp 脚注档提上来）。
  *
  * 什么时候用：一张议程卡最上面那一格，且这一页只有一件事值得放大。
  * 什么时候别用：并列的多组数字 → `HeroMetricCard`；设置类信息 → `SettingsRow`。
  * 只有一处例外要染底：考试日传 `background = WarningBg`，让白卡里有一格暖色。
  *
- * @param value 大数字 / 时刻（44sp，[AppType.Metric]）。
+ * @param value 大数字 / 时刻（44sp，[AppType.Metric]）：上课前是开始时刻、上课中是结束时刻。
  * @param unit 紧跟其后的单位或结束时刻（17sp 次级灰，同基线）。课程传 `– 11:50`，假期传 `天后开学`；
  *   不适用就传 null。
  * @param trailing 右上角一行小字（倒计时 / 日期），没有就传 null。
@@ -187,32 +194,44 @@ fun AgendaStatusCell(
             }
         }
         Spacer(Modifier.height(StatusTimeTopGap))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = value,
-                style = AppTabular,
-                fontSize = AppType.Metric,
-                lineHeight = MetricLineHeight,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = MetricTracking,
-                color = TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.alignByBaseline(),
-            )
-            if (unit != null) {
-                Spacer(Modifier.width(StatusUnitGap))
+        // 主视觉只在「开始 ↔ 结束」真正切换时淡切 180ms（按 MotionScale 折算，
+        // Reduce Motion 下瞬时到位）；每分钟倒计时刷新不改 value/unit，不触发动画。
+        AnimatedContent(
+            targetState = value to unit,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(MotionScale.of(AppMotion.Fade))) togetherWith
+                    fadeOut(animationSpec = tween(MotionScale.of(AppMotion.Fade)))
+            },
+            contentAlignment = Alignment.BottomStart,
+            label = "AgendaStatusTime",
+        ) { (targetValue, targetUnit) ->
+            Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = unit,
+                    text = targetValue,
                     style = AppTabular,
-                    fontSize = AppType.Title,
-                    lineHeight = StatusUnitLineHeight,
-                    fontWeight = FontWeight.Medium,
-                    color = TextSecondary,
+                    fontSize = AppType.Metric,
+                    lineHeight = MetricLineHeight,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = MetricTracking,
+                    color = TextPrimary,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.alignByBaseline(),
                 )
+                if (targetUnit != null) {
+                    Spacer(Modifier.width(StatusUnitGap))
+                    Text(
+                        text = targetUnit,
+                        style = AppTabular,
+                        fontSize = AppType.Title,
+                        lineHeight = StatusUnitLineHeight,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
             }
         }
         Spacer(Modifier.height(StatusTitleTopGap))
@@ -236,7 +255,7 @@ fun AgendaStatusCell(
             if (meta.isNotBlank()) {
                 Text(
                     text = meta,
-                    fontSize = AppType.Footnote,
+                    fontSize = AppType.Body,
                     lineHeight = StatusMetaLineHeight,
                     color = TextSecondary,
                     maxLines = 1,
@@ -287,9 +306,9 @@ private val StatusProgressTopGap = 14.dp
 private val StatusUnitGap = 7.dp
 private val StatusUnitLineHeight = 22.sp
 
-/** 标题（22sp）行高 27sp；meta（12sp）行高 17sp。 */
+/** 标题（22sp）行高 27sp；meta（14sp）行高 19sp。 */
 private val StatusTitleLineHeight = 27.sp
-private val StatusMetaLineHeight = 17.sp
+private val StatusMetaLineHeight = 19.sp
 
 /** 进度条 3dp 圆头。 */
 private val StatusProgressHeight = 3.dp
