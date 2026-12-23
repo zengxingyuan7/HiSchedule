@@ -409,7 +409,7 @@ fun TodayScreen(
  * 顺序 = 屏幕上的顺序：加新功能只加一项，不碰下面的布局。
  */
 @Composable
-private fun DayHeader(
+internal fun DayHeader(
     today: LocalDate,
     scrollState: ScrollState,
     onOpenEmptyRooms: () -> Unit,
@@ -625,7 +625,7 @@ internal fun focusMetric(
  * 开考后主视觉同样切到结束时刻（配「结束」）；教务原文里的时间（缺解析时）退回在下面这行里，不丢信息。
  */
 @Composable
-private fun ExamFocusCell(exam: Exam, now: LocalDateTime, onClick: () -> Unit) {
+internal fun ExamFocusCell(exam: Exam, now: LocalDateTime, onClick: () -> Unit) {
     val status = examStatusText(exam, now)
     val meta = listOfNotNull(
         examTimeText(exam).takeIf { exam.start == null && it.isNotBlank() },
@@ -958,7 +958,7 @@ internal class TodaySlot(
  * 今天该放大看哪一门：正在上 > 还没上的第一节。
  * 传进来的已经是没上完的课，不存在「已结束」的主视觉。
  */
-private fun focusSlotIndex(slots: List<TodaySlot>): Int =
+internal fun focusSlotIndex(slots: List<TodaySlot>): Int =
     slots.indexOfFirst { it.state == SlotState.NOW }
         .takeIf { it >= 0 }
         ?: slots.indexOfFirst { it.state == SlotState.NEXT }
@@ -969,7 +969,7 @@ private fun focusSlotIndex(slots: List<TodaySlot>): Int =
  * 今天只聚焦一场考试：进行中优先，否则最近一场还没结束的。
  * 全部结束就返回 null，焦点还给课程。
  */
-private fun focusExamIndex(exams: List<Exam>, now: LocalDateTime): Int? {
+internal fun focusExamIndex(exams: List<Exam>, now: LocalDateTime): Int? {
     var next: Int? = null
     exams.forEachIndexed { index, exam ->
         val phase = exam.countdown(now).phase
@@ -1079,7 +1079,7 @@ private fun durationText(minutes: Long): String {
  * 开学日未知时周次无从算起，这时不再按周次过滤（宁可多显示，也不让课凭空消失）；
  * 开学日已知但今天落在学期范围外（放假）时返回空——那几天本来就没有课。
  */
-private fun todayCourses(
+internal fun todayCourses(
     semester: Semester?,
     courses: List<Course>,
     date: LocalDate,
@@ -1096,7 +1096,7 @@ private fun todayCourses(
         .sortedWith(compareBy({ it.startPeriod }, { it.endPeriod }))
 }
 
-private fun buildSlots(
+internal fun buildSlots(
     courses: List<Course>,
     periodTimes: List<PeriodTime>,
     today: LocalDate,
@@ -1192,6 +1192,6 @@ private val ProgressHeight = 3.dp
  */
 private const val SoonStartMinutes = 30L
 
-private val TimeLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+internal val TimeLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 /** 页头日期行用的星期几个字：只写「周六」，不写「星期六」。 */
 private val WeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")

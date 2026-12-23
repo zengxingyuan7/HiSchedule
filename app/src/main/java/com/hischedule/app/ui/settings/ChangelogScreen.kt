@@ -116,7 +116,7 @@ fun ChangelogScreen(onBack: () -> Unit) {
 
 /** 一版一张卡：版本号 + 标记 + 日期，下面是说明。 */
 @Composable
-private fun ReleaseCard(
+internal fun ReleaseCard(
     release: Updater.ReleaseInfo,
     modifier: Modifier = Modifier,
 ) {
@@ -177,7 +177,7 @@ private fun releaseDateLabel(publishedAt: String): String {
 
 /** 拉取失败（通常是断网）：线稿图标 + 一句说明 + 「重试」；只原地重拉，页面内不做任何跳转。 */
 @Composable
-private fun LoadFailed(onRetry: () -> Unit) {
+internal fun LoadFailed(onRetry: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         EmptyHint(
             icon = AppIcons.WifiOff,

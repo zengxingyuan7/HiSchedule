@@ -117,14 +117,7 @@ fun AboutScreen(
     // 动作行里那颗胶囊的文案就是当前状态，几种取值在下面这一处算清。
     val downloading = downloadState as? UpdateDownloadManager.State.Downloading
     val downloaded = downloadState is UpdateDownloadManager.State.Done
-    val updateStatus = when {
-        downloading != null -> "下载中 ${downloading.progress}%"
-        downloaded -> "点击安装"
-        checking -> "检查中…"
-        upToDate -> "已是最新版本"
-        noRelease -> "暂无可更新版本"
-        else -> "检查更新"
-    }
+    val updateStatus = updateStatusLabel(downloadState, checking, upToDate, noRelease)
 
     // 换渠道后上一次的「已是最新 / 暂无版本」不再成立，恢复初始文案，等用户重新检查。
     LaunchedEffect(settings.releaseChannel) {
@@ -457,6 +450,21 @@ private fun channelLabel(channel: UpdateChannel): String =
  * `1.0.0-alpha01` → `1.0.0 Alpha1`，`1.0.0-beta02` → `1.0.0 Beta2`，
  * 正式版（没有后缀）原样返回。全部保持英文，和 gradle 里的命名一致。
  */
+/** 关于页「检查更新」胶囊的文案：抽成纯函数供 debug 演练台复用同一口径。 */
+internal fun updateStatusLabel(
+    downloadState: UpdateDownloadManager.State,
+    checking: Boolean,
+    upToDate: Boolean,
+    noRelease: Boolean,
+): String = when {
+    downloadState is UpdateDownloadManager.State.Downloading -> "下载中 ${downloadState.progress}%"
+    downloadState is UpdateDownloadManager.State.Done -> "点击安装"
+    checking -> "检查中…"
+    upToDate -> "已是最新版本"
+    noRelease -> "暂无可更新版本"
+    else -> "检查更新"
+}
+
 internal fun displayVersion(raw: String): String {
     val dash = raw.indexOf('-')
     if (dash <= 0) return raw

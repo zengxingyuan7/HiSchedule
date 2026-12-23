@@ -43,9 +43,23 @@ fun openUrl(context: android.content.Context, url: String) {
  * 即可安装；卡片内下载完成直接变「立即安装」。没有 APK 资产时退回 Release 网页。
  */
 @Composable
-fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
+fun UpdateAvailableDialog(
+    release: Updater.ReleaseInfo,
+    onDismiss: () -> Unit,
+    /**
+     * 仅供 debug 状态演练台注入假下载状态，正式界面永远传 null（读真实进程级状态）。
+     * 放在参数里而不是给下载器开后门：真下载状态机一行不改，演练也不碰网络与安装。
+     */
+    stateOverride: UpdateDownloadManager.State? = null,
+    /**
+     * 仅供 debug 状态演练台拦截按钮动作（传 "下载更新" / "重试" / "立即安装" / "取消下载"），
+     * 避免演练点到真实下载器；正式界面传 null，行为完全不变。
+     */
+    onAction: ((String) -> Unit)? = null,
+) {
     val context = LocalContext.current
-    val downloadState by UpdateDownloadManager.state.collectAsState()
+    val actualState by UpdateDownloadManager.state.collectAsState()
+    val downloadState = stateOverride ?: actualState
 
     val downloading = downloadState is UpdateDownloadManager.State.Downloading
     // 恢复回来的包可能是更早那一次下好的（下完没装就重启了）：卡片上写着 v1.1.0-beta8，
@@ -64,7 +78,7 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
         secondaryLabel = if (downloading) "取消下载" else "稍后再说",
         onSecondary = {
             if (downloading) {
-                UpdateDownloadManager.cancel()
+                if (onAction != null) onAction("取消下载") else UpdateDownloadManager.cancel()
             } else {
                 onDismiss()
             }
@@ -78,10 +92,20 @@ fun UpdateAvailableDialog(release: Updater.ReleaseInfo, onDismiss: () -> Unit) {
         // 「下载中…」留在原位但点不动，否则进度期间右侧会突然空一格。
         primaryEnabled = !downloading,
         onPrimary = {
-            when {
-                downloaded -> UpdateDownloadManager.install(context)
-                downloading -> Unit
-                else -> UpdateDownloadManager.start(context, release)
+            val action = when {
+                downloaded -> "立即安装"
+                downloading -> null
+                failed -> "重试"
+                else -> "下载更新"
+            }
+            if (action != null) {
+                if (onAction != null) {
+                    onAction(action)
+                } else if (downloaded) {
+                    UpdateDownloadManager.install(context)
+                } else {
+                    UpdateDownloadManager.start(context, release)
+                }
             }
         },
     ) {
