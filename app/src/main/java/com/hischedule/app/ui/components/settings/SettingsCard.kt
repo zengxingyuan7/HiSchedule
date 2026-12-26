@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.CardDivider
 import com.hischedule.app.ui.theme.CardHairline
@@ -46,14 +46,8 @@ object SettingsStyle {
     /** 卡片左右留白：卡片不贴屏幕边，露出页面浅灰底，一块一块分开。 */
     val ScreenPadding = 16.dp
 
-    /**
-     * 卡片圆角：**20dp 是用户选定的档位，别再按「对齐 WorkBuddy」之类的理由改小**。
-     *
-     * 2026-12-18 曾试过 16dp（当时对照 WorkBuddy 实测约 15dp），装真机后用户否掉：
-     * 「还是大圆角好看」。同日放宽的行高 / 内边距 / 图标尺寸都保留，只有圆角回滚。
-     * 与 `AppRadius.Panel`（22dp 弹窗 / 大玻璃面板）相邻一档，整机的大圆角语言靠这两档连起来。
-     */
-    val CardCorner = 20.dp
+    /** 卡片圆角：全 App 一级卡片统一取 [AppRadius.Card]，单一真值。 */
+    val CardCorner = AppRadius.Card
 
     /** 卡片之间的竖向间距。 */
     val CardGap = 12.dp
@@ -208,7 +202,7 @@ fun SettingsCard(
             // 深色卡片细边：纯黑底上勾出卡片轮廓（浅色 CardHairline 为透明，不画边）。
             val hairline = CardHairline
             Surface(
-                shape = RoundedCornerShape(SettingsStyle.CardCorner),
+                shape = AppRadius.card(),
                 color = AppSurface,
                 border = if (hairline != Color.Transparent) BorderStroke(0.5.dp, hairline) else null,
                 modifier = Modifier

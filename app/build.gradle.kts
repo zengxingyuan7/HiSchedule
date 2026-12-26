@@ -40,10 +40,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 41
-        // 1.5.4 正式版：深色模式按 Apple HIG 重做、横屏左侧竖排液态玻璃 dock、首屏加载提速与
-        // Baseline Profile 重采；与 1.5.3 同签名，覆盖安装不丢数据。
-        versionName = "1.5.4"
+        versionCode = 42
+        // 1.5.5 正式版：苹果式连续圆角与 HIG 触感、更新日志骨架屏、顶栏渐进模糊；
+        // 与 1.5.4 同签名，覆盖安装不丢数据。
+        versionName = "1.5.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -67,8 +67,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
@@ -106,6 +104,7 @@ import com.hischedule.app.scraper.JwRefreshFlow
 import com.hischedule.app.scraper.JwSchool
 import com.hischedule.app.scraper.JwSchools
 import com.hischedule.app.ui.components.CreateSemesterSheet
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppType
@@ -398,9 +397,8 @@ fun AppRoot(
     val context = LocalContext.current
     // 系统动画缩放只读一次（HIG §3 Reduce Motion，2026-12-21）；各长动画时长走 MotionScale.of。
     MotionScale.read(context)
-    // 完成性动作（登录成功 / 备份导出恢复）的确认触感（HIG §1 触感补点，2026-12-21）。
-    // 轻档（切 tab / 开关 / 菜单）在各自组件里就地取，这里只服务于 lambda 回调。
-    val haptic = LocalHapticFeedback.current
+    // 触感开关每次触发实时读取，这里只需缓存 applicationContext（与 Reduce Motion 相互独立）。
+    AppHaptics.read(context)
     val restored = remember(coldStart) {
         if (!coldStart) {
             null
@@ -763,8 +761,6 @@ fun AppRoot(
             }.onSuccess {
                 // 只有真写成功了才记日期：用户在「另存为」里取消，不该显示「已备份」。
                 // 成功不弹提示（2026-12-19 删轻提示）：「最近备份」那行日期当场更新即反馈。
-                // 导出完成是「动作完成」，补一记确认触感（HIG §1，2026-12-21）。
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 vm.markBackupExported()
             }.onFailure {
                 vm.postMessage("导出失败：${it.message ?: "无法写入所选位置"}")
@@ -894,8 +890,6 @@ fun AppRoot(
     // 用户的要求是「登录账号就自动把所有学期导进来，不需要确认」。刷新那条已有自己明确的
     // 单学期动作，再并发一次全量会互相打架，所以唯独它不触发。
     val finishLogin: () -> Unit = {
-        // 登录成功是「动作完成」的确认点，用稍重的 LongPress 档（HIG §1，2026-12-21）。
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         // 认证刚成功：会话一定可用，先把共享离线态落成在线并刷新核验时间戳。
         // 否则登录前那次核验结论会在 20 秒复用窗口内继续生效，
         // 刚登录完进成绩 / 考试页会看到假的「登录已过期」。
@@ -1684,12 +1678,7 @@ fun AppRoot(
             ) {
                 repeat(TAB_COUNT) { index ->
                     LiquidBottomTab(
-                        onClick = {
-                            // 切 tab 是高频操作，用最轻的一档触感（HIG §1，2026-12-21）。
-                            // 放在 onClick 而非 selectTab：快捷方式 / 登录等程序化切页不该震。
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selectTab(index)
-                        },
+                        onClick = { selectTab(index) },
                         // 选中的 tab 要向读屏报「已选中」：Role.Tab 已有，差这一位状态。
                         isSelected = index == tabIndex,
                     ) {
@@ -1730,11 +1719,7 @@ fun AppRoot(
                 // 写库期间不允许再按：连点两次会拿同一份备份覆盖两遍。
                 primaryLabel = if (restoring) "正在恢复…" else "替换本机数据",
                 primaryEnabled = !restoring,
-                onPrimary = {
-                    // 恢复完成是「动作完成」，补一记确认触感（HIG §1，2026-12-21）。
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    vm.confirmRestore(context)
-                },
+                onPrimary = { vm.confirmRestore(context) },
                 secondaryLabel = "取消",
                 onSecondary = { if (!restoring) vm.cancelRestore() },
                 // 写库中按返回 / 点空白不关：让人看着它走完，而不是以为「没恢复成」。

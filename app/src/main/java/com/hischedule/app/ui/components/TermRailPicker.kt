@@ -33,17 +33,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -61,8 +64,8 @@ import kotlin.math.roundToInt
  * （用 `SettingsRow` 一行即可）。
  *
  * 和旧的两个下拉相比，同学年切学期是一次点击，跨学年也只点一次年份；
- * 年份多时横轨可滚动，并自动把当前学年带进可见区域。视觉只用字重 + 2dp 短线表示选中，
- * 不借 `Accent`，也不新增实心胶囊。
+ * 年份多时横轨可滚动，并自动把当前学年带进可见区域。视觉用字重 + 2dp `Accent` 短线
+ * 表示选中（与空教室校区轨同一套选中指示），不新增实心胶囊。
  *
  * @param currentKey 当前选中的学期 key；找不到时退回第一项。
  * @param terms 全部可选学期，顺序不限；组件内部按学年升序、学期升序排列。
@@ -182,6 +185,7 @@ private fun RailTrack(
     if (entries.isEmpty()) return
 
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
     val centers = remember(entries.map { it.key }) { mutableStateMapOf<Int, Float>() }
     val textWidths = remember(entries.map { it.key }) { mutableStateMapOf<Int, Float>() }
@@ -250,7 +254,12 @@ private fun RailTrack(
                         onTextWidth = { width ->
                             if (textWidths[index] != width) textWidths[index] = width
                         },
-                        onClick = entry.onClick,
+                        onClick = {
+                            // HIG Selection：学年 / 学期轨切到新项时轻「嗒」一次；
+                            // 重复点当前项或程序化选中都不震。
+                            if (!entry.active) AppHaptics.selection(haptic)
+                            entry.onClick()
+                        },
                     )
                 }
             }
@@ -266,7 +275,7 @@ private fun RailTrack(
                         }
                         .width(with(density) { barW.value.toDp() })
                         .height(UnderlineHeight)
-                        .background(TextPrimary, AppRadius.Capsule),
+                        .background(Accent, AppRadius.Capsule),
                 )
             }
         }

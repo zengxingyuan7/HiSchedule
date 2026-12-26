@@ -71,7 +71,8 @@ import kotlinx.coroutines.flow.collectLatest
  *        底栏是浮层，内容底部留白要自己把底栏高度算进去。
  * @param spacing 相邻两块内容之间的固定间距，等价于 `Arrangement.spacedBy`。
  * @param bottomBar 钉在屏幕底部的行动区（如 [GlassDockSlot] 包一颗 [GlassDock]），浮在内容之上。
- * @param topBlur 顶栏模糊带开关：默认 true，滚起来时把滑到状态栏 / 顶栏下的内容糊开；
+ * @param topBlur 顶栏模糊带开关：默认 true，滚起来时把滑到状态栏 / 顶栏按钮下的内容
+ *        由下往上逐级加重模糊，并越往上越向页面底色淡出，到按钮下沿以下 [PageBlurTail] 收干净；
  *        传 false 表示这页只要自然上翻、不要顶部模糊。
  * @param scrollState 这一页的滚动状态。默认在内部新建，只有「顶栏要读滚动位置」的页面
  *        才需要从外面传进来（例如顶栏要跟着滚动位置变色，见 [PageTopScrim]）。
@@ -95,9 +96,17 @@ fun ScrollPage(
     val resolvedTopBarHeight = topBarHeight ?: PageTopBarBaseHeight.scaledByFontScale()
     val contentTop = statusBarHeight + if (topBar == null) 0.dp else resolvedTopBarHeight
 
-    // 模糊带 = 顶栏 + 下方 [PageBlurTail]。和课表页同一个口径：
-    // 给得够长，模糊→清晰那段才有足够的斜率，下沿不会出现一条「糊到这里为止」的刀切线。
-    val blurBandHeight = contentTop + PageBlurTail
+    // 模糊带到顶栏按钮下沿为止，再留一小段 [PageBlurTail] 渐隐收边（不往内容区糊 64dp）。
+    // 顶栏按钮（返回圆钮 / 右侧动作胶囊）在标题行里垂直居中，下沿 = (行高 + 按钮高) / 2；
+    // 悬浮顶栏槽（topBarHeight = 0.dp，如「我的」的「更多」圆钮）固定 64dp 高，同样按此推导。
+    val topButtonRowHeight = when {
+        topBar == null -> 0.dp
+        resolvedTopBarHeight == 0.dp -> FloatingTopBarRow
+        else -> resolvedTopBarHeight
+    }
+    val fullBlurHeight = statusBarHeight +
+        if (topBar == null) 0.dp else (topButtonRowHeight + PillStyle.Height) / 2
+    val blurBandHeight = fullBlurHeight + PageBlurTail
 
     // 录制层里必须垫一层不透明底色：页面底色是 AppRoot / SubPage 画的，不在录制范围里，
     // 只录内容的话糊出来是一层「透明底的虚影」，叠在清晰原文上几乎看不出来。
@@ -198,42 +207,86 @@ fun ScrollPage(
 }
 
 /**
- * 模糊带在顶栏（状态栏 + 标题行）下面继续淡出的一小段，单位与课表页的
- * `TopScrimTail` 同值：两页的模糊范围读起来才是一个规格。
+ * 模糊带越过顶栏按钮下沿后继续往下收的尾巴：模糊带的下沿 = 顶栏按钮下沿 + 这段高度。
+ * 已带渐进模糊与底色淡出，尾巴里只剩最轻的一两档在平滑收 0（看得到柔和的边界，不是硬切），
+ * 所以比最初没有渐进过渡时给得宽一些；课表页的模糊范围保持不变（见 `WeekScreen.TopBlurStrip`）。
  */
-private val PageBlurTail = 64.dp
+private val PageBlurTail = 28.dp
 
-/** 模糊半径：把背后的字迹化开即可，别糊成一片色斑（与课表页同一取值）。 */
-private val PageBlurRadius = 9.dp
+/** 无标题栏、只有悬浮圆钮的顶栏槽高度（如「我的」右上角「更多」圆钮，与课表页「+」同源）。 */
+private val FloatingTopBarRow = 64.dp
 
 /**
- * 模糊带的渐隐蒙版：前 45% 全糊（正好盖住整个标题行），之后按 smoothstep 收到 0。
+ * 分级模糊半径：从屏幕最顶端到按钮下沿，由强到弱排五档。
  *
- * 末端取 smoothstep 而不是直线：直线收尾会留下一个「斜率突然变平」的拐角，
- * 那一下就是模糊区和清晰区之间能看见的那道边。
+ * 顶端把字化成雾，往下逐档收轻，最后在尾巴里收到清晰——单一半径画满整条带会「一刀糊、
+ * 一刀清」，这里靠多档交叉淡出做连续过渡，曲线才像异步衰减而不是台阶。
  */
-private val PageBlurMaskStops: Array<Pair<Float, Color>> = run {
-    val steps = 24
-    Array(steps + 1) { i ->
-        val t = i / steps.toFloat()
-        val v = if (t <= 0.45f) {
-            1f
-        } else {
-            val u = (t - 0.45f) / 0.55f
-            1f - u * u * (3f - 2f * u)
+private val PageBlurRadii = listOf(18.dp, 11.dp, 6.5.dp, 3.5.dp, 1.5.dp)
+
+/** 最顶端保持最强模糊、也是底色淡出最实的比例（大致是状态栏那一段）；往下才开始逐级过渡。 */
+private const val PageBlurHoldFraction = 0.22f
+
+/** 顶部向页面底色淡出的峰值不透明度：到屏幕最顶端正文几乎完全隐没，只剩页面底色。 */
+private const val PageBlurFadePeak = 0.94f
+
+/**
+ * 每一档模糊层的上下蒙版：从 [start] 开始按 smoothstep 淡出到 [end]，两层首尾相接。
+ *
+ * 上层（更强模糊）先画在上面、在 [start, end] 里渐隐，露出下面一档半径的模糊图；
+ * 相邻蒙版无缝衔接，总不透明度恒为 1，所以不会漏出未糊的清晰原图，也看不到分档台阶。
+ * 两端取 smoothstep（斜率 0）：不会在过渡带上下沿留下斜率突变的那道横线。
+ */
+private fun blurLayerMaskStops(start: Float, end: Float): Array<Pair<Float, Color>> {
+    val steps = 12
+    return buildList {
+        if (start > 0f) add(0f to Color.Black)
+        for (i in 0..steps) {
+            val u = i / steps.toFloat()
+            val fade = 1f - u * u * (3f - 2f * u)
+            add(start + (end - start) * u to Color.Black.copy(alpha = fade))
         }
-        t to Color.Black.copy(alpha = v)
+        if (end < 1f) add(1f to Color.Transparent)
+    }.toTypedArray()
+}
+
+/** 与 [PageBlurRadii] 一一对应的五段蒙版（从最上档到最下档）。 */
+private val PageBlurLayerMasks: List<Array<Pair<Float, Color>>> = run {
+    val count = PageBlurRadii.size
+    val span = (1f - PageBlurHoldFraction) / count
+    List(count) { index ->
+        val start = PageBlurHoldFraction + span * index
+        blurLayerMaskStops(start, start + span)
     }
 }
 
 /**
- * 顶部模糊带：把滑进顶栏 / 状态栏的那一段内容糊掉，但不压暗。
+ * 顶部向页面底色淡出的渐变：顶端实、向下按 smoothstep 收到 0，和模糊带同高。
  *
- * 与课表页的 `TopBlurStrip` 的唯一区别是「没有灰幕」：页面底色浅、卡片是白的，
- * 压一层灰只会让整条顶栏发脏，所以这里只糊不暗，顶栏文字保持原色、不做反白。
+ * 光靠模糊，字只是被揉开成深色团，顶栏那一带还是会「脏」；叠一层底色淡出，越往上
+ * 正文越淡直至看不见，状态栏和顶栏按钮背后只剩干净的底色。上下两端斜率都是 0，
+ * 和下方清晰内容衔接时不会出现一条界线。
+ */
+private fun blurFadeStops(fadeColor: Color): Array<Pair<Float, Color>> {
+    val steps = 24
+    return Array(steps + 1) { i ->
+        val t = i / steps.toFloat()
+        val u = ((t - PageBlurHoldFraction) / (1f - PageBlurHoldFraction)).coerceIn(0f, 1f)
+        val alpha = PageBlurFadePeak * (1f - u * u * (3f - 2f * u))
+        t to fadeColor.copy(alpha = alpha)
+    }
+}
+
+/**
+ * 顶部模糊带：滑进顶栏按钮及状态栏的内容，越往上越模糊、越往上越淡到只剩页面底色。
  *
- * 采样源是本页内容的 [LayerBackdrop]（见 [ScrollPage]），模糊带画在那层外面，
- * 所以不会采到自己。
+ * 与课表页的 `TopBlurStrip` 是两套独立口径：这里范围只到顶栏按钮下沿加一小段收边，
+ * 课表页不受影响。页面底色浅、卡片是白的，压灰只会让顶栏发脏，所以用页面底色淡出而不是灰幕；
+ * 顶栏文字保持原色。
+ *
+ * 采样源是本页内容的 [LayerBackdrop]（见 [ScrollPage]），模糊带画在那层外面，不会采到自己。
+ *
+ * @param height 整条模糊带高度（按钮下沿的全糊区 + [PageBlurTail]）。
  */
 @Composable
 private fun PageTopBlur(
@@ -251,19 +304,53 @@ private fun PageTopBlur(
         label = "pageTopBlurAlpha",
     )
     if (alpha <= 0.001f) return
+    val fadeColor = AppBackground
+    val fadeStops = remember(fadeColor) { blurFadeStops(fadeColor) }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
+            .graphicsLayer { this.alpha = alpha }
+            .drawWithContent {
+                drawContent()
+                // 底色淡出叠在所有模糊层之上：越靠顶端 α 越高，正文最终隐没为纯底色。
+                drawRect(brush = Brush.verticalGradient(colorStops = fadeStops))
+            },
+    ) {
+        // 从最弱（最下档）到最强（最上档）依次叠：每层只在自己那一段平滑淡出，
+        // 露出下面一档的模糊，合起来就是「越往上越糊」的连续过渡。
+        for (index in PageBlurRadii.indices.reversed()) {
+            PageBlurLayer(
+                backdrop = backdrop,
+                radius = PageBlurRadii[index],
+                maskStops = PageBlurLayerMasks[index],
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+}
+
+/**
+ * 单档模糊层：按 [radius] 糊采样源，再用 [maskStops] 做竖向 `DstIn` 蒙版，
+ * 让它在自己的过渡带里把位置让给下面一档。
+ */
+@Composable
+private fun PageBlurLayer(
+    backdrop: Backdrop,
+    radius: Dp,
+    maskStops: Array<Pair<Float, Color>>,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
             .graphicsLayer {
-                this.alpha = alpha
-                // DstIn 蒙版只该吃掉这一条自己的像素，所以要单独离屏合成一层。
+                // DstIn 蒙版只该吃掉这一层自己的像素，所以要单独离屏合成一层。
                 compositingStrategy = CompositingStrategy.Offscreen
             }
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { RectangleShape },
-                effects = { blur(PageBlurRadius.toPx()) },
+                effects = { blur(radius.toPx()) },
                 // 不要高光 / 投影：这一条只是把下面的内容糊开，不该看起来像一块玻璃。
                 highlight = null,
                 shadow = null,
@@ -271,7 +358,7 @@ private fun PageTopBlur(
             .drawWithContent {
                 drawContent()
                 drawRect(
-                    brush = Brush.verticalGradient(*PageBlurMaskStops),
+                    brush = Brush.verticalGradient(colorStops = maskStops),
                     blendMode = BlendMode.DstIn,
                 )
             },

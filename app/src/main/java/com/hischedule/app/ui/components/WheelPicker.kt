@@ -37,10 +37,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.LocalAppWindowHeight
 import com.hischedule.app.ui.theme.Divider
@@ -284,8 +286,14 @@ fun WheelColumn(
     // 看作「停好了」，可滚动状态还是 true——这时马上点「确定」，读到的仍是旧值
     // （2026-12-10 反馈：看着停稳了，一点还是旧数据）。
     // 现在中间那行的数据一变就写出去：眼睛看到的是哪一行，生效的就是哪一行。
+    val haptic = LocalHapticFeedback.current
     LaunchedEffect(centerIndex) {
-        if (byUser) onSelect(centerIndex)
+        // HIG Selection：滚轮每跨过一格轻「嗒」一次。只认用户手势导致的 centerIndex 变化，
+        // 联动动画（syncIndex）会先把 byUser 置 false，程序化定位不震。
+        if (byUser) {
+            onSelect(centerIndex)
+            AppHaptics.selection(haptic)
+        }
     }
 
     LaunchedEffect(centerIndex, listState.isScrollInProgress) {

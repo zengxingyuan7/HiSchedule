@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.theme.GlassSheetFill
 import com.hischedule.app.ui.theme.InteractionInk
@@ -215,7 +215,7 @@ private fun AppDialogCard(
 ) {
     // 入场 / 退场动画统一由覆盖层持有（它才能在 entry 置空后继续播完退场），
     // 卡片这里只负责画自己，不再自己记一份 progress。
-    val shape = RoundedCornerShape(DialogCorner)
+    val shape = AppRadius.dialog()
     // 对话框比底部面板小，四周压着的都是页面正文：0.72 的表面色 + blur(16dp) 之后，
     // 背后的大字标题仍然读得出来（切换账号弹窗正压在「学校 / 学号 / 密码」三行上），
     // 看着像内容糊在一起。苹果的 alert 用 thick 档——照样 blur + vibrancy，只是表面更实，
@@ -358,9 +358,6 @@ fun AppConfirmDialog(
 
 /** 遮罩浓度：和底部面板的 SheetScrim 同一个值——先压住页面，玻璃再透出糊过的色团。 */
 private val DialogScrim = Color.Black.copy(alpha = 0.18f)
-
-/** 比设置卡（20dp）大、比底部面板（32dp）小一档——它四周都留白，不必那么圆。 */
-private val DialogCorner = 28.dp
 
 /** 与面板完全相同的模糊半径：质感对齐的关键，不要单独调小。 */
 private val DialogBackdropBlur = 16.dp

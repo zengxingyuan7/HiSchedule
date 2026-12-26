@@ -31,7 +31,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import com.hischedule.app.ui.design.AppHaptics
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -132,8 +134,15 @@ fun LiquidBottomTabs(
         }
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+        val haptic = LocalHapticFeedback.current
         val animationScope = rememberCoroutineScope()
         var currentIndex by remember(selectedTabIndex) {
+            mutableIntStateOf(selectedTabIndex())
+        }
+        // 拖动水滴跨过 tab 中线时记一次轻触感；按落到的 tab 去重，同一 tab 内不重复震。
+        // 不带 key：dampedDragAnimation 只随 (animationScope, vertical) 重建，
+        // 这份 State 必须在整个组件生命周期内保持同一个对象供它的 onDrag 闭包读写。
+        var lastHapticIndex by remember {
             mutableIntStateOf(selectedTabIndex())
         }
         val dampedDragAnimation = remember(animationScope, vertical) {
@@ -162,10 +171,15 @@ fun LiquidBottomTabs(
                     } else {
                         dragAmount.x * if (isLtr) 1f else -1f
                     }
-                    updateValue(
-                        (targetValue + delta / tabSize)
-                            .fastCoerceIn(0f, (tabsCount - 1).toFloat())
-                    )
+                    val nextValue = (targetValue + delta / tabSize)
+                        .fastCoerceIn(0f, (tabsCount - 1).toFloat())
+                    updateValue(nextValue)
+                    // 拖动水滴落到新 tab 就震一下；程序化切页不走 onDrag，不会误震。
+                    val hoveredIndex = nextValue.fastRoundToInt()
+                    if (hoveredIndex != lastHapticIndex) {
+                        lastHapticIndex = hoveredIndex
+                        AppHaptics.selection(haptic)
+                    }
                     animationScope.launch {
                         offsetAnimation.snapTo(offsetAnimation.value + delta)
                     }
@@ -176,6 +190,8 @@ fun LiquidBottomTabs(
             snapshotFlow { selectedTabIndex() }
                 .collectLatest { index ->
                     currentIndex = index
+                    // 快捷方式 / 登录等程序化切页后同步基线，下次拖动不会多震一次。
+                    lastHapticIndex = index
                 }
         }
         LaunchedEffect(dampedDragAnimation) {

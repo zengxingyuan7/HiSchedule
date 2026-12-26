@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.isSpecified
 import com.hischedule.app.domain.EmptyRoomOption
 import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.MotionScale
@@ -549,6 +551,7 @@ private fun CampusRail(
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
+        val haptic = LocalHapticFeedback.current
         val viewportPx = with(density) { maxWidth.toPx() }
         val labelStyle = MaterialTheme.typography.bodySmall.copy(
             fontSize = AppType.BodySmall,
@@ -612,7 +615,11 @@ private fun CampusRail(
                                 .width(segmentWidth)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(AppRadius.Chip))
-                                .noRippleClick { onPick(campus.id) }
+                                .noRippleClick {
+                                    // HIG Selection：校区轨切到新校区时轻「嗒」一次；重复点当前项不震。
+                                    if (!selected) AppHaptics.selection(haptic)
+                                    onPick(campus.id)
+                                }
                                 .padding(horizontal = AppSpacing.Xs),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -634,7 +641,7 @@ private fun CampusRail(
                             .align(Alignment.BottomStart)
                             .offset(x = barX)
                             .size(CampusUnderlineWidth, CampusUnderlineHeight)
-                            .background(TextPrimary, AppRadius.Capsule),
+                            .background(Accent, AppRadius.Capsule),
                     )
                 }
             }

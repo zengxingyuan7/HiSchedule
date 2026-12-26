@@ -183,17 +183,27 @@
 正式签名使用 `keystore.properties` 与 `hi-schedule.jks`，两者都不入库；缺失时 release 构建不签名，
 不影响 debug 构建。
 
-### 自动发版
+### 本地发版
 
-推送 `v*` 格式的 tag 即触发 Release 工作流：校验 tag 与 `versionName` 一致、运行单元测试、
-使用仓库 Secrets 里的签名材料构建正式签名 APK 并创建 GitHub Release，随后同步到 Gitee。
+发布包在本机编译并上传，不依赖 GitHub Actions 自动打包（仓库不再保留 Release 工作流，
+推送 tag 也不会触发云端构建）。
 
 ```bash
 # 1. 升级 app/build.gradle.kts 的 versionCode / versionName，提交并推送 main
-# 2. 打 tag 并推送；tag 附注首行会作为 Release 标题，其余作为更新说明（不写则自动生成）
-git tag -a v1.5.2 -m "1.5.2 · 面向用户的功能标题" -m "更新说明..."
-git push origin v1.5.2
+# 2. 本地校验、构建签名 APK（需要 keystore.properties 与 hi-schedule.jks）
+./gradlew testDebugUnitTest uiGuard assembleRelease
+cp app/build/outputs/apk/release/app-release.apk HiSchedule-vX.Y.Z.apk
+
+# 3. 打 tag 并推送；tag 附注首行会作为 Release 标题，其余作为更新说明
+git tag -a vX.Y.Z -F release-notes.txt
+git push origin vX.Y.Z
+
+# 4. 用本地 APK 创建 GitHub Release
+gh release create vX.Y.Z HiSchedule-vX.Y.Z.apk \
+  --title "X.Y.Z：面向用户的功能标题" --notes-file release-notes.txt --latest
 ```
+
+Gitee 镜像由同步工作流搬运 GitHub Release 附件，只同步、不重新打包。
 
 ## 开源许可
 

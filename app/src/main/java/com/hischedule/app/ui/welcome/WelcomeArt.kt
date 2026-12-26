@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +34,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.theme.CourseTones
 import com.hischedule.app.ui.theme.LocalWelcomeColors
@@ -47,11 +47,13 @@ private val GlowDrift = 7.dp
 /** 唯一一团柔光的半径系数（相对屏幕长边）。 */
 private const val GlowRadiusFactor = 0.85f
 
-private val CardShape = RoundedCornerShape(30.dp)
 private val CardTilt = -7f
 private val CardPadding = 16.dp
 private val CellGap = 6.dp
-private val CellShape = RoundedCornerShape(10.dp)
+/** L1 浮卡与页面一级卡同层：连续曲率 24dp。 */
+private val CardShape = AppRadius.card()
+/** HIG Concentric：格子距卡边 [CardPadding]，半径 = 24 − 16 = 8dp，与浮卡同心。 */
+private val CellShape = AppRadius.concentric(AppRadius.Card, CardPadding)
 private val TileTopBand = 7.dp
 private val LiftedOffset = 3.dp
 

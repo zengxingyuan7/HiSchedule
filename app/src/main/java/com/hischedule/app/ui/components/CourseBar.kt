@@ -47,6 +47,9 @@ private const val BAR_TAIL_SWEEP = 80f
  *
  * 什么时候用：白卡上「这门课是哪个颜色」的纵向标识（今日页焦点卡、课程详情卡）。
  * 什么时候别用：课表格子里的色带（横的，格子太小，弯尾没有落点）、玻璃表面。
+ *
+ * 注意：弯尾按四分之一圆弧半径推导，与 [AppRadius.card] 的连续曲率不再同心；
+ * 当前无调用点，若日后复用须先改成「色带与卡片 `Outline` 求交（`Path.op(Intersect)`）」。
  */
 fun Modifier.courseBarBand(
     color: Color,

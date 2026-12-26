@@ -44,6 +44,7 @@ import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.TabularDigits
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.DurationSheet
@@ -473,7 +474,7 @@ private fun ShadowRow(slot: PeriodTime) {
 private fun EditorCard(content: @Composable () -> Unit) {
     Surface(
         color = AppSurface,
-        shape = RoundedCornerShape(16.dp),
+        shape = AppRadius.card(),
         modifier = Modifier.fillMaxWidth(),
     ) { Column { content() } }
 }

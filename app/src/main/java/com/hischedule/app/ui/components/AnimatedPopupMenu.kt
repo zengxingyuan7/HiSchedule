@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,7 +70,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.LocalAppWindowWidth
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.Accent
@@ -89,7 +90,6 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
-import com.kyant.shapes.RoundedRectangle
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
@@ -392,13 +392,8 @@ private fun PopupMenuPanel(
             shown = false
         }
     }
-    // 菜单出现补一记轻触感（HIG §1，2026-12-21）。放在组件内部，课表「+」/
-    // 我的「更多」/ 关于渠道 / 学期选择四处调用方一次覆盖；只认挂载这一次，
-    // 收起动画或拖动不重复触发。
-    val menuHaptic = LocalHapticFeedback.current
     LaunchedEffect(Unit) {
         shown = true
-        menuHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
     // 等退出动画真正收敛到 0 再通知调用点移除菜单、执行点击动作（切界面等）。
     // 用 X 轴判收敛：它阻尼更低、先穿过 0；此时面板已缩到 1% 以下，肉眼不可见。
@@ -478,7 +473,7 @@ private fun PopupMenuPanel(
                     .drawBackdrop(
                         // 与页面共用 AppRoot 的 glassBackdrop：真采样 + vibrancy + blur + lens。
                         backdrop = backdrop,
-                        shape = { RoundedRectangle(22.dp) },
+                        shape = { AppRadius.menu() },
                         shadow = shadow,
                         // 面板形变只来自拖动方向：位移压到约 1/3（留一点跟手感，但不"被拖着走"），
                         // 拉伸基准 10dp（126dp 高的面板上约 8%）。按下时不均匀放大，避免
@@ -522,7 +517,7 @@ private fun PopupMenuPanel(
                     )
                     .then(
                         if (glassEdge != Color.Transparent) {
-                            Modifier.border(1.dp, glassEdge, RoundedRectangle(22.dp))
+                            Modifier.border(1.dp, glassEdge, AppRadius.menu())
                         } else {
                             Modifier
                         },
@@ -562,6 +557,7 @@ private fun PopupMenuList(
     requestClose: (after: () -> Unit) -> Unit,
 ) {
     var activeIndex by remember { mutableIntStateOf(-1) }
+    val haptic = LocalHapticFeedback.current
     val rowHeightPx = with(LocalDensity.current) { rowHeight.roundToPx() }
     val menuWidthPx = with(LocalDensity.current) { width.roundToPx() }
     val topPaddingPx = with(LocalDensity.current) { 6.dp.roundToPx() }
@@ -642,6 +638,9 @@ private fun PopupMenuList(
                                 // 只有落在有效行才让胶囊跟过去；移出时静默。
                                 if (next >= 0) {
                                     dampedDragAnimation.updateValue(next.toFloat())
+                                    // HIG Selection：与 dock 水滴拖动同构，按住菜单跨到新行轻「嗒」一次；
+                                    // next != activeIndex 已按行去重，按下与松手都不震。
+                                    AppHaptics.selection(haptic)
                                 }
                             }
                             // 不再 consume 拖动事件：InteractiveHighlight 的手势探针

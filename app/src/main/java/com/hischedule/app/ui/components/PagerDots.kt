@@ -40,10 +40,10 @@ private const val InactiveDotAlpha = 0.22f
  * 只是状态指示，不负责点击切页：切页入口留在页面自己的标签或手势上，
  * 这样点不会做成 6dp 的极小触控目标。只有一页时不渲染。
  *
- * 颜色走语义色：未选中是主墨色压淡的纯中性灰（不用偏蓝的 Outline）；选中默认用
- * 品牌互动色 [Accent]，个别页面可通过 [activeColor] 覆盖为墨色（成绩页按用户要求换黑）。
+ * 颜色走语义色：未选中是主墨色压淡的纯中性灰（不用偏蓝的 Outline）；选中用
+ * 品牌互动色 [Accent]，与成绩页卡上方选中的标签同色。
  * @param currentPage 当前页下标，越界时按最近的一端钳住。
- * @param activeColor 选中点颜色，默认 [Accent]；只给需要墨色的调用点覆盖，不改全局默认值
+ * @param activeColor 选中点颜色，默认 [Accent]；留作个别页面的例外覆盖，不改全局默认值
  */
 @Composable
 fun PagerDots(

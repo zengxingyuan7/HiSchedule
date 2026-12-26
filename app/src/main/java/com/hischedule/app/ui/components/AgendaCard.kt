@@ -65,15 +65,15 @@ import com.hischedule.app.ui.theme.TextSecondary
  * - 需要分组标题、可折叠的卡片 → 用 `SettingsCard` / `ExpandReveal`；
  * - 只是「几张并列的卡片」→ 直接 `Column` + 每张自己的圆角，别硬塞进一张卡。
  *
- * 圆角取 [AppRadius.Card]（20dp）、底色 [AppSurface]，与设置卡同一层语言；卡外的左右
- * 留白由调用方给（页面自己传 [AppSpacing.Lg]，卡片不替页面决定页边距）。
+ * 圆角取 [AppRadius.card]（L1 24dp 连续曲率）、底色 [AppSurface]，与设置卡同一层语言；
+ * 卡外的左右留白由调用方给（页面自己传 [AppSpacing.Lg]，卡片不替页面决定页边距）。
  */
 @Composable
 fun AgendaCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(AppRadius.Card)
+    val shape = AppRadius.card()
     // 深色卡片细边：纯黑底上勾出卡片轮廓（浅色 CardHairline 为透明，不画边）。
     val hairline = CardHairline
     Column(

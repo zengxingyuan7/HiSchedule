@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppMotion
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.AppSpacing
@@ -238,6 +240,7 @@ private fun SolidWeekGrid(
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val cellPx = with(density) { cell.toPx() }
     val gapPx = with(density) { CELL_GAP.toPx() }
     // 两个面板共用同一档细线：未选 0.5dp 灰边、已选/本周 1.5dp 蓝边（2026-12-21 用户要求
@@ -280,7 +283,16 @@ private fun SolidWeekGrid(
                 // 命中按格子算：圆占满格子，点圆的边缘和点格子的角落是同一周。
                 .pointerInput(totalWeeks, columns, cellPx, gapPx) {
                     detectTapGestures(
-                        onTap = { pos -> weekAt(pos)?.let(onPick) },
+                        onTap = { pos ->
+                            weekAt(pos)?.let { week ->
+                                // HIG Selection：点中周次格且选中值变化时轻「嗒」一次；
+                                // 单选跳周重复点当前周不震，读屏语义点击也不走这里。
+                                if (style != WeekPickStyle.Solid || !isSelected(week)) {
+                                    AppHaptics.selection(haptic)
+                                }
+                                onPick(week)
+                            }
+                        },
                     )
                 },
         ) {

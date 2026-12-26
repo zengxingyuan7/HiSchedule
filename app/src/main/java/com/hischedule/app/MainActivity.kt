@@ -22,6 +22,7 @@ import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.domain.UserSettings
 import com.hischedule.app.update.UpdateAvailableDialog
 import com.hischedule.app.update.UpdateDownloadManager
+import com.hischedule.app.update.UpdatePrompt
 import com.hischedule.app.update.Updater
 import com.hischedule.app.ui.AppRoot
 import com.hischedule.app.ui.ScheduleViewModel
@@ -153,6 +154,9 @@ class MainActivity : ComponentActivity() {
         // 缓存里的 APK 会变成孤儿文件、下次还得重下（见 UpdateDownloadManager.restore）。
         // 放在 setContent 之前：关于页一进来读到的就是恢复后的状态。
         UpdateDownloadManager.restore(applicationContext)
+        // 更新提示状态是进程级的：新一次冷启动清掉上次留下的「手动已查 / 待弹卡片」。
+        // 配置变化重建（savedInstanceState != null）不清，免得自动检查再跑一遍。
+        if (savedInstanceState == null) UpdatePrompt.resetForLaunch()
         // 冷启动时的那一次不会经过 onConfigurationChanged。
         systemDark = resources.configuration.isNightMode()
         systemHighContrast = readHighContrastText()
@@ -285,10 +289,14 @@ private const val UpdateCheckDelayMs = 5_000L
  * 更新卡片不该抢第一眼——HIG Launching「Launch instantly」的口径；顺带把那次网络请求
  * 也挪出了首帧窗口。推后放在 collect 之前而不是检查分支里：延迟窗口内不做收集，
  * 不会出现「settings 在等待期间再发射 → 重复进入检查分支」的竞态。
+ *
+ * 与关于页手动检查共用 [UpdatePrompt]：这 5 秒内（或自动请求还没回来时）用户已经手动
+ * 点过「检查更新」，就由手动那次负责请示与弹窗，这里不再查、不再弹，避免同一张卡被
+ * 后开的那次替换、入场动画重播闪一下。手动检查已经展示过的版本号会落盘记录，之后
+ * 冷启动自动检查再遇到同一版本也静默跳过。卡片只在这里画一张。
  */
 @Composable
 private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
-    var pendingRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
     // 上一次看到开关时的状态：只在「关 → 开」的翻转后检查一次，settings 的其他
     // 变化（翻周写盘等）不会引发重复请求。
     var lastCheckedState by remember { mutableStateOf<Boolean?>(null) }
@@ -298,26 +306,33 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
         // 冷启动先让第一屏站稳（见函数 KDoc）：延迟结束才开始收集，
         // 期间 settings 无论怎么变，收集启动后都只读到当前值一次。
         delay(UpdateCheckDelayMs)
+        // 等待期间用户已经手动查过：手动优先，整个自动检查不再启动。
+        if (UpdatePrompt.manualChecked) return@LaunchedEffect
         // 必须直接收 DataStore 的流：ViewModel.settings 是 stateIn(initialValue = UserSettings())，
         // 首帧会先发一个默认值（autoCheckUpdate = true），用户明明关了开关也会被它
         // 当成「开着」触发一次检查并弹更新卡片；DataStore 流只发真正落盘的设置。
         repo.userSettings.collect { settings ->
-            if (settings.autoCheckUpdate && lastCheckedState != true) {
+            if (settings.autoCheckUpdate && lastCheckedState != true && !UpdatePrompt.manualChecked) {
                 val current = Updater.currentVersionName(appContext)
                 // 走用户在关于页选的通道：只想要正式版的人不该被 beta 弹窗打扰。
                 val latest = Updater.fetchLatestRelease(settings.releaseChannel)
-                if (latest is Updater.FetchResult.Found &&
-                    Updater.isNewer(latest.release.versionName, current)
+                // 请求期间用户可能刚点了手动检查：结果若相同，写同一个 release 不会重播
+                // 弹窗动画；但手动那次若已给出结论（如已最新 / 失败），这里就别再弹了。
+                // 这个版本此前已经由手动检查展示过（哪怕是在上一次启动里）也不再重复弹。
+                if (!UpdatePrompt.manualChecked &&
+                    latest is Updater.FetchResult.Found &&
+                    Updater.isNewer(latest.release.versionName, current) &&
+                    !UpdatePrompt.isSeenByManualCheck(appContext, latest.release.versionName)
                 ) {
-                    pendingRelease = latest.release
+                    UpdatePrompt.show(latest.release)
                 }
             }
             lastCheckedState = settings.autoCheckUpdate
         }
     }
 
-    pendingRelease?.let { release ->
-        UpdateAvailableDialog(release = release, onDismiss = { pendingRelease = null })
+    UpdatePrompt.release?.let { release ->
+        UpdateAvailableDialog(release = release, onDismiss = { UpdatePrompt.dismiss() })
     }
 }
 

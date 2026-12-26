@@ -17,10 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.components.AnimatedPopupMenu
 import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
@@ -48,8 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.R
 import com.hischedule.app.domain.UpdateChannel
+import com.hischedule.app.update.UpdatePrompt
 import com.hischedule.app.update.Updater
-import com.hischedule.app.update.UpdateAvailableDialog
 import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.openUrl
 import com.hischedule.app.ui.ScheduleViewModel
@@ -111,7 +111,6 @@ fun AboutScreen(
     var upToDate by remember { mutableStateOf(false) }
     // 请求成功但该渠道一条发布都没有：不能当成「已是最新版本」，两者含义不同。
     var noRelease by remember { mutableStateOf(false) }
-    var newRelease by remember { mutableStateOf<Updater.ReleaseInfo?>(null) }
     // 后台下载更新包的全局状态：卡片关了也继续下，这里随时显示进度 / 安装入口。
     val downloadState by UpdateDownloadManager.state.collectAsState()
     // 动作行里那颗胶囊的文案就是当前状态，几种取值在下面这一处算清。
@@ -130,13 +129,19 @@ fun AboutScreen(
         checking = true
         upToDate = false
         noRelease = false
+        // 手动检查优先：通知冷启动的自动检查别再查、别再弹（避免同一张更新卡片被替换、闪一下）。
+        UpdatePrompt.markManualChecked()
         scope.launch {
             val result = Updater.fetchLatestRelease(settings.releaseChannel)
             checking = false
             when (result) {
                 is Updater.FetchResult.Found ->
                     if (Updater.isNewer(result.release.versionName, version)) {
-                        newRelease = result.release
+                        // 卡片由 MainActivity 里的唯一入口渲染（见 UpdatePrompt）。
+                        // 同时记下「这个版本用户已经手动看过了」：之后冷启动的自动检查
+                        // 再查到同一版本只静默核对，不再重复弹窗。
+                        UpdatePrompt.markSeenByManualCheck(context, result.release.versionName)
+                        UpdatePrompt.show(result.release)
                     } else {
                         // 已经是最新：胶囊换成「已是最新版本」即可，不再弹 Toast。
                         upToDate = true
@@ -220,9 +225,6 @@ fun AboutScreen(
         PageFooterNote(text = "© 2026 Hi 课表")
     }
 
-    newRelease?.let { release ->
-        UpdateAvailableDialog(release = release, onDismiss = { newRelease = null })
-    }
 }
 
 /** 顶部居中的图标 + 名字 + 版本号。 */
@@ -236,16 +238,18 @@ private fun HeroBlock(version: String) {
     ) {
         // 桌面图标的同一张前景图：透明底，系统裁形那套在这里用不上，
         // 所以自己给一层白色圆角底，再放大让 Hi 的字面尺寸和参考图一致。
+        // 72dp 图标底属 HIG Fixed 小形状；shadow 与 clip 必须共用同一 Shape。
+        val iconShape = AppRadius.fixed(20.dp)
         Box(
             modifier = Modifier
                 .size(72.dp)
                 .shadow(
                     elevation = 8.dp,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = iconShape,
                     ambientColor = Outline.copy(alpha = 0.16f),
                     spotColor = Outline.copy(alpha = 0.20f),
                 )
-                .clip(RoundedCornerShape(20.dp))
+                .clip(iconShape)
                 .background(AppSurface),
             contentAlignment = Alignment.Center,
         ) {

@@ -103,7 +103,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -124,6 +123,7 @@ import com.hischedule.app.domain.semesterWeekOneMonday
 import com.hischedule.app.domain.compactCourseLocation
 import com.hischedule.app.domain.compactCourseName
 import com.hischedule.app.domain.displayName
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
@@ -2537,7 +2537,7 @@ private fun WeekGrid(
                             )
                             // 长按选中是「有东西发生了」的那一下，给一次触感；
                             // 之后拖动只改选区，不再每挪一格都震。
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            AppHaptics.longPress(haptic)
                         }
                     },
                     onDrag = { change, _ ->

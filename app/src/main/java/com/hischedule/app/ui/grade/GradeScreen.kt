@@ -91,7 +91,6 @@ import com.hischedule.app.ui.design.PageNote
 import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.Divider
-import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.ScoreAverage
 import com.hischedule.app.ui.theme.ScoreExcellent
 import com.hischedule.app.ui.theme.ScoreFail
@@ -419,18 +418,17 @@ private fun GradeSummaryCard(
         }
         if (hasDistribution) {
             Spacer(Modifier.height(AppSpacing.Sm))
+            // 选中点走 PagerDots 默认的 Accent 蓝，与上方选中的标签同色。
             PagerDots(
                 pageCount = pageCount,
                 currentPage = pagerState.currentPage,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
-                // 2026-12-19 用户要求：选中点从品牌蓝换回墨色，和上方标签同为黑白口径。
-                activeColor = InteractionInk,
             )
         }
     }
 }
 
-/** 卡上方的文字标签：选中用主墨色 `TextPrimary` + 半粗，未选中退成组标题的灰（2026-12-19 从蓝换黑）。 */
+/** 卡上方的文字标签：选中用 `Accent` 蓝 + 半粗，未选中退成组标题的灰（2026-12-27 从墨色换回蓝色）。 */
 @Composable
 private fun SummaryTab(
     label: String,
@@ -442,7 +440,7 @@ private fun SummaryTab(
         text = label,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) TextPrimary else TextSecondary,
+        color = if (selected) Accent else TextSecondary,
         maxLines = 1,
         modifier = if (clickable) {
             Modifier.clickable(

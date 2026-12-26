@@ -61,7 +61,7 @@ fun SuggestList(
     onRemove: (id: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(AppRadius.Media)
+    val shape = AppRadius.card()
     Column(
         modifier = modifier
             .fillMaxWidth()

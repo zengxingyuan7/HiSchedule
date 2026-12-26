@@ -56,11 +56,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppLayout
+import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.LocalAppWindowHeight
 import com.hischedule.app.ui.design.MotionScale
@@ -154,6 +157,7 @@ private class SheetDragController(
     private val flingVelocityPx: Float,
     private val isActive: () -> Boolean,
     private val onDismiss: () -> Unit,
+    private val onDismissHaptic: () -> Unit,
 ) {
     private var settleJob: Job? = null
 
@@ -174,6 +178,9 @@ private class SheetDragController(
         val height = heightPx()
         val threshold = maxOf(height * SHEET_DRAG_DISMISS_FRACTION, minDismissPx)
         if (dragOffset.floatValue >= threshold || velocityPx >= flingVelocityPx) {
+            // HIG Impact：松手越过阈值、面板确实要离开时补一记轻反馈；
+            // 拖动过程与未越阈值弹回都不震，避免高频打扰。
+            onDismissHaptic()
             // 退场交给 overlay 的退出动画收尾：progress 1→0 与 dragOffset→0 同时走，
             // 卡片从手指松开处继续滑出屏幕，不回跳。
             onDismiss()
@@ -232,6 +239,8 @@ fun GlassSheetOverlay(
     val dragOffset = remember { mutableFloatStateOf(0f) }
     val dragScope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val dismissHaptic by rememberUpdatedState({ AppHaptics.impact(haptic) })
     val dragController = remember(host, dragScope, density) {
         SheetDragController(
             dragOffset = dragOffset,
@@ -244,6 +253,7 @@ fun GlassSheetOverlay(
             // 退场动画期间卡片还在画（retained 快照），但不再接受新的拖拽。
             isActive = { host.sheet != null },
             onDismiss = { host.dismiss() },
+            onDismissHaptic = { dismissHaptic() },
         )
     }
 
@@ -375,11 +385,8 @@ fun GlassSheetCard(
     val backdrop = sheetBackdrop ?: fallbackBackdrop
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 贴底 sheet 只圆上角：底部连接屏幕，下缘没有「缝」也没有圆角。
-    val shape = if (connectedToBottom) {
-        RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER)
-    } else {
-        RoundedCornerShape(SHEET_CORNER)
-    }
+    // L0 浮起功能层走连续曲率 32dp，与菜单 / 弹窗同曲线体系。
+    val shape = AppRadius.sheet(connectedToBottom)
     // 表面色必须在**绘制阶段**读：`onDrawSurface` 只在重绘时被调用，重组不会让绘制节点
     // 失效（同 GlassDock 的坑）。闭包捕获常量的话，面板开着时切深浅会停在旧色上。
     //
@@ -639,8 +646,6 @@ fun GlassSheet(
     }
 }
 
-/** 面板顶边圆角。比设置卡（20dp）大一档：这是整屏宽的板，圆角小了会显得硬。 */
-private val SHEET_CORNER = 32.dp
 private val SHEET_SIDE_GAP = 8.dp
 private val SHEET_BOTTOM_GAP = 8.dp
 

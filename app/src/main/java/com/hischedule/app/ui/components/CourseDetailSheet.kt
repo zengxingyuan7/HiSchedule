@@ -532,7 +532,8 @@ private fun EditCourseAction(onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(EditActionSize)
-            .clip(RoundedCornerShape(AppRadius.Media))
+            // HIG Concentric：面板内容左右缩进 20dp，编辑块半径 = 32 − 20 = 12dp，与 sheet 同心。
+            .clip(AppRadius.concentric(AppRadius.Sheet, 20.dp))
             .clickable(
                 interactionSource = null,
                 indication = pressHighlight(RowPressed),

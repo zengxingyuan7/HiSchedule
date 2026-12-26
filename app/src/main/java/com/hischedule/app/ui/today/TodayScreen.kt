@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -397,7 +396,10 @@ fun TodayScreen(
                         ) {
                             EmptyDayBody(
                                 text = if (slots.isNotEmpty()) "今天的课都上完啦" else "今天没有课",
-                                icon = if (slots.isNotEmpty()) AppIcons.CalendarCheck else AppIcons.CalendarDays,
+                                // 「今天没有课」与周课表「本周没有课」同属课表类空态，统一用纯日历
+                                // AppIcons.Calendar（与 EmptyScheduleHint 同一张脸）；只有「课都上完啦」
+                                // 保留带勾的 CalendarCheck，表达「今天这一格已完成」。
+                                icon = if (slots.isNotEmpty()) AppIcons.CalendarCheck else AppIcons.Calendar,
                                 // Q4：往后 14 天都没有课时，空态主句下补一句「接下来两周没有课」，
                                 // 回答「下次什么时候来」在算不出来时的真空。
                                 subtitle = if (nextCourse == null) "接下来两周没有课" else null,
@@ -544,7 +546,7 @@ private fun QuickEntryCard(
         modifier = modifier
             // 图标 + 文字：大字号下按内容长高，不裁字；1.0 字号仍由 56dp 兜底。
             .heightIn(min = QuickEntryHeight)
-            .clip(RoundedCornerShape(AppRadius.Card))
+            .clip(AppRadius.card())
             .background(AppSurface)
             .clickable(
                 interactionSource = null,

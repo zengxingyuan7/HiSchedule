@@ -1,9 +1,13 @@
 package com.hischedule.app.ui.design
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.shapes.RoundedRectangle
+import com.kyant.shapes.UnevenRoundedRectangle
 
 /**
  * 设计 token：全 App 只此一份数值。
@@ -43,15 +47,24 @@ object AppSpacing {
     val Xxl = 28.dp
 }
 
-/** 圆角。卡片是 20dp 一档，弹窗/大面板 22dp，图片等媒体块 14dp。 */
+/**
+ * 圆角体系，按 Apple HIG（WWDC25 #356「Get to know the new design system」）三类形状组织：
+ * **Fixed**（远离角落的小元素）、**Capsule**（半高半径、触控动作）、**Concentric**（父子共享圆心）。
+ *
+ * 曲线一律用 `com.kyant.shapes.RoundedRectangle` 的连续曲率（`.continuous`），
+ * 不再用 Compose 默认四分之一圆弧做卡片与面板；小元素仍归 Fixed，避免高频滚动时
+ * `Outline.Generic` 的路径开销。半径按 `r_inner = max(r_outer - inset, r_min)` 逐层推导。
+ */
 object AppRadius {
-    /** 卡片（设置卡、表单卡、课程块容器）。 */
-    val Card = 20.dp
+    /** L1 内容层一级卡片（grouped section）：设置卡、议程卡、快捷卡、表单卡。 */
+    val Card = 24.dp
 
-    /** 弹窗与大玻璃面板。 */
-    val Panel = 22.dp
+    /** L0 浮起的功能层：贴底 / 悬浮玻璃面板 32dp、居中弹窗 28dp、弹出菜单 22dp。 */
+    val Sheet = 32.dp
+    val Dialog = 28.dp
+    val Menu = 22.dp
 
-    /** 图片、预览等媒体块。 */
+    /** 图片、预览等媒体块（固定小形状）。 */
     val Media = 14.dp
 
     /** 小标签（[AppTag]）。 */
@@ -60,8 +73,45 @@ object AppRadius {
     /** 提示条里的小色块按钮。 */
     val Chip = 10.dp
 
-    /** 胶囊：一律正圆头，不写具体半径。 */
+    /** 同心下限：内缩过深时不出直角。 */
+    val ConcentricMinimum = 8.dp
+
+    /** HIG Capsule：半径 = 容器高度的一半，不写具体半径。 */
     val Capsule = RoundedCornerShape(percent = 50)
+
+    /** HIG Continuous：连续曲率，用于卡片与面板。 */
+    fun continuous(radius: Dp): Shape = RoundedRectangle(radius)
+
+    /** L1 一级卡片统一形状（连续曲率）。 */
+    val CardShape: Shape = continuous(Card)
+    fun card(): Shape = CardShape
+
+    /** L0 玻璃面板：贴底只圆上角，悬浮四角全圆。 */
+    fun sheet(connectedToBottom: Boolean): Shape =
+        if (connectedToBottom) {
+            UnevenRoundedRectangle(topStart = Sheet, topEnd = Sheet)
+        } else {
+            continuous(Sheet)
+        }
+
+    /** L0 居中弹窗。 */
+    val DialogShape: Shape = continuous(Dialog)
+    fun dialog(): Shape = DialogShape
+
+    /** L0 弹出菜单。 */
+    val MenuShape: Shape = continuous(Menu)
+    fun menu(): Shape = MenuShape
+
+    /** HIG Fixed：远离角落的小元素，保持四分之一圆弧。 */
+    fun fixed(radius: Dp): Shape = RoundedCornerShape(radius)
+
+    /** HIG Concentric 半径：内层 = 父半径 − 内边距，带下限。 */
+    fun concentricRadius(parent: Dp, inset: Dp, minimum: Dp = ConcentricMinimum): Dp =
+        (parent - inset).coerceAtLeast(minimum)
+
+    /** HIG Concentric 形状：内层与父容器共享圆心，消除 pinched / flared。 */
+    fun concentric(parent: Dp, inset: Dp, minimum: Dp = ConcentricMinimum): Shape =
+        continuous(concentricRadius(parent, inset, minimum))
 }
 
 /**
