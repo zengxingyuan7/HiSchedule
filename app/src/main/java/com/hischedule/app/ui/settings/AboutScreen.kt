@@ -17,12 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
-import com.hischedule.app.ui.components.AnimatedPopupMenu
-import com.hischedule.app.ui.components.PopupMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +43,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.R
-import com.hischedule.app.domain.UpdateChannel
 import com.hischedule.app.update.UpdatePrompt
 import com.hischedule.app.update.Updater
 import com.hischedule.app.update.UpdateDownloadManager
@@ -59,7 +54,6 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
-import com.hischedule.app.ui.components.settings.SettingsSwitchRow
 import com.hischedule.app.ui.design.PageFooterNote
 import com.hischedule.app.ui.design.SoftPillButton
 import com.hischedule.app.ui.design.SoftPillPaddingH
@@ -79,10 +73,11 @@ private val GROUP_GAP = 16.dp
 /**
  * 关于页：与其它设置类二级页同一套版式——PageTopBar + 圆角卡片分组 + 组内缩进细线。
  *
- * 顶部居中放图标和名字；下面第一张卡是「更新」四行——当前版本（版本号 + 检查更新 +
- * 状态，点整行真实请求 GitHub Releases，有新版弹卡片）、更新日志、自动检测更新、更新渠道。
- * 再往下是项目地址一条外链，以及「开源许可」——后者不再跳网页，
- * 而是进 App 内的许可页（三份许可证全文随包分发，见 [LicenseScreen]）。
+ * 顶部居中放图标和名字；紧接着是「检查更新」胶囊 + 「更新日志」动作行
+ * （真实请求 GitHub Releases，有新版弹卡片）。
+ * 「自动检测更新 / 更新渠道」两项偏好已按苹果 HIG 迁进「设置」页，本页不再有设置项；
+ * 下面只留项目地址一条外链，以及「开源许可」——后者进 App 内的许可页
+ * （三份许可证全文随包分发，见 [LicenseScreen]）。
  */
 @Composable
 fun AboutScreen(
@@ -179,20 +174,6 @@ fun AboutScreen(
             },
             onOpenChangelog = onOpenChangelog,
         )
-
-        // 更新设置：没有图标，分割线和下一张卡同一个起笔位置（都是 16dp）。
-        SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
-            SettingsSwitchRow(
-                title = "自动检测更新",
-                checked = settings.autoCheckUpdate,
-                onCheckedChange = { vm.setAutoCheckUpdate(it) },
-            )
-            SettingsDivider()
-            ChannelRow(
-                channel = settings.releaseChannel,
-                onSelect = { vm.setReleaseChannel(it) },
-            )
-        }
 
         // 项目主页与开源许可合成一块：前者是「点出去看一眼」的外链，
         // 后者进 App 内的许可页（见 [LicenseScreen]）。
@@ -380,74 +361,6 @@ private val UpdateStatusVariants = listOf(
     "下载中 100%",
     "点击安装",
 )
-
-/**
- * 更新渠道行：左侧标题，右侧当前渠道 + 上下双三角，点整行弹出菜单二选一。
- *
- * 以前只有右侧「文字 + 三角」那一小块可点，标题区域点了没反应，
- * 和同页其它「整行可点」的入口不一致；现在整行按下就有一层浅灰，菜单也从行尾展开。
- * 三角沿用 UnfoldMore（紧挨着的上下双三角，表示「这里可以展开选一个」），
- * 颜色与右侧渠道文字完全一致——两者是一句话，不该一个深一个浅。
- */
-@Composable
-private fun ChannelRow(
-    channel: UpdateChannel,
-    onSelect: (UpdateChannel) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    // 渠道文字的灰：三角取同一个值，读起来是「预览版 ⌄」一整块。
-    val valueColor = TextSecondary
-
-    Box {
-        // 直接复用设置行：整行可点、按压灰、行高与其它行由同一份规范决定，
-        // 不再手写一套「只有右半边能点」的布局。
-        SettingsRow(
-            title = "更新渠道",
-            value = channelLabel(channel),
-            valueColor = valueColor,
-            showChevron = false,
-            trailing = {
-                Icon(
-                    imageVector = AppIcons.Selector,
-                    contentDescription = null,
-                    tint = valueColor,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-            onClick = { expanded = true },
-        )
-
-        if (expanded) {
-            // 复用课表页的通用弹出菜单：同一套从点扩散动画 + 拖动跟随灰胶囊 +
-            // 动画收起后才关闭。
-            AnimatedPopupMenu(
-                items = listOf(
-                    PopupMenuItem(
-                        label = "正式版",
-                        checked = channel == UpdateChannel.STABLE,
-                        showCheck = true,
-                    ) { if (UpdateChannel.STABLE != channel) onSelect(UpdateChannel.STABLE) },
-                    PopupMenuItem(
-                        label = "预览版",
-                        checked = channel == UpdateChannel.PRE_RELEASE,
-                        showCheck = true,
-                    ) { if (UpdateChannel.PRE_RELEASE != channel) onSelect(UpdateChannel.PRE_RELEASE) },
-                ),
-                onDismiss = { expanded = false },
-                // 两个三字选项挤在一起会显得很袖珍；给到 160dp、行高 44dp，
-                // 和整页 54dp 的设置行排在一起才不显小。
-                width = 160.dp,
-                rowHeight = 44.dp,
-                // 锚点现在是整行（行高 54dp）：往下让开一整行，菜单才不会压在行上。
-                // 右边缘本来就和卡片内容右缘对齐，不用再补 offsetX。
-                offsetY = SettingsStyle.RowHeight,
-            )
-        }
-    }
-}
-
-private fun channelLabel(channel: UpdateChannel): String =
-    if (channel == UpdateChannel.STABLE) "正式版" else "预览版"
 
 /**
  * 把 versionName 的渠道后缀整理成统一写法：

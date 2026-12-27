@@ -20,8 +20,9 @@ import com.hischedule.app.ui.MessageCenter
  * 更新包下载管理：进程级单例，下载不挂在任何一张卡片/页面的生命周期上。
  *
  * 「发现新版本」卡片点下载后即可关掉卡片，下载在后台继续；关于页随时显示进度，
- * 下载完成直接在关于页（或重开的卡片里）点「安装」。进程被杀下载会中断——
- * APK 只有几 MB，重新点一下几秒就能下完，不值得为它养一个前台 Service。
+ * 下载完成直接在关于页（或重开的卡片里）点「安装」。进程被杀下载会中断，但不值得为它养一个
+ * 前台 Service：支持 Range 的源（GitHub）分片留在缓存里，下次点下载从断点续上；不支持 Range
+ * 的源（Gitee）只能整包重下——APK 只有几 MB，重下也就几秒。
  */
 object UpdateDownloadManager {
 
@@ -117,45 +118,33 @@ object UpdateDownloadManager {
                 _state.value = State.Failed("当前网络不可用，请检查网络后重试")
                 return
             }
-            // 先抹掉落盘记录：[ApkInstaller.download] 第一件事就是清空缓存目录，
+            // 先抹掉落盘记录：开下后旧的「已下载」包会被清掉（可续传的 Range 分片保留），
             // 中途失败 / 取消时旧记录指向的文件已经不在了，留着只会让下次启动空欢喜。
             clearPersisted(appContext)
             val seq = ++downloadSeq
-            // 不在这里同步切成 Downloading(0)：断网 / DNS 失败时请求会瞬间失败，
-            // 先亮出进度条再消失看着就是「闪一下」。等和中转站连上、拿到 HTTP 200
-            // 后由 ApkInstaller 回调首次进度（0）再切 Downloading；连不上就直接落到 Failed。
+            // 不在这里同步切成 Downloading(0)：所有源都探不通时请求会很快失败，
+            // 先亮出进度条再消失看着就是「闪一下」。等探测完、连上源拿到响应后
+            // 由 [ApkDownloader] 回调首次进度（0 或续传进度）再切 Downloading；连不上就直接落到 Failed。
             job = scope.launch {
                 try {
-                    // 依次尝试候选地址（优先 Gitee，失败回退 GitHub）。每次下载都从头写临时文件，
-                    // 前一个地址失败留下的半截文件由 [ApkInstaller.download] 开下时清掉。
-                    var downloaded: File? = null
-                    var lastFailure: Throwable? = null
-                    for (url in urls) {
-                        try {
-                            downloaded = ApkInstaller.download(
-                                context = appContext,
-                                url = url,
-                                versionName = release.versionName,
-                                // 发布信息里带的摘要 / 大小：有就校验（GitHub 会给 sha256 摘要）。
-                                expectedSha256 = release.apkSha256,
-                                expectedSize = release.apkSize,
-                            ) { progress ->
-                                // 只认可当前任务：取消后可能还有一次迟到的进度回调，别把已经置回的
-                                // Idle 或紧接着开下的新任务覆盖掉。校验和写入在锁内一次完成。
-                                synchronized(stateLock) {
-                                    if (seq == downloadSeq) {
-                                        _state.value = State.Downloading(progress)
-                                    }
-                                }
+                    // 候选地址（GitHub / Gitee）交给 [ApkDownloader]：先并行探测各源速度再择优，
+                    // 支持 Range 的源 4 分片并行、可断点续传，不支持 Range 的源自动回退单线程整包。
+                    val file = ApkInstaller.download(
+                        context = appContext,
+                        urls = urls,
+                        versionName = release.versionName,
+                        // 发布信息里带的摘要 / 大小：有就校验（GitHub 会给 sha256 摘要）。
+                        expectedSha256 = release.apkSha256,
+                        expectedSize = release.apkSize,
+                    ) { progress ->
+                        // 只认可当前任务：取消后可能还有一次迟到的进度回调，别把已经置回的
+                        // Idle 或紧接着开下的新任务覆盖掉。校验和写入在锁内一次完成。
+                        synchronized(stateLock) {
+                            if (seq == downloadSeq) {
+                                _state.value = State.Downloading(progress)
                             }
-                            break
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            lastFailure = e
                         }
                     }
-                    val file = downloaded ?: throw (lastFailure ?: IllegalStateException("下载失败"))
                     // 取消恰好发生在下完、验包阶段时，withContext 退出前不一定已经抛；再兜一层，
                     // 别让用户点了取消、界面却变成「点击安装」。
                     ensureActive()
@@ -213,7 +202,10 @@ object UpdateDownloadManager {
             _state.value = State.Idle
         }
         // 在锁外取消：job.cancel() 会触发协程的取消处理，别让它在锁里重入。
+        // 再主动断开在途连接：[ApkDownloader] 的 read 阻塞不响应协程取消，不断开要等满
+        // 15 秒 readTimeout 才让出下载锁，用户点取消后马上重下会被卡住。
         toCancel?.cancel()
+        ApkInstaller.cancelAll()
     }
 
     /** 安装已下载的更新包；未授权「安装未知应用」时先引导去授权页。 */

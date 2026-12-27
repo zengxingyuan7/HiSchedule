@@ -147,6 +147,7 @@ import com.hischedule.app.ui.components.RoundButtonIconSize
 import com.hischedule.app.ui.components.RoundIconButton
 import com.hischedule.app.ui.components.RubberBandPagerBox
 import com.hischedule.app.ui.components.RubberBandScrollBox
+import com.hischedule.app.ui.components.ScrollEdgeBlur
 import com.hischedule.app.ui.components.WeekPickerSheet
 import com.hischedule.app.ui.components.noRippleClick
 import com.hischedule.app.ui.components.sortCoursesForDetail
@@ -559,11 +560,9 @@ private val ChangeKindWidth = 32.dp
 @Composable
 fun WeekScreen(
     vm: ScheduleViewModel,
-    // 顶栏右侧「+」的入口：动作本身（导航 / 刷新）留在 AppRoot，
+    // 顶栏右侧「+」的入口：导航动作留在 AppRoot，
     // 本页只负责把菜单摆出来、把点击转过去。
     onOpenSchoolImport: () -> Unit = {},
-    // 「立即刷新」：不弹学期面板，直接从教务刷新当前选中的这张课表。
-    onRefreshSemester: () -> Unit = {},
     onOpenAddCourse: () -> Unit = {},
     // 画布排课：长按课表空白格拖出一段后抬手，带着「第几天 / 第几节到第几节 / 哪一周」去开新建课程。
     // 和上面「+ → 手动添课」是两个入口：那个从零填表，这个把时段（含周次）先填好。
@@ -605,8 +604,7 @@ fun WeekScreen(
     val periodTimes by remember { vm.settings.map { it.periodTimes }.distinctUntilChanged() }
         .collectAsState(DEFAULT_PERIOD_TIMES)
     val settings = remember(periodTimes) { UserSettings(periodTimes = periodTimes) }
-    // 「显示非本周课程」：后台冻结，避免用户在设置页点开关时，常驻在后台的课表
-    // 当场把三页网格全量重算一遍（那是开关「卡」的真正原因）。
+    // 「显示非本周课程」：后台冻结，避免常驻在后台的课表因开关变化把三页网格全量重算。
     val tabVisible = LocalTabVisible.current.visible
     val tabVisibleLatest by rememberUpdatedState(tabVisible)
     // 后台期间冻结的值：只在课表页可见时由 flow 推进。后台收到变化不写它，
@@ -620,13 +618,23 @@ fun WeekScreen(
             if (tabVisibleLatest) frozenShowOtherWeeks = value
         }
     }
-    // 前台直接读 StateFlow 的当前值：组合阶段就拿到最新开关状态，切回课表那一帧
-    // 画的就是新状态，不再先画旧课表、等 effect 补写后灰块才出现。
-    // 前台的值变化仍由上面的 collect 写 frozen 来触发重组；后台则用冻结值不动。
+    // 前台乐观值：点完菜单里的带勾项当帧就翻转勾与灰块，不等 DataStore 异步写盘回流；
+    // 持久化值回流到新状态后清掉乐观值，两者一致不会跳帧。
+    val persistedShowOtherWeeks = vm.settings.value.showOtherWeekCourses
+    var showOtherOptimistic by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(persistedShowOtherWeeks) { showOtherOptimistic = null }
+    // 前台读乐观值（没有则用 StateFlow 当前值），切回课表那一帧画的就是新状态；
+    // 后台则用冻结值不动。
     val showOtherWeeks = if (tabVisible) {
-        vm.settings.value.showOtherWeekCourses
+        showOtherOptimistic ?: persistedShowOtherWeeks
     } else {
         frozenShowOtherWeeks
+    }
+    val toggleShowOtherWeeks = {
+        val next = !showOtherWeeks
+        showOtherOptimistic = next
+        vm.setShowOtherWeekCourses(next)
+        Unit
     }
 
     // 「今天」与「第一周周一」原来每页组合时各算一次：翻周时 3 页同时组合，就是 3 次
@@ -988,12 +996,15 @@ fun WeekScreen(
                         }
                     if (importMenuExpanded) {
                         AnimatedPopupMenu(
-                            // 顺序按用户的使用习惯定（2026-12-19 用户指定：立即刷新紧跟切换学期）：
-                            // 1 切换学期：先确认「我在看哪张表」，其余动作都落在这张表上；
-                            // 2 立即刷新：选好学期后先更新当前这张；
-                            // 3 教务导课 / 4 手动添课：两个「把课弄进来」的入口挨在一起；
+                            // 顺序按 2026-12-27 用户拍板：
+                            // 1 切换学期（切换课表）：先确认「我在看哪张表」，留在「+」菜单内；
+                            // 2 教务导课 / 3 手动添课：两个「把课弄进来」的入口挨在一起；
                             //   导课是整学期批量（自动的），手动添课是补单节；
-                            // 5 课程管理：整页列表改课 / 删课，最重的维护动作压底。
+                            // 4 课程管理：整页列表改课 / 删课，最重的维护动作压底；
+                            // 5 显示非本周（原「显示非本周课程」，仅缩短该条文案，面板宽度不变）：
+                            //   只作用于本页灰块的带勾开关，从「我的」迁来就地切换。
+                            // 「立即刷新」入口已删（2026-12-27 用户要求），底层刷新流程保留给
+                            // 登录成功后的续刷链路，不从菜单直接触发。
                             // 五项固定都在，按 HIG menus.md 用「置灰保留」而不是「整项拿掉」：
                             // 菜单项数量随状态跳动会让界面显得不稳定，也让人学不全 App 有哪些命令。
                             // 唯一恒亮的是「教务导课」——没课表时它正是恢复路径，置灰等于把人锁死。
@@ -1018,11 +1029,6 @@ fun WeekScreen(
                                         )
                                     }
                                 })
-                                // 刷新 / 手动添课 / 课程管理都作用在「当前这张课表」上，没选中就无处落。
-                                add(PopupMenuItem(
-                                    "立即刷新",
-                                    enabled = semester != null,
-                                ) { onRefreshSemester() })
                                 add(PopupMenuItem("教务导课") { onOpenSchoolImport() })
                                 // 有课表但没选中时仍给入口：点进去会先带用户去课表管理挑一张。
                                 add(PopupMenuItem(
@@ -1033,8 +1039,20 @@ fun WeekScreen(
                                     "课程管理",
                                     enabled = semester != null,
                                 ) { onOpenCourseManage() })
+                                // 视图局部开关进所在页菜单（2026-12-27 用户拍板）：
+                                // 全 App 只被这一页消费，切完眼前灰块立刻变化，零新组件。
+                                // 带勾语义由 PopupMenuItem 的 checked/showCheck 提供，TalkBack 读「已选中/未选中」。
+                                // 走 onImmediate：按下当帧就翻勾与灰块，不等菜单收起动画和写盘回流。
+                                add(PopupMenuItem(
+                                    "显示非本周",
+                                    checked = showOtherWeeks,
+                                    showCheck = true,
+                                    onImmediate = toggleShowOtherWeeks,
+                                ) {})
                             },
                             onDismiss = { importMenuExpanded = false },
+                            // 宽度下限保持 160dp，不因单条文案缩短而收窄整块菜单面板；
+                            // 大字号时仍按实测最长文字自动扩宽，不裁字。
                             width = 160.dp,
                             // 54dp = 40dp 圆钮 + 14dp 间隙：默认 44dp 时菜单顶边几乎贴住圆底。
                             offsetY = 54.dp,
@@ -1235,14 +1253,22 @@ fun WeekScreen(
         // 顶部模糊条：课表滑进顶栏 / 状态栏后，落在遮罩范围内的那一段先糊掉。
         // 画在采样层外面、灰幕下面 —— 先糊再压暗，白字和状态栏图标都有底。
         if (topBlurAttached) {
-            TopBlurStrip(
+            // 满半径保持到标题行带底前 [TopBlurHoldInset]（盖住最下面的学期名），
+            // 再沿 [TopBlurFadeTail] 的尾巴把 6dp→0 平滑淡出，不在带底切硬边。
+            val blurBandHeight = topBarHeight
+            val blurThreshold = with(LocalDensity.current) { TitleOverlapThreshold.roundToPx() }
+            ScrollEdgeBlur(
                 backdrop = topBlurBackdrop,
                 scrollState = gridScrollState,
+                solidHeight = (blurBandHeight - TopBlurHoldInset).coerceAtLeast(0.dp),
+                totalHeight = blurBandHeight + TopBlurFadeTail,
+                maxRadius = TopBlurRadius,
+                visibleThresholdPx = blurThreshold,
+                fadeInMillis = MotionScale.of(120),
                 modifier = Modifier.align(Alignment.TopCenter),
-                height = topBarHeight + TopScrimTail,
             )
         }
-        // 反白时从屏幕顶端（含状态栏）铺一道灰→透明的竖渐变：压住底下的课表，
+        // 反白时从屏幕顶端（含状态栏）铺一道灰→透明的余弦渐变：压住底下的课表，
         // 白字才有对比度；静止时 alpha 为 0，不改变原来的纯白顶栏。
         TopScrim(
             scrollState = gridScrollState,
@@ -1562,12 +1588,11 @@ private fun WeekTitle(
 }
 
 /**
- * 灰幕 / 模糊条在顶栏（状态栏 + 64dp 标题行）下面继续淡出的一小段。
- * 两处共用同一个值，模糊和压暗的范围才会完全重合。
+ * 灰幕在顶栏（状态栏 + 标题行）下面继续淡出的一段。
  *
- * 这段要给得够长：顶栏只占 64dp，暗→亮如果只隔着 24dp，最后那截会像被刀切，
- * 看上去就是遮罩下沿有一条「上面暗、下面亮」的横线。现在给到 64dp，
- * 相当于把整段淡出摊平在「一个顶栏」的高度里，斜率足够缓。
+ * 这段给到 64dp：顶栏只占 64dp，暗→亮如果只隔着 24dp，最后那截会像被刀切，
+ * 看上去就是遮罩下沿有一条「上面暗、下面亮」的横线。把整段淡出摊平在
+ * 「一个顶栏」的高度里，斜率足够缓（2026-12-27 用户要求还原回这版灰幕）。
  */
 private val TopScrimTail = 64.dp
 
@@ -1577,12 +1602,8 @@ private const val TopScrimPeakAlpha = 0.38f
 /**
  * 灰幕色标：按余弦曲线细分成 25 段。
  *
- * 形状上要的是「顶部满浓度、中段还留得住灰、末端自然收 0」——
- * 用 (1 + cos(πt)) / 2 正好：两端斜率都是 0，收尾不会留下拐角；
- * 中点仍有峰值的一半，整片才够「灰」。
- *
- * 之前试过指数衰减（e^-3.8t），虽然也没有折点，但中点只剩 0.06，
- * 整个顶栏看着发白、不如分段版有分量，所以换回这条。
+ * 顶部满浓度、中段还留得住灰、末端自然收 0——用 (1 + cos(πt)) / 2 正好：
+ * 两端斜率都是 0，收尾不会留下拐角；中点仍有峰值的一半，整片才够「灰」。
  */
 private val TopScrimStops: Array<Pair<Float, Color>>
     @Composable get() {
@@ -1596,28 +1617,8 @@ private val TopScrimStops: Array<Pair<Float, Color>>
     }
 
 /**
- * 模糊条的渐隐蒙版：前 45% 全糊（盖住整个标题行），之后按 smoothstep 一路收到 0。
- *
- * 末端取 smoothstep 而不是直线，是因为直线收尾会留下一个「斜率突然变平」的拐角，
- * 那一下就是模糊区和清晰区之间能看见的那道边。
- */
-private val TopBlurMaskStops: Array<Pair<Float, Color>> = run {
-    val steps = 24
-    Array(steps + 1) { i ->
-        val t = i / steps.toFloat()
-        val v = if (t <= 0.45f) {
-            1f
-        } else {
-            val u = (t - 0.45f) / 0.55f
-            1f - u * u * (3f - 2f * u)
-        }
-        t to Color.Black.copy(alpha = v)
-    }
-}
-
-/**
  * 反白时压在课表上的顶部灰幕：从屏幕顶端（含状态栏）开始，向下逐渐变透明。
- * 只负责把背景压暗，保证白色周标题有对比度，不画文字、不做模糊（模糊在 [TopBlurStrip]）；
+ * 只负责把背景压暗，保证白色周标题有对比度，不画文字、不做模糊（模糊在 [ScrollEdgeBlur]）；
  * 顶栏标题和那两颗玻璃圆钮仍画在它上面。
  *
  * 2026-12-11 对照实验：整片灰幕不挖洞也不垫底，按钮直接压在灰幕上。
@@ -1649,69 +1650,18 @@ private fun TopScrim(
     )
 }
 
-/**
- * 顶部模糊条：把滑进顶栏 / 状态栏的那一段课表糊掉。
- *
- * 采样源是课表视口的 [LayerBackdrop]（见 `WeekScreen` 里的 `layerBackdrop`），
- * 模糊条画在那层外面，所以不会采到自己。
- *
- * 向下用 DstIn 蒙版渐隐：上沿全糊、下沿慢慢露出清晰的课表，
- * 和灰幕一起淡出，不会在模糊条下沿留下一道刀切似的接缝。
- */
-@Composable
-private fun TopBlurStrip(
-    backdrop: Backdrop,
-    scrollState: ScrollState,
-    height: Dp,
-    modifier: Modifier = Modifier,
-) {
-    val density = LocalDensity.current
-    val threshold = with(density) { TitleOverlapThreshold.toPx() }
-    val visible by remember(scrollState, threshold) {
-        derivedStateOf { scrollState.value > threshold }
-    }
-    val alpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = MotionScale.of(120)),
-        label = "topBlurAlpha",
-    )
-    if (alpha <= 0.001f) return
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .graphicsLayer {
-                this.alpha = alpha
-                // DstIn 蒙版只该吃掉这一条自己的像素，所以要单独离屏合成一层。
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { RectangleShape },
-                effects = { blur(TopBlurRadius.toPx()) },
-                // 不要高光 / 投影：这一条只是把下面的内容糊掉，不该看起来像一块玻璃。
-                highlight = null,
-                shadow = null,
-            )
-            .drawWithContent {
-                drawContent()
-                // 模糊的淡出用 [TopBlurMaskStops]：前段全糊、后段 smoothstep 收到 0，
-                // 末端斜率也归零，边界处没有拐角，也就没有那道「糊到这里为止」的接缝。
-                drawRect(
-                    brush = Brush.verticalGradient(*TopBlurMaskStops),
-                    blendMode = BlendMode.DstIn,
-                )
-            },
-    )
-}
+/** 模糊带满半径保持到顶栏带底前这段（盖住标题行最下面的学期名）。 */
+private val TopBlurHoldInset = 8.dp
+
+/** 模糊带越过顶栏带底继续淡出的一段（总渐变 = [TopBlurHoldInset] + 本段）。 */
+private val TopBlurFadeTail = 36.dp
 
 /**
- * 模糊半径。
- *
- * 只求把背后的字迹化开、让白标题不吃内容的深浅，不要糊到认不出下面的课：
- * 14dp 会把整块内容糊成一片色斑，看着发脏；9dp 刚好散开一行字的笔画。
+ * 模糊半径：与普通页面（`ScrollEdgeBlurRadius`）同口径取 6dp，对齐苹果 soft 的
+ * 「微妙模糊」；只把背后的字迹化开，不糊成一块磨砂玻璃。过渡段在顶栏带内（55% 带高），
+ * 半径沿 y 平滑收到 0，出带即清晰。
  */
-private val TopBlurRadius = 9.dp
+private val TopBlurRadius = 6.dp
 
 /**
  * 灰幕铺到屏幕顶端后，状态栏那一截也是深色底：浅色主题默认的深色图标会糊没，

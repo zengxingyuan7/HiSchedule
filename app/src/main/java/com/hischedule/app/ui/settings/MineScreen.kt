@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.hischedule.app.ui.components.AnimatedPopupMenu
+import com.hischedule.app.ui.components.ConfirmDialog
 import com.hischedule.app.ui.components.PopupMenuItem
 import com.hischedule.app.ui.components.RoundButtonIconSize
 import com.hischedule.app.ui.components.RoundIconButton
@@ -50,7 +51,6 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsNavRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
-import com.hischedule.app.ui.components.settings.SettingsSwitchRow
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.WarningInk
@@ -85,10 +85,12 @@ fun MineScreen(
     onOpenStartDate: () -> Unit = {},
     onOpenWeeks: () -> Unit = {},
     onOpenTimetable: () -> Unit = {},
+    /** 进入「设置」二级页（通用偏好集中处，固定入口，不藏进右上角菜单）。 */
+    onOpenSettings: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     /** 进入「备份与恢复」子页（导出 / 恢复两个动作在里面）。 */
     onOpenBackup: () -> Unit = {},
-    /** 右上角「更多」菜单（已登录时为「登出」）：「登出」清本机登录态并刷新账号区。 */
+    /** 右上角「更多」菜单（已登录时为「登出」）：经居中二次确认后清本机登录态并刷新账号区。 */
     onLogout: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
@@ -135,22 +137,11 @@ fun MineScreen(
         }
     }
 
-    // 开关用乐观更新：先本地翻转、写盘在后台追上。
-    // 原来 checked 直接绑 settings，要等 DataStore 写完回流几十毫秒开关才动，
-    // 手感就是「卡」；本地先行后开关当帧就翻，写盘完成后自动对齐（多半同值）。
     // 右上角「更多」菜单的开合。玻璃面板由 AnimatedPopupMenu 画在宿主层，这里只管状态。
     var moreMenuExpanded by remember { mutableStateOf(false) }
-
-    var showOtherOptimistic by remember { mutableStateOf<Boolean?>(null) }
-
-    LaunchedEffect(settings.showOtherWeekCourses) { showOtherOptimistic = null }
-    val showOtherChecked = showOtherOptimistic ?: settings.showOtherWeekCourses
-    val toggleShowOther = {
-        val next = !(showOtherOptimistic ?: settings.showOtherWeekCourses)
-        showOtherOptimistic = next
-        vm.setShowOtherWeekCourses(next)
-        Unit
-    }
+    // 右上角菜单在屏幕顶部，点「登出」弹居中的 ConfirmDialog（不倒手去屏底）。
+    // 菜单收起动画播完才回调这里，所以卡片不会和菜单挤在同一帧。
+    var pendingLogout by remember { mutableStateOf(false) }
 
     // 「我的」大标题已删（2026-12-18）：页顶由账号区自己当门面，不再需要标题跟着滚动淡出。
     val scrollState = rememberScrollState()
@@ -195,6 +186,7 @@ fun MineScreen(
                         if (moreMenuExpanded) {
                             // 和课表页「+」那颗共用同一套玻璃弹出菜单：点扩散展开、拖动跟随、
                             // 收起动画播完才执行动作。只有一项：未登录「登录」、已登录「登出」。
+                            // 「登出」只置状态，由下面这张居中卡片二次确认后才清登录态。
                             AnimatedPopupMenu(
                                 items = listOf(
                                     if (showLogin) {
@@ -209,7 +201,7 @@ fun MineScreen(
                                             label = "登出",
                                             icon = AppIcons.LogOut,
                                             iconTint = TextPrimary,
-                                        ) { onLogout() }
+                                        ) { pendingLogout = true }
                                     },
                                 ),
                                 onDismiss = { moreMenuExpanded = false },
@@ -217,6 +209,21 @@ fun MineScreen(
                         }
                     }
                 }
+            }
+            // 顶部选项按钮触发的确认用居中卡片：AppDialogHost 画在录制层外，
+            // 贴底面板留给底部触发的删除 / 退出登录（见 ConfirmSheet.kt 的分工）。
+            if (pendingLogout) {
+                ConfirmDialog(
+                    title = "退出登录",
+                    onDismiss = { pendingLogout = false },
+                    onConfirm = {
+                        pendingLogout = false
+                        onLogout()
+                    },
+                    note = "退出后本机不再保留学号和密码，下次需重新登录并完成企业微信验证。已导入的课表、成绩和考试不受影响。",
+                    confirmText = "退出登录",
+                    destructive = true,
+                )
             }
         },
     ) {
@@ -327,41 +334,34 @@ fun MineScreen(
                 value = "共 ${settings.periodTimes.size} 节",
                 onClick = { onOpenTimetable() },
             )
-            SettingsDivider()
-            // 课表显示：开关本身说明一切，右侧就放一枚开关，不再挂箭头。
-            // 只有点开关才切换：行本身不挂 onClick，点文字不会误触。
-            SettingsSwitchRow(
-                // 睁眼=显示、斜杠眼=不显示，图标跟着开关状态走，和右侧开关读成同一件事。
-                icon = if (showOtherChecked) AppIcons.Eye else AppIcons.EyeOff,
-                title = "显示非本周课程",
-                checked = showOtherChecked,
-                onCheckedChange = { toggleShowOther() },
-            )
+            // 「显示非本周课程」已移到「课表」tab 右上角「+」菜单：
+            // 该开关只影响这一页的灰块，就地切换所见即所得，不在这里双份露出。
         }
 
-        // 数据：整库搬家用。它比设置项重，但又不属于「关于这个 App」的自我描述。
-        //
-        // 2026-12-18 用户要求：两行合成一行「备份与恢复」，点进去是**子页**
-        // （[BackupScreen]），子页里仍是「导出备份 / 从备份恢复」两行原样。
-        // 不用弹出菜单：这两个动作会调起系统文件选择器，属于「换个地方做事」，
-        // 不是就地切换一个值；在子页里各占一行、各带说明比塞进菜单清楚。
-        // 这一行不显示备份时间：子页里的「导出备份」行已经报日期。
+        // 通用入口：设置 / 备份与恢复 / 关于合成一张卡——三行都是「离开本页去做独立的事」，
+        // 不再各占一张单行卡（2026-12-27 按苹果 HIG 重排）。
+        // 「设置」是固定入口，不藏进右上角「⋯」菜单：通用设置应该是可预期的入口；
+        // 备份的导出 / 恢复在 [BackupScreen] 子页里，关于页只回答「这是哪个 App」。
         SettingsCard {
             SettingsNavRow(
-                icon = AppIcons.Archive,
+                icon = AppIcons.SlidersHorizontal,
+                title = "设置",
+                onClick = onOpenSettings,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                // 整库圆柱 + 回转箭头：一看就是「整份数据的备份与恢复」，比收纳盒贴切。
+                icon = AppIcons.DatabaseBackup,
                 title = "备份与恢复",
                 onClick = onOpenBackup,
             )
-        }
-
-        SettingsCard {
+            SettingsDivider()
             SettingsNavRow(
                 icon = AppIcons.InfoCircle,
                 title = "关于",
                 onClick = { onOpenAbout() },
             )
         }
-
     }
 }
 

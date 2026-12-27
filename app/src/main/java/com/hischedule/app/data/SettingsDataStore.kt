@@ -31,6 +31,8 @@ class SettingsDataStore(private val context: Context) {
         val PERIODS = stringPreferencesKey("period_times")
         val LAST_WEEK = intPreferencesKey("last_viewed_week")
         val SHOW_OTHER_WEEK_COURSES = booleanPreferencesKey("show_other_week_courses")
+        /** 应用内触感总开关（与系统「触感反馈」取交集）。没写过视为开，保持既有手感。 */
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
         val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
         val DEFAULT_SEMESTER_CREATED = booleanPreferencesKey("default_semester_created")
@@ -53,6 +55,8 @@ class SettingsDataStore(private val context: Context) {
             lastViewedWeek = prefs[Keys.LAST_WEEK] ?: 1,
             // 没写过这个 key 时是「关闭」：默认只看本周，非本周灰块要用户自己打开。
             showOtherWeekCourses = prefs[Keys.SHOW_OTHER_WEEK_COURSES] ?: false,
+            // 没写过这个 key 时默认「开启」：与系统触感开关取交集，关掉后全 App 静默。
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] != false,
             // 没写过这个 key 时默认「开启」：更新检测只在启动后台静默查一次，不打扰；
             // 明确关过的用户（写了 false）保持关闭。
             autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] != false,
@@ -93,6 +97,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setShowOtherWeekCourses(enabled: Boolean) = context.dataStore.edit {
         it[Keys.SHOW_OTHER_WEEK_COURSES] = enabled
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.HAPTICS_ENABLED] = enabled
     }
 
     suspend fun setAutoCheckUpdate(enabled: Boolean) = context.dataStore.edit {
@@ -170,6 +178,7 @@ class SettingsDataStore(private val context: Context) {
         prefs[Keys.PERIODS] = encodePeriods(settings.periodTimes)
         prefs[Keys.LAST_WEEK] = settings.lastViewedWeek.coerceAtLeast(1)
         prefs[Keys.SHOW_OTHER_WEEK_COURSES] = settings.showOtherWeekCourses
+        prefs[Keys.HAPTICS_ENABLED] = settings.hapticsEnabled
         prefs[Keys.AUTO_CHECK_UPDATE] = settings.autoCheckUpdate
         prefs[Keys.RELEASE_CHANNEL] = settings.releaseChannel.name
         // 恢复完就算「学期这事已经落定」：哪怕备份里一张课表都没有，也不要再自动建。

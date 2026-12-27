@@ -7,21 +7,18 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /**
  * APK 应用内下载与安装。
  *
- * 下载走 HttpURLConnection 流式写入内部缓存（cacheDir/update/），不需要存储权限，
- * 进度按百分比回调给 UI；安装用 FileProvider 的 content:// URI 交给系统安装器。
- * 首次安装会触发「允许安装未知应用」的系统授权页——REQUEST_INSTALL_PACKAGES 已声明，
+ * 传输在 [ApkDownloader]：多源测速择优，支持 Range 的源（GitHub）4 连接分片并可断点续传，
+ * 不支持 Range 的源（Gitee）单线程整包；文件落在内部缓存（cacheDir/update/），不需要存储权限。
+ * 本文件负责验包与安装：进度按百分比回调给 UI，安装用 FileProvider 的 content:// URI 交给系统
+ * 安装器。首次安装会触发「允许安装未知应用」的系统授权页——REQUEST_INSTALL_PACKAGES 已声明，
  * 授权回来后用户再点一次「立即安装」即可，不需要再下载。
  */
 object ApkInstaller {
@@ -35,73 +32,40 @@ object ApkInstaller {
     class VerificationFailed(message: String) : IllegalStateException(message)
 
     /**
-     * 把 APK 下载到内部缓存目录并返回文件。开下前清掉旧版本残留，
-     * [onProgress] 在 IO 线程回调（0..100），Compose 状态写入是线程安全的，直接赋值即可。
-     * 协程取消时抛 [CancellationException]（下载循环里的 `ensureActive()` 或 `withContext` 退出时），
-     * 半截文件下次开下前会被清掉。
+     * 下载更新包到内部缓存并返回验过包的文件。
+     *
+     * [urls] 是同一版本的候选地址（Gitee / GitHub），由 [ApkDownloader] 先并行测速再择优；
+     * 分片、续传、失败换源都在那边，这里只管验包——校验不过的文件删掉再抛 [VerificationFailed]，
+     * 绝不留坏包。
+     *
+     * [onProgress] 在 IO 线程回调（0..100），多分片并发下由 [ApkDownloader] 保证单调去重，
+     * Compose 状态写入是线程安全的，直接赋值即可。
      */
     suspend fun download(
         context: Context,
-        url: String,
+        urls: List<String>,
         versionName: String,
         expectedSha256: String? = null,
         expectedSize: Long? = null,
         onProgress: (Int) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "update").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        // 文件名带本次任务的唯一后缀：取消后旧任务可能还阻塞在 read 上最多一个 readTimeout，
-        // 用户马上重下时新旧两个任务会并存；共用固定文件名的话，旧任务收尾时
-        // `catch { target.delete() }` 会把新任务正在写的文件删掉，新任务最后必然验包失败。
-        // 各写各的文件，收尾时也只会删自己的那一份。
-        val target = File(dir, "HiSchedule-$versionName-${System.nanoTime()}.apk")
-
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 15_000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "HiSchedule-App")
-            if (conn.responseCode != 200) {
-                throw IllegalStateException("下载失败：HTTP ${conn.responseCode}")
+    ): File {
+        require(urls.isNotEmpty()) { "没有可用的下载地址" }
+        val dir = File(context.cacheDir, "update")
+        val file = ApkDownloader.download(dir, urls, versionName, expectedSize, onProgress)
+        withContext(Dispatchers.IO) {
+            try {
+                verify(context, file, expectedSha256, expectedSize)
+            } catch (e: Throwable) {
+                // 大小 / 摘要 / 包名 / 签名对不上：文件不能留，重下比装到坏包强。
+                file.delete()
+                throw e
             }
-            // 连上了、HTTP 200 才报首帧进度（0）：上层据此才切到「下载中」显示进度条。
-            // 连不上在这里之前就抛异常，界面不会先闪一下进度条再消失。
-            onProgress(0)
-            val total = conn.contentLengthLong
-            conn.inputStream.use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var read = 0L
-                    var lastPct = -1
-                    while (true) {
-                        ensureActive()
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        output.write(buffer, 0, n)
-                        read += n
-                        if (total > 0) {
-                            val pct = (read * 100 / total).toInt()
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                onProgress(pct.coerceIn(0, 100))
-                            }
-                        }
-                    }
-                }
-            }
-            // 落盘之后再验：下载过程的长度比对只覆盖 content-length，代理截断、
-            // 中间人换包、CDN 缓存了旧版本这些都拦不住。
-            verify(context, target, expectedSha256, expectedSize)
-            target
-        } catch (e: Throwable) {
-            // 半截 / 验不过的包一律不留：留着只会让下次「点击安装」装到一个坏文件。
-            target.delete()
-            throw e
-        } finally {
-            conn.disconnect()
         }
+        return file
     }
+
+    /** 立刻断开在途下载连接（[UpdateDownloadManager.cancel] 调用），见 [ApkDownloader.cancelAll]。 */
+    fun cancelAll() = ApkDownloader.cancelAll()
 
     /**
      * 安装前自检四件事：大小、摘要（发布信息带才查）、包名、签名。

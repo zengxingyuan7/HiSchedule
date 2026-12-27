@@ -123,8 +123,10 @@ fun AppSwitch(
                 onValueChange = { value ->
                     // HIG Impact：iOS 原生 UISwitch 自带轻拍，自绘控件补回这一记；
                     // 只认用户翻转，程序化改 checked 不走这里。
-                    AppHaptics.impact(haptic)
+                    // 先落状态再震：关掉「触感反馈」本身时，回调已把 AppHaptics 关掉，
+                    // 这一记 Impact 才会如实静默；打开时则能收到确认的一记轻震。
                     onCheckedChange?.invoke(value)
+                    AppHaptics.impact(haptic)
                 },
             ),
     ) {

@@ -5,7 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
 /**
- * 销毁性动作（删课表 / 删课程 / 删时段）的唯一确认载体：**贴底的玻璃面板**。
+ * 底部触发的销毁性动作（删课表 / 删课程 / 删时段 / 学生账号页「退出登录」）的确认载体：**贴底的玻璃面板**。
+ * 顶部 / 中部触发的确认走 [ConfirmDialog]（居中），不倒手去屏底。
  *
  * 为什么不是居中的 [AppConfirmDialog]：这几条确认永远是「手指刚在屏幕下半部分点过删除，
  * 紧接着要回答删不删」。卡片居中时，确认键落在屏幕中段，单手拇指够不到，得倒一次手；
@@ -54,8 +55,10 @@ fun ConfirmSheet(
 /**
  * [ConfirmSheet] 的**居中**版本，走 [AppConfirmDialog]。
  *
- * 两者参数一一对应，选哪个只看触发点：**按钮在屏幕中部（时段行尾的「删除」）→ 这张卡片**；
- * 按钮在底部胶囊 → [ConfirmSheet]。手指刚点过的位置离确认键越近越好，倒一次手就是一次犹豫。
+ * 两者参数一一对应，选哪个只看触发点：**按钮在屏幕顶部 / 中部（右上角「更多」菜单的「登出」、
+ * 时段行尾的「删除」）→ 这张卡片**；按钮在底部 → [ConfirmSheet]。手指刚点过的位置离确认键越近越好，
+ * 倒一次手就是一次犹豫。顶部菜单要先收起再开卡片：菜单回调里只置一个 `mutableStateOf`，
+ * 由组合树里的 `ConfirmDialog` 弹出（[AppConfirmDialog] 由全局宿主绘制，卡片本身不占布局）。
  *
  * @param note 标题下那句副标题，和 [ConfirmSheet] 的 `note` 同义。
  */

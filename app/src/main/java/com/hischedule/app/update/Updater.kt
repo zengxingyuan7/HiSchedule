@@ -44,7 +44,8 @@ import kotlin.math.max
  * 第三个源是 Gitee 镜像（国内用户直连 GitHub 困难时兜底）：Gitee 的 Releases 页面
  * 在 `Accept: application/json` 下直接返回 JSON（带附件地址、更新说明与预发布标记），
  * 解析失败再退回 Gitee OpenAPI。三个源同样并行请求、谁先成功用谁。
- * APK 下载优先走 Gitee 附件地址，失败再回退 GitHub（见 [downloadCandidates]）。
+ * APK 下载对候选源（Gitee / GitHub）先并行探测速度再择优，支持 Range 的源分片并行并可断点续传，
+ * 只有单线程的源自动回退（见 [downloadCandidates]、[ApkDownloader]）。
  */
 object Updater {
 
@@ -653,8 +654,11 @@ object Updater {
         "$GITEE_REPO_URL/releases/download/v$version/HiSchedule-v$version.apk"
 
     /**
-     * 下载候选地址：优先 Gitee 镜像（国内更快、无需访问 GitHub），失败再回退发布源地址与
-     * GitHub 约定地址。发布信息没有 APK 资产时返回空列表，调用方退回 Release 网页。
+     * APK 下载候选地址：Gitee 镜像、发布源给出的地址与 GitHub 约定地址，去重后的集合。
+     *
+     * 顺序**不代表优先级**——[UpdateDownloadManager] 交给 [ApkDownloader] 时会先并行探测各源速度
+     * 再择优：支持 Range 的源（GitHub）分片并行并可续传，只有单线程的源（Gitee 附件不支持 Range）
+     * 自动回退整包。发布信息没有 APK 资产时返回空列表，调用方退回 Release 网页。
      */
     internal fun downloadCandidates(release: ReleaseInfo): List<String> {
         val primary = release.downloadUrl ?: return emptyList()

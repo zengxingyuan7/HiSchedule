@@ -801,6 +801,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch { repo.setShowOtherWeekCourses(enabled) }
     }
 
+    fun setHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setHapticsEnabled(enabled) }
+    }
+
     fun setAutoCheckUpdate(enabled: Boolean) {
         viewModelScope.launch { repo.setAutoCheckUpdate(enabled) }
     }

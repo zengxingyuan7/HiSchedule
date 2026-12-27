@@ -345,13 +345,22 @@ object AppIcons {
         )
     }
 
-    /** 备份与恢复（Lucide archive）：带盖的收纳盒 = 把整库存档 / 取回。 */
-    val Archive: ImageVector by lazy {
+    /**
+     * 备份与恢复（Lucide database-backup）：整库圆柱 + 回转箭头 = 把整库导出存档 / 从备份取回。
+     *
+     * 以前用 archive（收纳盒）：盒子读作「归档 / 收纳」，看不出数据进出；
+     * 「备份与恢复」管的是整库数据的一进一出，圆柱 + 回转箭头一眼对得上。
+     * 官方 SVG 的 ellipse（cx=12 cy=5 rx=9 ry=3）已等价展开成椭圆 path。
+     */
+    val DatabaseBackup: ImageVector by lazy {
         strokeIcon(
-            "archive (lucide:archive)",
-            "M21 3H3a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1z",
-            "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8",
-            "M10 12h4",
+            "databasebackup (lucide:database-backup)",
+            "M3 5a9 3 0 1 0 18 0a9 3 0 1 0 -18 0",
+            "M3 12a9 3 0 0 0 5 2.69",
+            "M21 9.3V5",
+            "M3 5v14a9 3 0 0 0 6.47 2.88",
+            "M12 12v4h4",
+            "M13 20a5 5 0 0 0 9-3 4.5 4.5 0 0 0-4.5-4.5c-1.33 0-2.54.54-3.41 1.41L12 16",
         )
     }
 
@@ -522,6 +531,31 @@ object AppIcons {
         )
     }
 
+    /** 触感反馈（Lucide vibrate）：机身两侧波纹 + 中间震动中的手机。 */
+    val Vibrate: ImageVector by lazy {
+        strokeIcon(
+            "vibrate (lucide:vibrate)",
+            "m2 8 2 2-2 2 2 2-2 2",
+            "m22 8-2 2 2 2-2 2 2 2",
+            "M8 5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2z",
+        )
+    }
+
+    /** 通用「设置」入口（Lucide sliders-horizontal）：三条带滑块的横轨。 */
+    val SlidersHorizontal: ImageVector by lazy {
+        strokeIcon(
+            "slidershorizontal (lucide:sliders-horizontal)",
+            "M10 5H3",
+            "M12 19H3",
+            "M14 3v4",
+            "M16 17v4",
+            "M21 12h-9",
+            "M21 19h-5",
+            "M21 5h-7",
+            "M8 10v4",
+            "M8 12H3",
+        )
+    }
 
 }
 

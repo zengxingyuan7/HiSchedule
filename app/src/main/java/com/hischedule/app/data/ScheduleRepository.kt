@@ -350,6 +350,7 @@ class ScheduleRepository(
         dao.setSemesterWeeks(semesterId, weeks.coerceIn(1, MAX_SEMESTER_WEEKS))
     suspend fun setLastViewedWeek(week: Int) = settings.setLastViewedWeek(week)
     suspend fun setShowOtherWeekCourses(enabled: Boolean) = settings.setShowOtherWeekCourses(enabled)
+    suspend fun setHapticsEnabled(enabled: Boolean) = settings.setHapticsEnabled(enabled)
 
     suspend fun setAutoCheckUpdate(enabled: Boolean) = settings.setAutoCheckUpdate(enabled)
 

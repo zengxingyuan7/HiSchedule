@@ -165,6 +165,7 @@ class BackupJsonTest {
             selectedSemesterId = autumn.id,
             lastViewedWeek = 7,
             showOtherWeekCourses = true,
+            hapticsEnabled = false,
             autoCheckUpdate = false,
             releaseChannel = UpdateChannel.PRE_RELEASE,
             activeTemplateId = "builtin-hi",
@@ -299,6 +300,7 @@ class BackupJsonTest {
             periodTimes = DEFAULT_PERIOD_TIMES,
             lastViewedWeek = 3,
             showOtherWeekCourses = true,
+            hapticsEnabled = false,
             autoCheckUpdate = false,
             releaseChannel = UpdateChannel.PRE_RELEASE,
         )

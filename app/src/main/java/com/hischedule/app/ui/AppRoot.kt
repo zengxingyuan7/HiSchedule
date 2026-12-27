@@ -62,8 +62,10 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -137,6 +139,7 @@ import com.hischedule.app.ui.settings.TimetableSettingsScreen
 import com.hischedule.app.ui.settings.MineScreen
 import com.hischedule.app.ui.settings.StudentAccountScreen
 import com.hischedule.app.ui.settings.SemesterWeeksSheet
+import com.hischedule.app.ui.settings.SettingsScreen
 import com.hischedule.app.ui.settings.StartDateSheet
 import com.hischedule.app.ui.theme.AppBackground
 import com.hischedule.app.ui.theme.AppSurface
@@ -168,6 +171,7 @@ private const val ROUTE_COURSE_MANAGE = "courseManage"
 /** 课程管理进来的编辑页：整门课的全部时段都铺开（课程卡片只读，不再有「只看一段」的入口）。 */
 private const val ROUTE_COURSE_EDITOR_ALL = "courseEditorAll/{courseId}"
 private const val ROUTE_ABOUT = "about"
+private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_BACKUP = "backup"
 /** 今日页右上角的两颗按钮：考试 / 成绩，都是只读的教务数据页。 */
 private const val ROUTE_EXAMS = "exams"
@@ -188,6 +192,7 @@ private const val ROUTE_LICENSE_TEXT = "license/{doc}"
  */
 private val RESTORABLE_ROUTES = setOf(
     ROUTE_ABOUT,
+    ROUTE_SETTINGS,
     ROUTE_CHANGELOG,
     ROUTE_LICENSES,
     ROUTE_TIMETABLE,
@@ -397,8 +402,14 @@ fun AppRoot(
     val context = LocalContext.current
     // 系统动画缩放只读一次（HIG §3 Reduce Motion，2026-12-21）；各长动画时长走 MotionScale.of。
     MotionScale.read(context)
-    // 触感开关每次触发实时读取，这里只需缓存 applicationContext（与 Reduce Motion 相互独立）。
+    // 触感入口缓存 applicationContext，并把应用内总开关随设置流同步进去；
+    // 只用派生流收集 hapticsEnabled，不把整份 settings 收进 AppRoot，避免其它设置变动重组整棵根树。
     AppHaptics.read(context)
+    LaunchedEffect(Unit) {
+        vm.settings.map { it.hapticsEnabled }.distinctUntilChanged().collect {
+            AppHaptics.setAppEnabled(it)
+        }
+    }
     val restored = remember(coldStart) {
         if (!coldStart) {
             null
@@ -1232,10 +1243,9 @@ fun AppRoot(
                                 }
                                 WeekScreen(
                                     vm = vm,
-                                    // 顶栏右侧「+」的入口：导航与刷新动作留在 AppRoot，
+                                    // 顶栏右侧「+」的入口：导航动作留在 AppRoot，
                                     // 课表页只负责把菜单摆出来、把点击转回来。
                                     onOpenSchoolImport = openSchoolImport,
-                                    onRefreshSemester = refreshCurrentSemester,
                                     onOpenAddCourse = { openAddCourseRoute(ROUTE_ADD_COURSE) },
                                     // 画布排课：长按空白格拖出的一段，带着时段直接进新建课程，
                                     // 表单只需要补课名 / 周次 / 教室。
@@ -1255,9 +1265,9 @@ fun AppRoot(
                                     // 未登录点账号卡：去登录页，成功落学生账号页；已登录点卡：直接进学生账号页。
                                     onOpenLogin = { openLogin(LOGIN_ORIGIN_MINE) },
                                     onOpenAccount = { navigateSub(ROUTE_ACCOUNT) },
-                                    // 右上角「更多」→ 退出登录：直接清本机登录态（不走账号页
-                                    // 那道确认面板——用户要「点一下就直接退」），递增信号让
-                                    // 账号区当次翻成未登录。已经在「我的」页，不用再导航。
+                                    // 右上角「更多」→ 登出：MineScreen 内先弹居中二次确认卡片
+                                    // （顶部触发不倒手去屏底），确认后才到这里清本机登录态，
+                                    // 递增信号让账号区当次翻成未登录。已经在「我的」页，不用再导航。
                                     onLogout = {
                                         JwAccountLogout.perform(context, schoolForJw())
                                         // 同步清掉账号卡缓存，刷新完成前不露旧姓名 / 旧账号。
@@ -1297,6 +1307,7 @@ fun AppRoot(
                                         }
                                     },
                                     onOpenTimetable = { navigateSub(ROUTE_TIMETABLE) },
+                                    onOpenSettings = { navigateSub(ROUTE_SETTINGS) },
                                     onOpenAbout = { navigateSub(ROUTE_ABOUT) },
                                     // 备份的导出 / 恢复都在子页里（[BackupScreen]），我的页只负责进去。
                                     onOpenBackup = { navigateSub(ROUTE_BACKUP) },
@@ -1526,6 +1537,9 @@ fun AppRoot(
                                 onBack = popBack,
                                 onOpenLogin = { openLogin(ROUTE_EMPTY_ROOMS) },
                             )
+                        }
+                        subPage(ROUTE_SETTINGS) {
+                            SettingsScreen(vm = vm, onBack = popBack)
                         }
                         subPage(ROUTE_ABOUT) {
                             AboutScreen(

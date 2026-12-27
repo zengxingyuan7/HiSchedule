@@ -21,9 +21,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -109,8 +107,9 @@ import java.time.temporal.ChronoUnit
  * 这一页只回答「今天是什么日子、此刻最该看哪节课、接下来还有哪些」。
  *
  * 版面自上而下：
- * 1. **日历页头**（2026-12-22 按苹果编辑刊头重排，方案 A；2026-12-23 日期收敛）：
- *    顶部 20dp 留白，强调色眉题 `● 今天 · 周二`（Accent 圆点 + Accent 小字）；
+ * 1. **日历页头**（2026-12-22 按苹果编辑刊头重排，方案 A；2026-12-23 日期收敛；
+ *    2026-12-27 降噪）：
+ *    顶部 20dp 留白，中性灰眉题「今天 · 周二」（`TextSecondary` 12sp SemiBold，无圆点无彩色）；
  *    下一行只留整串日期 `12月22日`（`Hero` 22sp SemiBold 墨色，不显示年份）。
  *    日期只是静态语境，焦点留给议程卡的 44sp 开始时间；整个日期块随滚动淡出
  *    （`FadeAwayTitle`）；留 16dp 后是一行三张等宽白色快捷卡片
@@ -425,11 +424,14 @@ fun TodayScreen(
 }
 
 /**
- * 编辑刊头式日期页头：强调色眉题 `● 今天 · 周二`，下方整串日期 `12月22日`
- * （`Hero` 22sp SemiBold，不显示年份）；再下方三张等宽白色快捷卡片。
+ * 编辑刊头式日期页头：中性灰眉题「今天 · 周二」（`Footnote` 12sp SemiBold，
+ * 无圆点无彩色），下方整串日期 `12月22日`（`Hero` 22sp SemiBold，不显示年份）；
+ * 再下方三张等宽白色快捷卡片。
  *
  * 方案 A（2026-12-22 用户选定）：删掉原先独立一行的年份眉题与带底色的星期胶囊——
- * 静态信息不伪装成可点按钮；强调色只落在眉题圆点与文字上（Apple HIG：color sparingly）。
+ * 静态信息不伪装成可点按钮。2026-12-27 用户选定「降噪」：眉题从 Accent 改成
+ * `TextSecondary` 并去掉 6dp 蓝点，页头不再含任何彩色，蓝色只留给可点控件；
+ * 尺寸、留白与总高（状态栏下沿到快捷卡 86dp）一律不变，卡片位置不上移。
  * 2026-12-23 日期从 `Display` 36sp 降到 `Hero` 22sp：日期在锁屏与状态栏已有，
  * 唯一的主视觉让给议程卡里的 44sp 开始时间（连着倒计时、课名、地点，才是行动信息）；
  * 日期只需清楚可读、一眼确认，不抢第一落点。
@@ -470,26 +472,15 @@ internal fun DayHeader(
                         contentDescription = "${today.year}年${today.monthValue}月${today.dayOfMonth}日 $weekday"
                     },
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(EmphasisDotSize)
-                            .clip(CircleShape)
-                            .background(Accent),
-                    )
-                    Spacer(Modifier.width(AppSpacing.Sm))
-                    Text(
-                        text = "今天 · $weekday",
-                        fontSize = AppType.Footnote,
-                        lineHeight = DayMetaLineHeight,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Accent,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
+                Text(
+                    text = "今天 · $weekday",
+                    fontSize = AppType.Footnote,
+                    lineHeight = DayMetaLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
                 Spacer(Modifier.height(AppSpacing.Xs))
                 Text(
                     text = "${today.monthValue}月${today.dayOfMonth}日",
@@ -1210,9 +1201,6 @@ private fun minutesUntil(from: LocalDateTime, to: LocalDateTime): Long {
 
 /** 刊头整串日期（`Hero` 22sp）的行高。 */
 private val DayDateLineHeight = 28.sp
-
-/** 眉题「今天 · 周X」前的小圆点直径：6dp 配 12sp 字，是刊头唯一的强调色记号。 */
-private val EmphasisDotSize = 6.dp
 
 /** 眉题文字的行高（12sp）。 */
 private val DayMetaLineHeight = 18.sp

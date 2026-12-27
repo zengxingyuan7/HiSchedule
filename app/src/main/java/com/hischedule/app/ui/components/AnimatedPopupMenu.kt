@@ -99,9 +99,11 @@ import kotlin.math.roundToInt
  *
  * @param iconTint 图标颜色，默认 null 走 [TextSecondary]（与其余菜单一致）。
  *        需要图标与正文同色时（如我的页「登出」要图标加黑）传 `TextPrimary`，别改公共默认值。
- * @param enabled false = 当前上下文里这项动作没有作用对象（如无课表时的「立即刷新」）。
+ * @param enabled false = 当前上下文里这项动作没有作用对象（如没有课表时的「手动添课」）。
  *        按 HIG menus.md「Show people when a menu item is unavailable」保留在菜单里、
  *        文字与图标降一档、点按无效；不把整项拿掉，否则菜单项数量随状态跳动。
+ * @param onImmediate 按下瞬间就执行的就地副作用（带勾开关项用）：让勾与页面状态当帧翻转，
+ *        不等收起动画播完；[onClick] 仍是动画收起结束后执行的动作（切页 / 弹面板）。
  */
 data class PopupMenuItem(
     val label: String,
@@ -110,6 +112,7 @@ data class PopupMenuItem(
     val showCheck: Boolean = false,
     val iconTint: Color? = null,
     val enabled: Boolean = true,
+    val onImmediate: (() -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
@@ -217,7 +220,8 @@ val LocalPopupMenuHost = compositionLocalOf<PopupMenuHost?> { null }
  * - 长按拖动：形变只发生在整块面板上（`InteractiveHighlight` 的 spring(0.5, 300) 驱动，
  *   公式见 `applyLiquidPress`）——位移压到约 1/3、拉伸基准提到 10dp，让面板成为主角；
  *   高亮胶囊只由 DampedDragAnimation 在行间滑行，不再挤扁拉长，避免整块一起晃。
- * - 关闭：点外部或点条目都先播收起动画，动画真正收敛到 0 才通知收起并执行动作。
+ * - 关闭：点外部或点条目都先播收起动画，动画真正收敛到 0 才通知收起并执行 [PopupMenuItem.onClick]；
+ *   带勾开关项的就地状态翻转走 [PopupMenuItem.onImmediate]，按下当帧生效，不等动画。
  * - 触摸反馈：按下/拖动由列表容器统一处理，高亮胶囊用弹簧在行间滑行，
  *   跟得上一根手指快速划过；每行不再各自 clickable，避免「涟漪 + 背景色」双反馈闪两下。
  *
@@ -392,6 +396,11 @@ private fun PopupMenuPanel(
             shown = false
         }
     }
+    // 就地切换的勾选项：状态翻转走 onImmediate（当帧），切页 / 弹面板仍等收起动画结束。
+    val activateItem: (PopupMenuItem) -> Unit = { item ->
+        item.onImmediate?.invoke()
+        requestClose(item.onClick)
+    }
     LaunchedEffect(Unit) {
         shown = true
     }
@@ -532,7 +541,7 @@ private fun PopupMenuPanel(
                     rowHeight = rowHeight,
                     dampedDragAnimation = dampedDragAnimation,
                     interactiveHighlight = interactiveHighlight,
-                    requestClose = requestClose,
+                    activateItem = activateItem,
                 )
             }
         }
@@ -554,7 +563,7 @@ private fun PopupMenuList(
     rowHeight: Dp,
     dampedDragAnimation: DampedDragAnimation,
     interactiveHighlight: InteractiveHighlight,
-    requestClose: (after: () -> Unit) -> Unit,
+    activateItem: (PopupMenuItem) -> Unit,
 ) {
     var activeIndex by remember { mutableIntStateOf(-1) }
     val haptic = LocalHapticFeedback.current
@@ -653,7 +662,7 @@ private fun PopupMenuList(
                             val hit = indexAt(change.position)
                             activeIndex = -1
                             dampedDragAnimation.release()
-                            if (hit in items.indices) requestClose(items[hit].onClick)
+                            if (hit in items.indices) activateItem(items[hit])
                         },
                         onDragCancel = {
                             activeIndex = -1
@@ -666,7 +675,7 @@ private fun PopupMenuList(
                 PopupMenuRow(
                     item = item,
                     rowHeight = rowHeight,
-                    onActivate = { requestClose(item.onClick) },
+                    onActivate = { activateItem(item) },
                     modifier = if (index == firstEnabledIndex) {
                         Modifier.focusRequester(firstRowFocusRequester).focusable()
                     } else {
@@ -694,7 +703,7 @@ private fun PopupMenuRow(
             .heightIn(min = rowHeight)
             .fillMaxWidth()
             // 只补读屏动作：行本身仍不加 clickable，手指按下 / 拖动与高亮胶囊全由容器手势统一处理。
-            // TalkBack 双击时直接执行这个语义 onClick（走 requestClose，和松手命中同一收尾）。
+            // TalkBack 双击时走同一个 activateItem（和松手命中同一收尾）。
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 if (item.enabled) {

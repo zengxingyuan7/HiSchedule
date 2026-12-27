@@ -217,7 +217,12 @@ data class UserSettings(
      * 想要完整形状的用户在设置里自己打开。
      */
     val showOtherWeekCourses: Boolean = false,
-    /** 关于页的「自动检测更新」开关：打开后进设置页时自动检查新版本。默认开启。 */
+    /**
+     * 应用内触感总开关（Apple HIG《Playing haptics》：Make haptics optional）。
+     * 与系统「触感反馈」开关取交集，任一关闭即全 App 静默；随备份走，换机保留偏好。
+     */
+    val hapticsEnabled: Boolean = true,
+    /** 「自动检测更新」开关：打开后启动时后台静默检查新版本。默认开启。 */
     val autoCheckUpdate: Boolean = true,
     /** 更新通道。默认正式版；想提前收到 Beta 的用户可以在关于页切到预览版。 */
     val releaseChannel: UpdateChannel = UpdateChannel.STABLE,

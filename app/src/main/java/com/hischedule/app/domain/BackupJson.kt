@@ -53,6 +53,7 @@ data class BackupSettings(
     val selectedSemesterId: String? = null,
     val lastViewedWeek: Int = 1,
     val showOtherWeekCourses: Boolean = false,
+    val hapticsEnabled: Boolean = true,
     val autoCheckUpdate: Boolean = true,
     val releaseChannel: UpdateChannel = UpdateChannel.STABLE,
     val activeTemplateId: String? = null,
@@ -218,6 +219,7 @@ private fun settingsToJson(s: BackupSettings): JSONObject {
     val o = JSONObject()
         .put("lastViewedWeek", s.lastViewedWeek)
         .put("showOtherWeekCourses", s.showOtherWeekCourses)
+        .put("hapticsEnabled", s.hapticsEnabled)
         .put("autoCheckUpdate", s.autoCheckUpdate)
         .put("releaseChannel", s.releaseChannel.name)
         .put("periods", s.periodTimes.joinToString(";") { "${it.period}|${it.start}|${it.end}" })
@@ -454,6 +456,8 @@ private fun parseSettings(o: JSONObject?): BackupSettings {
         selectedSemesterId = o.optString("selectedSemesterId").trim().ifBlank { null },
         lastViewedWeek = o.optInt("lastViewedWeek", defaults.lastViewedWeek).coerceAtLeast(1),
         showOtherWeekCourses = o.optBoolean("showOtherWeekCourses", defaults.showOtherWeekCourses),
+        // 老备份缺这个键时默认 true，不把老用户的触感突然关掉。
+        hapticsEnabled = o.optBoolean("hapticsEnabled", defaults.hapticsEnabled),
         autoCheckUpdate = o.optBoolean("autoCheckUpdate", defaults.autoCheckUpdate),
         releaseChannel = UpdateChannel.fromKey(o.optString("releaseChannel").ifBlank { null }),
         activeTemplateId = o.optString("activeTemplateId").trim().ifBlank { null },
@@ -466,6 +470,7 @@ fun UserSettings.toBackupSettings(): BackupSettings = BackupSettings(
     selectedSemesterId = selectedSemesterId,
     lastViewedWeek = lastViewedWeek,
     showOtherWeekCourses = showOtherWeekCourses,
+    hapticsEnabled = hapticsEnabled,
     autoCheckUpdate = autoCheckUpdate,
     releaseChannel = releaseChannel,
     activeTemplateId = activeTemplateId,
@@ -486,6 +491,7 @@ fun BackupSettings.toUserSettings(): UserSettings = UserSettings(
     periodTimes = periodTimes,
     lastViewedWeek = lastViewedWeek,
     showOtherWeekCourses = showOtherWeekCourses,
+    hapticsEnabled = hapticsEnabled,
     autoCheckUpdate = autoCheckUpdate,
     releaseChannel = releaseChannel,
 )

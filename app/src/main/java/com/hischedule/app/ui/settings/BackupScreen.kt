@@ -65,10 +65,10 @@ fun BackupScreen(
         contentPadding = PaddingValues(top = SettingsStyle.FirstCardGap, bottom = AppSpacing.Xxl),
         spacing = SettingsStyle.CardGap,
     ) {
-        SettingsCard {
+        // 二级页行首不放图标（2026-12-27 与「设置」「关于」「学生账号」统一）：
+        // 行靠标题 + 右侧灰值 / 折角表达，分割线从文字左缘起笔。
+        SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
             SettingsNavRow(
-                // 上箭头：把整库「送出去」，是这一行一直在用的图标。
-                icon = AppIcons.Upload,
                 title = "导出备份",
                 // 右侧只报「上次导出是哪天」：备份是「某一天的全部数据」，写到分钟反而像定时任务。
                 value = lastBackupAt?.let(::formatBackupDate),
@@ -76,16 +76,12 @@ fun BackupScreen(
             )
             SettingsDivider()
             SettingsNavRow(
-                // 逆时针箭头 + 时钟：从一份文件把状态倒回去。
-                icon = AppIcons.Restore,
                 title = "从备份恢复",
                 onClick = onRestore,
             )
             rollback?.let { snapshot ->
                 SettingsDivider()
                 SettingsNavRow(
-                    // 环形箭头：把状态转回上一次恢复之前，和「从备份恢复」区分开。
-                    icon = AppIcons.Refresh,
                     title = "撤销上次恢复",
                     value = snapshot.savedAt?.let(::formatRollbackTime),
                     onClick = { confirmUndo = true },
