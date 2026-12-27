@@ -8,6 +8,7 @@
 # 可选：
 #   TARGET_TAG         只同步指定 tag；为空且 SYNC_ALL=true 时同步全部历史 Release
 #   SYNC_ALL           true / false
+#   FORCE_UPLOAD       true 时即使 Gitee 已有同大小附件也删除重传（同版本替换同大小 APK 用）
 #   GITEE_OWNER        默认 zengxingyuan7
 #   GITEE_REPO         默认 HiSchedule
 #   UPLOAD_PARALLEL    附件并发上传数，默认 4
@@ -139,12 +140,12 @@ upload_asset_to_gitee() {
   existing="$(api_request GET "${API}/releases/${release_id}/attach_files?access_token=${GITEE_TOKEN}&per_page=100")" || return 1
   attach_id="$(jq -r --arg name "$filename" '[.[] | select(.name == $name)][0].id // empty' <<<"$existing")"
   attach_size="$(jq -r --arg name "$filename" '[.[] | select(.name == $name)][0].size // empty' <<<"$existing")"
-  if [[ -n "$attach_id" && "$attach_size" == "$size" ]]; then
+  if [[ -n "$attach_id" && "$attach_size" == "$size" && "${FORCE_UPLOAD:-false}" != "true" ]]; then
     log "附件已存在且大小一致，跳过：${filename}"
     return 0
   fi
-  if [[ -n "$attach_id" ]]; then
-    log "${filename} 已存在但大小不同（Gitee=${attach_size:-未知} 本地=${size}），先删除旧附件"
+  if [[ -n "$attach_id" ]] && [[ "$attach_size" != "$size" || "${FORCE_UPLOAD:-false}" == "true" ]]; then
+    log "${filename} 已存在（Gitee=${attach_size:-未知} 本地=${size}，强制重传=${FORCE_UPLOAD:-false}），先删除旧附件"
     api_request DELETE "${API}/releases/${release_id}/attach_files/${attach_id}?access_token=${GITEE_TOKEN}" >/dev/null
   fi
 
@@ -196,7 +197,7 @@ sync_one_release() {
     [[ -z "$asset_name" ]] && continue
     gitee_id="$(jq -r --arg name "$asset_name" '[.[] | select(.name == $name)][0].id // empty' <<<"$existing_json")"
     gitee_size="$(jq -r --arg name "$asset_name" '[.[] | select(.name == $name)][0].size // empty' <<<"$existing_json")"
-    if [[ -n "$gitee_id" && "$gitee_size" == "$gh_size" ]]; then
+    if [[ -n "$gitee_id" && "$gitee_size" == "$gh_size" && "${FORCE_UPLOAD:-false}" != "true" ]]; then
       log "附件已存在且大小一致，跳过：${asset_name}"
       continue
     fi

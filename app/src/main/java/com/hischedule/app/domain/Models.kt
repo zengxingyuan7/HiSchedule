@@ -197,15 +197,15 @@ enum class UpdateChannel {
  * 两个来源，不受这里的下载源影响。
  */
 enum class DownloadSource {
-    /** GitHub Releases：默认下载源，附件 CDN 支持 Range，4 片并行下载。 */
+    /** GitHub Releases：排在菜单第一位，附件 CDN 支持 Range，4 片并行下载。 */
     GITHUB,
-    /** Gitee 镜像：国内直连通常更稳，附件不支持 Range，单线程整包下载。 */
+    /** Gitee 镜像：默认下载源，国内直连通常更稳，附件不支持 Range，单线程整包下载。 */
     GITEE;
 
     companion object {
-        /** DataStore / 备份里存的字面值；读到不认识的就退回 GitHub（默认源）。 */
+        /** DataStore / 备份里存的字面值；读到不认识的就退回 Gitee（默认源）。 */
         fun fromKey(raw: String?): DownloadSource =
-            entries.firstOrNull { it.name == raw } ?: GITHUB
+            entries.firstOrNull { it.name == raw } ?: GITEE
     }
 }
 
@@ -246,8 +246,8 @@ data class UserSettings(
     val autoCheckUpdate: Boolean = true,
     /** 更新通道。默认正式版；想提前收到 Beta 的用户可以在关于页切到预览版。 */
     val releaseChannel: UpdateChannel = UpdateChannel.STABLE,
-    /** 更新包下载源。默认 GitHub；用户可在「设置」里切换到 Gitee。 */
-    val downloadSource: DownloadSource = DownloadSource.GITHUB,
+    /** 更新包下载源。默认 Gitee；用户可在「设置」里切换到 GitHub。 */
+    val downloadSource: DownloadSource = DownloadSource.GITEE,
 )
 
 val DEFAULT_PERIOD_TIMES = listOf(

@@ -108,7 +108,7 @@ object UpdateDownloadManager {
     fun start(
         context: Context,
         release: Updater.ReleaseInfo,
-        source: DownloadSource = DownloadSource.GITHUB,
+        source: DownloadSource = DownloadSource.GITEE,
     ) {
         val appContext = context.applicationContext
         synchronized(stateLock) {

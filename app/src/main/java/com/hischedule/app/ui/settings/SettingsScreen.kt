@@ -165,7 +165,7 @@ private fun channelLabel(channel: UpdateChannel): String =
     if (channel == UpdateChannel.STABLE) "正式版" else "预览版"
 
 /**
- * 下载源行：安装包不再下载前测速，由用户自己选 GitHub 或 Gitee 镜像（默认 GitHub，排第一）。
+ * 下载源行：安装包不再下载前测速，由用户自己选 GitHub 或 Gitee 镜像（GitHub 排第一，默认 Gitee）。
  * 更新检测与更新日志仍然同时走两个来源，这里只决定 APK 从哪儿下。
  */
 @Composable

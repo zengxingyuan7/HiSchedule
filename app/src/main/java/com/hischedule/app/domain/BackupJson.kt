@@ -56,7 +56,7 @@ data class BackupSettings(
     val hapticsEnabled: Boolean = true,
     val autoCheckUpdate: Boolean = true,
     val releaseChannel: UpdateChannel = UpdateChannel.STABLE,
-    val downloadSource: DownloadSource = DownloadSource.GITHUB,
+    val downloadSource: DownloadSource = DownloadSource.GITEE,
     val activeTemplateId: String? = null,
     /** 旧口径的作息兜底值（`settings.periodTimes`）；真源是 [BackupData.template]。 */
     val periodTimes: List<PeriodTime> = DEFAULT_PERIOD_TIMES,

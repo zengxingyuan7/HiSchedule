@@ -65,7 +65,7 @@ class SettingsDataStore(private val context: Context) {
             autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] != false,
             // 没写过这个 key 时是「正式版」：默认只收正式渠道，预览版由用户自己切。
             releaseChannel = UpdateChannel.fromKey(prefs[Keys.RELEASE_CHANNEL]),
-            // 没写过这个 key 时默认 GitHub（第一项）；下载前不再测速，由用户自己选源。
+            // 没写过这个 key 时默认 Gitee（菜单仍 GitHub 排第一）；下载前不再测速，由用户自己选源。
             downloadSource = DownloadSource.fromKey(prefs[Keys.DOWNLOAD_SOURCE]),
             // 没写过这个 key 时视为「还没自动建过默认学期」。
             defaultSemesterCreated = prefs[Keys.DEFAULT_SEMESTER_CREATED] == true,
