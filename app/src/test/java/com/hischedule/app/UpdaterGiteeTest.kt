@@ -1,5 +1,6 @@
 package com.hischedule.app
 
+import com.hischedule.app.domain.DownloadSource
 import com.hischedule.app.domain.UpdateChannel
 import com.hischedule.app.update.Updater
 import org.junit.Assert.assertEquals
@@ -154,22 +155,30 @@ class UpdaterGiteeTest {
     }
 
     @Test
-    fun `download candidates prefer gitee then github`() {
+    fun `download url follows the source chosen in settings`() {
         val list = Updater.parseGiteeReleasesPage(pageJson)!!
+        // 选 Gitee：优先用 Gitee 发布信息里的附件地址，不再把多源地址都塞给下载器。
         assertEquals(
-            listOf(
-                "https://gitee.com/zengxingyuan7/HiSchedule/releases/download/v1.4.2/HiSchedule-v1.4.2.apk",
-                "https://gitee.com/zengxingyuan7/HiSchedule/attach_files/123/download/HiSchedule-v1.4.2.apk",
-                "https://github.com/zengxingyuan7/HiSchedule/releases/download/v1.4.2/HiSchedule-v1.4.2.apk",
-            ),
-            Updater.downloadCandidates(list[1]),
+            "https://gitee.com/zengxingyuan7/HiSchedule/attach_files/123/download/HiSchedule-v1.4.2.apk",
+            Updater.downloadUrl(list[1], DownloadSource.GITEE),
         )
-        assertTrue(Updater.downloadCandidates(list[0]).first().startsWith("https://gitee.com/"))
-        assertTrue(Updater.downloadCandidates(list[0]).contains("https://github.com/zengxingyuan7/HiSchedule/releases/download/v1.5.0-beta1/HiSchedule-v1.5.0-beta1.apk"))
+        assertEquals(
+            "https://gitee.com/zengxingyuan7/HiSchedule/releases/download/v1.5.0-beta1/HiSchedule-v1.5.0-beta1.apk",
+            Updater.downloadUrl(list[0], DownloadSource.GITEE),
+        )
+        // 选 GitHub：固定拼 GitHub Releases 约定地址，不用 Gitee 的附件 URL。
+        assertEquals(
+            "https://github.com/zengxingyuan7/HiSchedule/releases/download/v1.4.2/HiSchedule-v1.4.2.apk",
+            Updater.downloadUrl(list[1], DownloadSource.GITHUB),
+        )
+        assertEquals(
+            "https://github.com/zengxingyuan7/HiSchedule/releases/download/v1.5.0-beta1/HiSchedule-v1.5.0-beta1.apk",
+            Updater.downloadUrl(list[0], DownloadSource.GITHUB),
+        )
     }
 
     @Test
-    fun `release without apk has no download candidates`() {
+    fun `release without apk has no download url`() {
         val release = Updater.ReleaseInfo(
             tagName = "1.0.0",
             versionName = "1.0.0",
@@ -177,7 +186,8 @@ class UpdaterGiteeTest {
             downloadUrl = null,
             releasePageUrl = "https://gitee.com/zengxingyuan7/HiSchedule/releases/tag/v1.0.0",
         )
-        assertTrue(Updater.downloadCandidates(release).isEmpty())
+        assertNull(Updater.downloadUrl(release, DownloadSource.GITEE))
+        assertNull(Updater.downloadUrl(release, DownloadSource.GITHUB))
     }
 
     @Test

@@ -2239,6 +2239,9 @@ private class WeekGridBlockDraw(
     val place: TextLayoutResult?,
     val textLeft: Float,
     val textW: Float,
+    /** 地点单独用宽 1dp 的文字区（与课名同中心）：5 位房号和「(多)」标记更不容易被硬切。 */
+    val placeTextLeft: Float,
+    val placeTextW: Float,
     val nameTop: Float,
     val placeTop: Float,
 )
@@ -2675,7 +2678,7 @@ private fun DrawScope.drawWeekGridBody(
                 drawText(
                     it,
                     topLeft = Offset(
-                        block.textLeft + (block.textW - it.size.width) / 2f,
+                        block.placeTextLeft + (block.placeTextW - it.size.width) / 2f,
                         block.placeTop,
                     ),
                 )
@@ -2802,6 +2805,10 @@ private fun buildWeekGridVisuals(
             val height = cell * span - 5.dp.toPx()
             val bandH = (if (single) 6.dp else 9.dp).toPx()
             val textW = width - textPad * 2
+            // 地点单独用满整块宽度（仍与整块同中心）：5 位房号（02020 / 06030 / B2502）
+            // 比例数字宽度不一，实测常比旧文字区多 1–2dp，旧宽度会被逐字硬切成「0603 / 0」。
+            val placePad = 0f
+            val placeTextW = width.coerceAtLeast(2.dp.toPx())
             // 块内可用高度：扣掉顶部色带与文字上边距。行数按剩余高度现算，
             // 宁可少放一行也不把半行裁在块底。
             val usable = height - bandH - textTopPadPx
@@ -2820,10 +2827,11 @@ private fun buildWeekGridVisuals(
             }
             val nameLines = if (nameText.isEmpty()) 0 else nameText.count { it == '\n' } + 1
             val placeLineLimit = if (nameText.isEmpty()) totalLines else (totalLines - nameLines).coerceAtLeast(1)
+            val placeLineW = placeTextW.toInt().toFloat().coerceAtLeast(1f)
             val placeText = if (block.location.isBlank()) {
                 ""
             } else {
-                compactCourseLocation(block.location, placeLineLimit, lineW, placeCharWidth)
+                compactCourseLocation(block.location, placeLineLimit, placeLineW, placeCharWidth)
             }
             val placeLines = if (placeText.isEmpty()) 0 else placeText.count { it == '\n' } + 1
             // 分行与省略都在上面算好（带 \n），这里只排版；overflow 用 Clip——正常路径不会再触发
@@ -2863,7 +2871,7 @@ private fun buildWeekGridVisuals(
                     ),
                     overflow = TextOverflow.Clip,
                     maxLines = placeLines,
-                    constraints = Constraints(maxWidth = textW.toInt()),
+                    constraints = Constraints(maxWidth = placeTextW.toInt()),
                 )
             }
             // 叠课角标：写这一格一共有几门课。纯色小点看不出「这里还有课」，
@@ -2899,6 +2907,8 @@ private fun buildWeekGridVisuals(
                 place = placeLayout,
                 textLeft = left + textPad,
                 textW = textW,
+                placeTextLeft = left + placePad,
+                placeTextW = placeTextW,
                 nameTop = top + bandH + textTopPadPx,
                 placeTop = top + bandH + textTopPadPx + nameH + lineGapPx,
             )

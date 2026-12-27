@@ -7,6 +7,7 @@ import com.hischedule.app.domain.BACKUP_VERSION
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.CourseOrigin
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
+import com.hischedule.app.domain.DownloadSource
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.Grade
 import com.hischedule.app.domain.PeriodTime
@@ -168,6 +169,7 @@ class BackupJsonTest {
             hapticsEnabled = false,
             autoCheckUpdate = false,
             releaseChannel = UpdateChannel.PRE_RELEASE,
+            downloadSource = DownloadSource.GITHUB,
             activeTemplateId = "builtin-hi",
             periodTimes = listOf(PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45))),
         ),
@@ -303,6 +305,7 @@ class BackupJsonTest {
             hapticsEnabled = false,
             autoCheckUpdate = false,
             releaseChannel = UpdateChannel.PRE_RELEASE,
+            downloadSource = DownloadSource.GITHUB,
         )
         val carried = roundTrip.toBackupSettings().toUserSettings()
         assertEquals(roundTrip.copy(defaultSemesterCreated = true), carried)

@@ -3,7 +3,12 @@ package com.hischedule.app
 import com.hischedule.app.update.ApkDownloader
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -22,7 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * [ApkDownloader] 的传输行为测试：本地 HttpServer 跑真实 HTTP，覆盖
- * 多源测速择优、Range 4 分片、忽略 Range 的源回退单线程、失败重试与断点续传。
+ * 选定单一源直下（无测速探测）、Range 4 分片、未知总长时一次 Content-Range 询问、
+ * 忽略 Range 的源回退单线程、失败重试与断点续传。
  */
 class ApkDownloaderTest {
 
@@ -68,20 +74,6 @@ class ApkDownloaderTest {
     }
 
     @Test
-    fun `rankCandidates puts usable faster and drops unusable to the end`() {
-        val probes = listOf(
-            ApkDownloader.Probe("slow", 1_000, true, 100),
-            ApkDownloader.Probe("down-a", 0, false, -1),
-            ApkDownloader.Probe("fast", 9_000, true, 100),
-            ApkDownloader.Probe("down-b", 0, false, -1),
-        )
-        assertEquals(
-            listOf("fast", "slow", "down-a", "down-b"),
-            ApkDownloader.rankCandidates(probes).map { it.url },
-        )
-    }
-
-    @Test
     fun `parseContentRange extracts bounds and tolerates unknown total`() {
         assertEquals(
             ApkDownloader.ContentRange(0, 131_071, 5_971_906),
@@ -97,51 +89,142 @@ class ApkDownloaderTest {
     }
 
     @Test
-    fun `picks the faster source and downloads it in four ranged parts`() = runBlocking {
-        val slow = serve("/slow.apk", supportsRange = true, delayEvery = 16 * 1024, delayMs = 40)
+    fun `downloads directly in four ranged parts without any speed probe`() = runBlocking {
         val fast = serve("/fast.apk", supportsRange = true)
         val progress = Collections.synchronizedList(mutableListOf<Int>())
 
         val file = ApkDownloader.download(
             dir = dir,
-            urls = listOf("$base/slow.apk", "$base/fast.apk"),
+            url = "$base/fast.apk",
             versionName = "1.0.0",
             expectedSize = payload.size.toLong(),
+            allowRanged = true,
             onProgress = { progress.add(it) },
         )
 
         assertArrayEquals(payload, file.readBytes())
-        assertTrue("快源应被选中，hits=${fast.hits.get()}", fast.hits.get() >= 1 + 4)
-        assertEquals("慢源只该收到探测请求，hits=${slow.hits.get()}", 1, slow.hits.get())
+        // 已知总长时不再有任何探测请求：第一次请求就是正式分片，4 片正好 4 次。
+        assertEquals(4, fast.hits.get())
         val partRanges = fast.ranges.filter { it != probeRange }
             .sortedBy { it.substringAfter("=").substringBefore("-").toLong() }
         assertEquals(
             ApkDownloader.planChunks(payload.size.toLong()).map { "bytes=${it.first}-${it.last}" },
             partRanges,
         )
+        assertFalse(fast.ranges.contains(probeRange))
         assertEquals(100, progress.last())
         assertFalse(File(dir, ApkDownloader.partsDirName("1.0.0", payload.size.toLong())).exists())
     }
 
     @Test
-    fun `falls back to single thread for source ignoring range`() = runBlocking {
+    fun `unknown size asks one Content-Range header then downloads in four parts`() = runBlocking {
+        val fast = serve("/fast.apk", supportsRange = true)
+        val file = ApkDownloader.download(
+            dir = dir,
+            url = "$base/fast.apk",
+            versionName = "1.0.0",
+            expectedSize = null,
+            allowRanged = true,
+            onProgress = {},
+        )
+
+        assertArrayEquals(payload, file.readBytes())
+        // 1 次 `bytes=0-0` 只拿总长（不是测速、不读正文）+ 4 个正式分片。
+        assertTrue(fast.ranges.contains(probeRange))
+        assertEquals(5, fast.hits.get())
+        val partRanges = fast.ranges.filter { it != probeRange }
+            .sortedBy { it.substringAfter("=").substringBefore("-").toLong() }
+        assertEquals(
+            ApkDownloader.planChunks(payload.size.toLong()).map { "bytes=${it.first}-${it.last}" },
+            partRanges,
+        )
+    }
+
+    @Test
+    fun `single-thread source starts downloading with one request`() = runBlocking {
         val plain = serve("/plain.apk", supportsRange = false)
         val progress = Collections.synchronizedList(mutableListOf<Int>())
 
         val file = ApkDownloader.download(
             dir = dir,
-            urls = listOf("$base/plain.apk"),
+            url = "$base/plain.apk",
             versionName = "1.0.0",
             expectedSize = payload.size.toLong(),
+            allowRanged = false,
             onProgress = { progress.add(it) },
         )
 
         assertArrayEquals(payload, file.readBytes())
-        // 1 次探测（200 全量，读够 128KB 主动断开）+ 1 次单线程整包，不再多发分片请求。
-        assertEquals(2, plain.hits.get())
-        assertTrue(plain.ranges.all { it == probeRange })
+        // Gitee 这类单线程源：没有探测，第一下就是整包下载。
+        assertEquals(1, plain.hits.get())
+        assertTrue(plain.ranges.isEmpty())
         assertEquals(100, progress.last())
         assertTrue(dir.listFiles().orEmpty().none { it.name.startsWith("parts-") })
+    }
+
+    @Test
+    fun `falls back to single thread when ranged source ignores range`() = runBlocking {
+        val plain = serve("/plain.apk", supportsRange = false)
+
+        val file = ApkDownloader.download(
+            dir = dir,
+            url = "$base/plain.apk",
+            versionName = "1.0.0",
+            expectedSize = payload.size.toLong(),
+            allowRanged = true,
+            onProgress = {},
+        )
+
+        assertArrayEquals(payload, file.readBytes())
+        assertTrue(plain.hits.get() >= 1)
+        assertTrue(dir.listFiles().orEmpty().none { it.name.startsWith("parts-") })
+    }
+
+    @Test
+    fun `cancel discards partial parts so the next download starts over`() = runBlocking {
+        val slow = serve("/slow.apk", supportsRange = true, delayEvery = 4096, delayMs = 15)
+        val total = payload.size.toLong()
+        val progress = Collections.synchronizedList(mutableListOf<Int>())
+        val job = launch(Dispatchers.IO) {
+            runCatching {
+                ApkDownloader.download(
+                    dir = dir,
+                    url = "$base/slow.apk",
+                    versionName = "1.0.0",
+                    expectedSize = total,
+                    allowRanged = true,
+                    onProgress = { progress.add(it) },
+                )
+            }
+        }
+        withTimeout(10_000) {
+            while (!progress.any { it > 0 }) delay(10)
+        }
+        job.cancel()
+        ApkDownloader.cancelAll()
+        job.cancelAndJoin()
+
+        // 取消后分片目录立刻清空，不留下一次接着下的半截数据。
+        assertFalse(File(dir, ApkDownloader.partsDirName("1.0.0", total)).exists())
+
+        // 再点下载：4 片都从各自起点完整重下，不是从上一次的进度续传。
+        val fast = serve("/fast.apk", supportsRange = true)
+        val file = ApkDownloader.download(
+            dir = dir,
+            url = "$base/fast.apk",
+            versionName = "1.0.0",
+            expectedSize = total,
+            allowRanged = true,
+            onProgress = {},
+        )
+        assertArrayEquals(payload, file.readBytes())
+        val partRanges = fast.ranges
+            .sortedBy { it.substringAfter("=").substringBefore("-").toLong() }
+        assertEquals(
+            ApkDownloader.planChunks(total).map { "bytes=${it.first}-${it.last}" },
+            partRanges,
+        )
+        assertTrue(slow.hits.get() >= 1)
     }
 
     @Test
@@ -155,9 +238,10 @@ class ApkDownloaderTest {
 
         val file = ApkDownloader.download(
             dir = dir,
-            urls = listOf("$base/fast.apk"),
+            url = "$base/fast.apk",
             versionName = "1.0.0",
             expectedSize = total,
+            allowRanged = true,
             onProgress = {},
         )
 
@@ -177,21 +261,22 @@ class ApkDownloaderTest {
 
         val file = ApkDownloader.download(
             dir = dir,
-            urls = listOf("$base/flaky.apk"),
+            url = "$base/flaky.apk",
             versionName = "1.0.0",
             expectedSize = payload.size.toLong(),
+            allowRanged = true,
             onProgress = {},
         )
 
         assertArrayEquals(payload, file.readBytes())
-        // 1 次探测 + 4 个成功分片 + 1 次 500 重试。
-        assertTrue("hits=${flaky.hits.get()}", flaky.hits.get() >= 6)
+        // 4 个分片请求 + 其中 1 次 500 后的重试（没有探测请求）。
+        assertTrue("hits=${flaky.hits.get()}", flaky.hits.get() >= 5)
     }
 
     // ---- 本地测试服务器 ----
 
-    /** 探测请求固定带的 Range 头（见 ApkDownloader.PROBE_BYTES = 128KB）。 */
-    private val probeRange = "bytes=0-${128 * 1024 - 1}"
+    /** 未知总长时只问一次总长的 Range 头（`bytes=0-0`），不是测速探测。 */
+    private val probeRange = "bytes=0-0"
 
     private inner class Source {
         val hits = AtomicInteger()
@@ -201,7 +286,7 @@ class ApkDownloaderTest {
 
     /**
      * 注册一个源：[supportsRange] 时按请求的 Range 回 206（缺省返回整包），否则一律回 200 全量。
-     * [delayEvery] / [delayMs] 模拟慢源；[failOnce] 让第一个非探测的分片请求回一次 500。
+     * [delayEvery] / [delayMs] 模拟慢速；[failOnce] 让第一个分片请求回一次 500。
      */
     private fun serve(
         path: String,
@@ -221,9 +306,7 @@ class ApkDownloaderTest {
                     val endRequested = rangeHeader.removePrefix("bytes=").substringAfter('-').toLongOrNull()
                     if (start == null || endRequested == null || start > endRequested || start >= payload.size) {
                         ex.sendResponseHeaders(416, -1)
-                    } else if (failOnce && rangeHeader != probeRange &&
-                        src.nonProbeFailures.getAndIncrement() == 0
-                    ) {
+                    } else if (failOnce && src.nonProbeFailures.getAndIncrement() == 0) {
                         ex.sendResponseHeaders(500, -1)
                     } else {
                         val end = minOf(endRequested, payload.size.toLong() - 1)
@@ -237,7 +320,7 @@ class ApkDownloaderTest {
                     writeBody(ex, 0, payload.size - 1, delayEvery, delayMs)
                 }
             } catch (_: IOException) {
-                // 探测读够 128KB 就断开，服务端写不完是正常的
+                // 客户端断开（取消 / 只拿 Content-Range 后关闭），服务端写不完是正常的
             } finally {
                 // 关闭失败（客户端已断开）不影响断言，忽略即可。
                 try {

@@ -14,15 +14,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import com.hischedule.app.domain.DownloadSource
 import com.hischedule.app.ui.MessageCenter
 
 /**
  * 更新包下载管理：进程级单例，下载不挂在任何一张卡片/页面的生命周期上。
  *
  * 「发现新版本」卡片点下载后即可关掉卡片，下载在后台继续；关于页随时显示进度，
- * 下载完成直接在关于页（或重开的卡片里）点「安装」。进程被杀下载会中断，但不值得为它养一个
- * 前台 Service：支持 Range 的源（GitHub）分片留在缓存里，下次点下载从断点续上；不支持 Range
- * 的源（Gitee）只能整包重下——APK 只有几 MB，重下也就几秒。
+ * 下载完成直接在关于页（或重开的卡片里）点「安装」。下载只走用户在「设置 → 下载源」里选的来源，
+ * 不再在开下前测速。进程被杀下载会中断，但不值得为它养一个前台 Service：选 GitHub 时
+ * Range 分片留在缓存里，下次点下载从断点续上；用户主动点「取消下载」则视为放弃这次下载，
+ * 半截分片与临时包全部丢弃，再次点下载从 0 开始。选 Gitee 时附件不支持 Range，只能整包重下
+ * ——APK 只有几 MB，重下也就几秒。
  */
 object UpdateDownloadManager {
 
@@ -102,12 +105,16 @@ object UpdateDownloadManager {
     }
 
     /** 开下（已在下载中则忽略）。完成后给一条轻提示，不在关于页也能知道下完了。 */
-    fun start(context: Context, release: Updater.ReleaseInfo) {
+    fun start(
+        context: Context,
+        release: Updater.ReleaseInfo,
+        source: DownloadSource = DownloadSource.GITHUB,
+    ) {
         val appContext = context.applicationContext
         synchronized(stateLock) {
             if (job?.isActive == true) return
-            val urls = Updater.downloadCandidates(release)
-            if (urls.isEmpty()) {
+            val url = Updater.downloadUrl(release, source)
+            if (url == null) {
                 // 没挂 APK 资产的 Release：退回网页让用户手动下。
                 openUrl(appContext, release.releasePageUrl)
                 return
@@ -127,11 +134,12 @@ object UpdateDownloadManager {
             // 由 [ApkDownloader] 回调首次进度（0 或续传进度）再切 Downloading；连不上就直接落到 Failed。
             job = scope.launch {
                 try {
-                    // 候选地址（GitHub / Gitee）交给 [ApkDownloader]：先并行探测各源速度再择优，
-                    // 支持 Range 的源 4 分片并行、可断点续传，不支持 Range 的源自动回退单线程整包。
+                    // 直接把用户选定的下载源交给 [ApkDownloader]，下载前不再测速；
+                    // GitHub 走 Range 4 分片并可断点续传，Gitee 单线程整包。
                     val file = ApkInstaller.download(
                         context = appContext,
-                        urls = urls,
+                        url = url,
+                        allowRanged = source == DownloadSource.GITHUB,
                         versionName = release.versionName,
                         // 发布信息里带的摘要 / 大小：有就校验（GitHub 会给 sha256 摘要）。
                         expectedSha256 = release.apkSha256,
@@ -190,7 +198,7 @@ object UpdateDownloadManager {
         }
     }
 
-    /** 取消下载，回到空闲态（半截文件下次开下前会被清掉）。 */
+    /** 取消下载，回到空闲态（半截分片与临时包立刻丢弃，下次点下载从头开始）。 */
     fun cancel() {
         var toCancel: Job? = null
         synchronized(stateLock) {

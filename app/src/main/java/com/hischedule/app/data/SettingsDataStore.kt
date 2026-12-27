@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
+import com.hischedule.app.domain.DownloadSource
 import com.hischedule.app.domain.UpdateChannel
 import com.hischedule.app.domain.CourseChangeReport
 import com.hischedule.app.domain.UserSettings
@@ -35,6 +36,8 @@ class SettingsDataStore(private val context: Context) {
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
         val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
+        /** 更新包下载源（GITEE / GITHUB），由用户在设置页自选；下载前不再测速。 */
+        val DOWNLOAD_SOURCE = stringPreferencesKey("download_source")
         val DEFAULT_SEMESTER_CREATED = booleanPreferencesKey("default_semester_created")
         /** 最近一次导出完整备份的日期（`2026-12-14`），只用于「数据」卡右侧那行灰字。 */
         val LAST_BACKUP_AT = stringPreferencesKey("last_backup_at")
@@ -62,6 +65,8 @@ class SettingsDataStore(private val context: Context) {
             autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] != false,
             // 没写过这个 key 时是「正式版」：默认只收正式渠道，预览版由用户自己切。
             releaseChannel = UpdateChannel.fromKey(prefs[Keys.RELEASE_CHANNEL]),
+            // 没写过这个 key 时默认 GitHub（第一项）；下载前不再测速，由用户自己选源。
+            downloadSource = DownloadSource.fromKey(prefs[Keys.DOWNLOAD_SOURCE]),
             // 没写过这个 key 时视为「还没自动建过默认学期」。
             defaultSemesterCreated = prefs[Keys.DEFAULT_SEMESTER_CREATED] == true,
         )
@@ -109,6 +114,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setReleaseChannel(channel: UpdateChannel) = context.dataStore.edit {
         it[Keys.RELEASE_CHANNEL] = channel.name
+    }
+
+    suspend fun setDownloadSource(source: DownloadSource) = context.dataStore.edit {
+        it[Keys.DOWNLOAD_SOURCE] = source.name
     }
 
     suspend fun setDefaultSemesterCreated() = context.dataStore.edit {
@@ -181,6 +190,7 @@ class SettingsDataStore(private val context: Context) {
         prefs[Keys.HAPTICS_ENABLED] = settings.hapticsEnabled
         prefs[Keys.AUTO_CHECK_UPDATE] = settings.autoCheckUpdate
         prefs[Keys.RELEASE_CHANNEL] = settings.releaseChannel.name
+        prefs[Keys.DOWNLOAD_SOURCE] = settings.downloadSource.name
         // 恢复完就算「学期这事已经落定」：哪怕备份里一张课表都没有，也不要再自动建。
         prefs[Keys.DEFAULT_SEMESTER_CREATED] = true
         // 旧版「正在看」键已废：留着一个指向备份里学期 id 的值没有意义。

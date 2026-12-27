@@ -74,6 +74,52 @@ class DisplayTextTest {
     }
 
     @Test
+    fun `location separates five-digit room from building name`() {
+        // 钟海楼04019：旧正则只咬到最后 4 位「4019」，前导 0 粘在「楼」后面成了「楼0」
+        assertEquals("@钟海\n楼\n04019", compactCourseLocation("湖光校区 钟海楼04019", 3, 3f, ::cellCharWidth))
+        // 只给 2 行时楼名省略，房号仍完整独占最后一行
+        assertEquals("@钟…\n04019", compactCourseLocation("湖光校区 钟海楼04019", 2, 3f, ::cellCharWidth))
+    }
+
+    @Test
+    fun `location keeps parenthesized tag with room on its own lines`() {
+        // 钟海楼02020（多）：旧正则被尾部「(多)」挡住整串不匹配，5 位房号被硬切成「0202 / 0(多)」
+        assertEquals(
+            "@钟海\n楼\n02020\n(多)",
+            compactCourseLocation("湖光校区 钟海楼02020（多）", 4, 3f, ::cellCharWidth),
+        )
+        // 明德楼B2502（多）：字母 + 4 位数字识别为房号，「(多)」放不下时另起一行，不切房号
+        assertEquals(
+            "@明德\n楼\nB2502\n(多)",
+            compactCourseLocation("湖光校区 明德楼B2502（多）", 4, 3f, ::cellCharWidth),
+        )
+    }
+
+    @Test
+    fun `location puts parenthesized tag on its own bottom line when a spare line exists`() {
+        // 行宽够宽时「02020(多)」本可与房号同处一行；但还剩多余行时，(多) 单独放最下面
+        assertEquals(
+            "@钟海楼\n02020\n(多)",
+            compactCourseLocation("湖光校区 钟海楼02020（多）", 4, 5f, ::cellCharWidth),
+        )
+        // 多余行用尽是 3 行：楼名占 1 行 + 房号 1 行 + 标记 1 行，仍可单独放最下面
+        assertEquals(
+            "@钟海楼\n02020\n(多)",
+            compactCourseLocation("湖光校区 钟海楼02020（多）", 3, 5f, ::cellCharWidth),
+        )
+        // 只剩 2 行（楼名 + 房号标记一行），没有多余行就保持和房号同一行
+        assertEquals(
+            "@钟海楼\n02020(多)",
+            compactCourseLocation("湖光校区 钟海楼02020（多）", 2, 5f, ::cellCharWidth),
+        )
+    }
+
+    @Test
+    fun `location keeps room when only one line is available`() {
+        assertEquals("A1201", compactCourseLocation("主楼A1201", 1, 3f, ::cellCharWidth))
+    }
+
+    @Test
     fun `location without room number keeps tail when multi-line`() {
         assertEquals("@东区\n田径场", compactCourseLocation("湖光校区 东区田径场", 2, 3f, ::cellCharWidth))
         // 2 行：无房号地点中段省略保最后两个字，「台3」完整留在第二行

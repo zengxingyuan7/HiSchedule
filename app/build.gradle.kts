@@ -40,10 +40,10 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 43
+        versionCode = 44
         // 1.6.0 正式版：设置页与触感开关、课表「+」菜单精简、顶栏可变半径模糊、更新下载加速；
         // 与 1.5.5 同签名，覆盖安装不丢数据。
-        versionName = "1.6.0"
+        versionName = "1.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

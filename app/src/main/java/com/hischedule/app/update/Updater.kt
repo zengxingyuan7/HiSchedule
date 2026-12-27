@@ -2,6 +2,7 @@ package com.hischedule.app.update
 
 import android.content.Context
 import android.util.Log
+import com.hischedule.app.domain.DownloadSource
 import com.hischedule.app.domain.UpdateChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -44,8 +45,10 @@ import kotlin.math.max
  * 第三个源是 Gitee 镜像（国内用户直连 GitHub 困难时兜底）：Gitee 的 Releases 页面
  * 在 `Accept: application/json` 下直接返回 JSON（带附件地址、更新说明与预发布标记），
  * 解析失败再退回 Gitee OpenAPI。三个源同样并行请求、谁先成功用谁。
- * APK 下载对候选源（Gitee / GitHub）先并行探测速度再择优，支持 Range 的源分片并行并可断点续传，
- * 只有单线程的源自动回退（见 [downloadCandidates]、[ApkDownloader]）。
+ *
+ * 更新日志同样合并 GitHub 与 Gitee 两个来源（2026-12-27 用户确认保持双源）。
+ * APK 下载不再测速择优：从「设置 → 下载源」里用户选定的那一个来源直接下载
+ * （见 [downloadUrl]、[ApkDownloader]）。
  */
 object Updater {
 
@@ -654,19 +657,20 @@ object Updater {
         "$GITEE_REPO_URL/releases/download/v$version/HiSchedule-v$version.apk"
 
     /**
-     * APK 下载候选地址：Gitee 镜像、发布源给出的地址与 GitHub 约定地址，去重后的集合。
+     * 按用户选定的 [source] 给出唯一 APK 下载地址，不再返回多源候选、也不再测速。
      *
-     * 顺序**不代表优先级**——[UpdateDownloadManager] 交给 [ApkDownloader] 时会先并行探测各源速度
-     * 再择优：支持 Range 的源（GitHub）分片并行并可续传，只有单线程的源（Gitee 附件不支持 Range）
-     * 自动回退整包。发布信息没有 APK 资产时返回空列表，调用方退回 Release 网页。
+     * - Gitee：优先用发布信息里 Gitee 的附件地址（可能是 `attach_files/...` 或发布附件地址），
+     *   否则按约定拼 Gitee 镜像地址；
+     * - GitHub：按发布约定拼 GitHub Releases 地址（`HiSchedule-v<版本>.apk`）。
+     * 发布信息没有 APK 资产（[ReleaseInfo.downloadUrl] 为 null）时返回 null，调用方退回 Release 网页。
      */
-    internal fun downloadCandidates(release: ReleaseInfo): List<String> {
-        val primary = release.downloadUrl ?: return emptyList()
-        return listOf(
-            giteeApkDownloadUrl(release.versionName),
-            primary,
-            apkDownloadUrl(release.versionName),
-        ).filter { it.isNotBlank() }.distinct()
+    internal fun downloadUrl(release: ReleaseInfo, source: DownloadSource): String? {
+        if (release.downloadUrl == null) return null
+        return when (source) {
+            DownloadSource.GITEE -> release.downloadUrl?.takeIf { it.startsWith("https://gitee.com/") }
+                ?: giteeApkDownloadUrl(release.versionName)
+            DownloadSource.GITHUB -> apkDownloadUrl(release.versionName)
+        }
     }
 
     /**

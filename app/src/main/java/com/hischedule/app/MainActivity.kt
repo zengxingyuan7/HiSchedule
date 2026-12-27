@@ -324,7 +324,7 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
                     Updater.isNewer(latest.release.versionName, current) &&
                     !UpdatePrompt.isSeenByManualCheck(appContext, latest.release.versionName)
                 ) {
-                    UpdatePrompt.show(latest.release)
+                    UpdatePrompt.show(latest.release, settings.downloadSource)
                 }
             }
             lastCheckedState = settings.autoCheckUpdate

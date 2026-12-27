@@ -136,7 +136,7 @@ fun AboutScreen(
                         // 同时记下「这个版本用户已经手动看过了」：之后冷启动的自动检查
                         // 再查到同一版本只静默核对，不再重复弹窗。
                         UpdatePrompt.markSeenByManualCheck(context, result.release.versionName)
-                        UpdatePrompt.show(result.release)
+                        UpdatePrompt.show(result.release, settings.downloadSource)
                     } else {
                         // 已经是最新：胶囊换成「已是最新版本」即可，不再弹 Toast。
                         upToDate = true

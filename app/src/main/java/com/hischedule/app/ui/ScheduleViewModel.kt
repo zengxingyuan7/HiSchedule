@@ -813,6 +813,10 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         viewModelScope.launch { repo.setReleaseChannel(channel) }
     }
 
+    fun setDownloadSource(source: com.hischedule.app.domain.DownloadSource) {
+        viewModelScope.launch { repo.setDownloadSource(source) }
+    }
+
     fun setPeriodTime(period: Int, start: LocalTime, end: LocalTime) {
         viewModelScope.launch { repo.setPeriodTime(period, start, end) }
     }

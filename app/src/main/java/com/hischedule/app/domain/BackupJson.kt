@@ -56,6 +56,7 @@ data class BackupSettings(
     val hapticsEnabled: Boolean = true,
     val autoCheckUpdate: Boolean = true,
     val releaseChannel: UpdateChannel = UpdateChannel.STABLE,
+    val downloadSource: DownloadSource = DownloadSource.GITHUB,
     val activeTemplateId: String? = null,
     /** 旧口径的作息兜底值（`settings.periodTimes`）；真源是 [BackupData.template]。 */
     val periodTimes: List<PeriodTime> = DEFAULT_PERIOD_TIMES,
@@ -222,6 +223,7 @@ private fun settingsToJson(s: BackupSettings): JSONObject {
         .put("hapticsEnabled", s.hapticsEnabled)
         .put("autoCheckUpdate", s.autoCheckUpdate)
         .put("releaseChannel", s.releaseChannel.name)
+        .put("downloadSource", s.downloadSource.name)
         .put("periods", s.periodTimes.joinToString(";") { "${it.period}|${it.start}|${it.end}" })
     s.selectedSemesterId?.let { o.put("selectedSemesterId", it) }
     s.activeTemplateId?.let { o.put("activeTemplateId", it) }
@@ -460,6 +462,7 @@ private fun parseSettings(o: JSONObject?): BackupSettings {
         hapticsEnabled = o.optBoolean("hapticsEnabled", defaults.hapticsEnabled),
         autoCheckUpdate = o.optBoolean("autoCheckUpdate", defaults.autoCheckUpdate),
         releaseChannel = UpdateChannel.fromKey(o.optString("releaseChannel").ifBlank { null }),
+        downloadSource = DownloadSource.fromKey(o.optString("downloadSource").ifBlank { null }),
         activeTemplateId = o.optString("activeTemplateId").trim().ifBlank { null },
         periodTimes = periods.ifEmpty { DEFAULT_PERIOD_TIMES },
     )
@@ -473,6 +476,7 @@ fun UserSettings.toBackupSettings(): BackupSettings = BackupSettings(
     hapticsEnabled = hapticsEnabled,
     autoCheckUpdate = autoCheckUpdate,
     releaseChannel = releaseChannel,
+    downloadSource = downloadSource,
     activeTemplateId = activeTemplateId,
     periodTimes = periodTimes,
 )
@@ -494,6 +498,7 @@ fun BackupSettings.toUserSettings(): UserSettings = UserSettings(
     hapticsEnabled = hapticsEnabled,
     autoCheckUpdate = autoCheckUpdate,
     releaseChannel = releaseChannel,
+    downloadSource = downloadSource,
 )
 
 /** 备份里的分项明细：老备份没有这个键，读到 null 就当没有缓存，点开课程行时会重新抓。 */

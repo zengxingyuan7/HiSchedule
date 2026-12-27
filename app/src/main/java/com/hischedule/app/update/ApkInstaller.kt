@@ -15,8 +15,8 @@ import java.security.MessageDigest
 /**
  * APK 应用内下载与安装。
  *
- * 传输在 [ApkDownloader]：多源测速择优，支持 Range 的源（GitHub）4 连接分片并可断点续传，
- * 不支持 Range 的源（Gitee）单线程整包；文件落在内部缓存（cacheDir/update/），不需要存储权限。
+ * 传输在 [ApkDownloader]：只从用户选定的单一来源直接下载（不再测速），GitHub 4 连接分片
+ * （同任务重试 / 进程重建可续传，取消后重下从头开始），Gitee 单线程整包；文件落在内部缓存（cacheDir/update/），不需要存储权限。
  * 本文件负责验包与安装：进度按百分比回调给 UI，安装用 FileProvider 的 content:// URI 交给系统
  * 安装器。首次安装会触发「允许安装未知应用」的系统授权页——REQUEST_INSTALL_PACKAGES 已声明，
  * 授权回来后用户再点一次「立即安装」即可，不需要再下载。
@@ -34,24 +34,26 @@ object ApkInstaller {
     /**
      * 下载更新包到内部缓存并返回验过包的文件。
      *
-     * [urls] 是同一版本的候选地址（Gitee / GitHub），由 [ApkDownloader] 先并行测速再择优；
-     * 分片、续传、失败换源都在那边，这里只管验包——校验不过的文件删掉再抛 [VerificationFailed]，
-     * 绝不留坏包。
+     * [url] 是用户选定下载源（设置里的 GitHub / Gitee）给出的唯一地址；[allowRanged] 为 true
+     * （GitHub）时走 Range 分片，否则单线程整包（Gitee）。下载前不测速，不换源；用户取消会
+     * 丢弃半截分片，下次开下从头开始。
+     * 校验不过的文件删掉再抛 [VerificationFailed]，绝不留坏包。
      *
      * [onProgress] 在 IO 线程回调（0..100），多分片并发下由 [ApkDownloader] 保证单调去重，
      * Compose 状态写入是线程安全的，直接赋值即可。
      */
     suspend fun download(
         context: Context,
-        urls: List<String>,
+        url: String,
+        allowRanged: Boolean,
         versionName: String,
         expectedSha256: String? = null,
         expectedSize: Long? = null,
         onProgress: (Int) -> Unit,
     ): File {
-        require(urls.isNotEmpty()) { "没有可用的下载地址" }
+        require(url.isNotBlank()) { "没有可用的下载地址" }
         val dir = File(context.cacheDir, "update")
-        val file = ApkDownloader.download(dir, urls, versionName, expectedSize, onProgress)
+        val file = ApkDownloader.download(dir, url, versionName, expectedSize, allowRanged, onProgress)
         withContext(Dispatchers.IO) {
             try {
                 verify(context, file, expectedSha256, expectedSize)

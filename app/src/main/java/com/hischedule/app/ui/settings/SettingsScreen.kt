@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.domain.DownloadSource
 import com.hischedule.app.domain.UpdateChannel
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.AnimatedPopupMenu
@@ -39,7 +40,8 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 3. **只放跨页通用偏好**：「显示非本周课程」只作用于「课表」tab，已就地放在该页
  *    「+」菜单；课表管理 / 开学日期 / 周数 / 上课时间属于任务现场，留在「我的」页。
  *
- * 更新偏好（自动检测更新 / 更新渠道）从「关于」页迁来，原处删除，避免一份设置两个入口。
+ * 更新偏好（自动检测更新 / 更新渠道 / 下载源）从「关于」页迁来，原处删除，避免一份设置两个入口；
+ * 下载源是新增的：安装包不再在下载前测速，由用户自己选 Gitee 或 GitHub。
  *
  * 行首不放图标（2026-12-27 用户按 HIG 指正）：iOS「设置」只有根页面行首有图标区分功能域，
  * 进入二级页面后各行都是纯文字行，靠分组标题 + 右侧值 / 开关 / 折角表达；这里与
@@ -99,6 +101,11 @@ fun SettingsScreen(
                 channel = settings.releaseChannel,
                 onSelect = { vm.setReleaseChannel(it) },
             )
+            SettingsDivider()
+            DownloadSourceRow(
+                source = settings.downloadSource,
+                onSelect = { vm.setDownloadSource(it) },
+            )
         }
     }
 }
@@ -156,3 +163,58 @@ private fun ChannelRow(
 
 private fun channelLabel(channel: UpdateChannel): String =
     if (channel == UpdateChannel.STABLE) "正式版" else "预览版"
+
+/**
+ * 下载源行：安装包不再下载前测速，由用户自己选 GitHub 或 Gitee 镜像（默认 GitHub，排第一）。
+ * 更新检测与更新日志仍然同时走两个来源，这里只决定 APK 从哪儿下。
+ */
+@Composable
+private fun DownloadSourceRow(
+    source: DownloadSource,
+    onSelect: (DownloadSource) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val valueColor = TextSecondary
+
+    Box {
+        SettingsRow(
+            title = "下载源",
+            value = downloadSourceLabel(source),
+            valueColor = valueColor,
+            showChevron = false,
+            trailing = {
+                Icon(
+                    imageVector = AppIcons.Selector,
+                    contentDescription = null,
+                    tint = valueColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            onClick = { expanded = true },
+        )
+
+        if (expanded) {
+            AnimatedPopupMenu(
+                items = listOf(
+                    PopupMenuItem(
+                        label = downloadSourceLabel(DownloadSource.GITHUB),
+                        checked = source == DownloadSource.GITHUB,
+                        showCheck = true,
+                    ) { if (DownloadSource.GITHUB != source) onSelect(DownloadSource.GITHUB) },
+                    PopupMenuItem(
+                        label = downloadSourceLabel(DownloadSource.GITEE),
+                        checked = source == DownloadSource.GITEE,
+                        showCheck = true,
+                    ) { if (DownloadSource.GITEE != source) onSelect(DownloadSource.GITEE) },
+                ),
+                onDismiss = { expanded = false },
+                width = 160.dp,
+                rowHeight = 44.dp,
+                offsetY = SettingsStyle.RowHeight,
+            )
+        }
+    }
+}
+
+private fun downloadSourceLabel(source: DownloadSource): String =
+    if (source == DownloadSource.GITEE) "Gitee" else "GitHub"

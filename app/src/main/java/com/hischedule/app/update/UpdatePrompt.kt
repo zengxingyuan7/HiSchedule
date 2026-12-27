@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.hischedule.app.domain.DownloadSource
 
 /**
  * 更新提示的唯一状态源：冷启动自动检查（MainActivity）与关于页手动检查（AboutScreen）共用。
@@ -25,12 +26,17 @@ object UpdatePrompt {
     var release by mutableStateOf<Updater.ReleaseInfo?>(null)
         private set
 
+    /** 这次提示对应的下载源：跟着「展示卡片」那一刻的设置走，卡片里点下载直接用它。 */
+    var downloadSource by mutableStateOf(DownloadSource.GITHUB)
+        private set
+
     /** 本次启动是否已发起过手动检查。只在主线程读写，不需要额外可见性修饰。 */
     var manualChecked: Boolean = false
         private set
 
-    fun show(release: Updater.ReleaseInfo) {
+    fun show(release: Updater.ReleaseInfo, downloadSource: DownloadSource = DownloadSource.GITHUB) {
         this.release = release
+        this.downloadSource = downloadSource
     }
 
     fun dismiss() {
@@ -58,6 +64,7 @@ object UpdatePrompt {
     fun resetForLaunch() {
         manualChecked = false
         release = null
+        downloadSource = DownloadSource.GITHUB
     }
 
     private fun prefs(context: Context) =

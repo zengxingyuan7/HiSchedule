@@ -357,6 +357,9 @@ class ScheduleRepository(
     suspend fun setReleaseChannel(channel: com.hischedule.app.domain.UpdateChannel) =
         settings.setReleaseChannel(channel)
 
+    suspend fun setDownloadSource(source: com.hischedule.app.domain.DownloadSource) =
+        settings.setDownloadSource(source)
+
     /** 标记「默认学期已经建过一次」，之后删光学期也不会再自动重建。 */
     suspend fun setDefaultSemesterCreated() = settings.setDefaultSemesterCreated()
     suspend fun setPeriodTime(period: Int, start: java.time.LocalTime, end: java.time.LocalTime) =

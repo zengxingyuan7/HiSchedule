@@ -189,6 +189,26 @@ enum class UpdateChannel {
     }
 }
 
+/**
+ * 更新包（APK）的下载源，由用户在「设置」里自行选择。
+ *
+ * 2026-12-27 改：去掉下载前的多源测速（每次读 128KB 再排序，开始下载前要等一会），
+ * 改为只从用户选定的这一个源直接下载；更新检测与更新日志仍同时请求 GitHub / Gitee
+ * 两个来源，不受这里的下载源影响。
+ */
+enum class DownloadSource {
+    /** GitHub Releases：默认下载源，附件 CDN 支持 Range，4 片并行下载。 */
+    GITHUB,
+    /** Gitee 镜像：国内直连通常更稳，附件不支持 Range，单线程整包下载。 */
+    GITEE;
+
+    companion object {
+        /** DataStore / 备份里存的字面值；读到不认识的就退回 GitHub（默认源）。 */
+        fun fromKey(raw: String?): DownloadSource =
+            entries.firstOrNull { it.name == raw } ?: GITHUB
+    }
+}
+
 data class UserSettings(
     /**
      * 「当前课表」：用户在课表管理里点中的那张，全 App 只有这一个口径。
@@ -226,6 +246,8 @@ data class UserSettings(
     val autoCheckUpdate: Boolean = true,
     /** 更新通道。默认正式版；想提前收到 Beta 的用户可以在关于页切到预览版。 */
     val releaseChannel: UpdateChannel = UpdateChannel.STABLE,
+    /** 更新包下载源。默认 GitHub；用户可在「设置」里切换到 Gitee。 */
+    val downloadSource: DownloadSource = DownloadSource.GITHUB,
 )
 
 val DEFAULT_PERIOD_TIMES = listOf(
@@ -432,15 +454,24 @@ private fun truncateTailWithEllipsis(
     return "…"
 }
 
-/** 地点末尾的房号：A1201 / B208 / 305（可带一个字母前缀）。 */
-private val ROOM_SUFFIX_RE = Regex("""[A-Za-z]?\d{2,4}[A-Za-z]?$""")
+/**
+ * 地点末尾的房号：A1201 / B208 / 305 / 04019（2–6 位数字，可带前后各一个字母），
+ * 后面可以跟教务的括号标记（如「(多)」）。
+ *
+ * 2026-12-27 放宽：原来只认 2–4 位且必须在最末尾，5 位房号（钟海楼04019）只咬到最后
+ * 4 位、把前导 0 划进楼名（「楼0 / 4019」），带「(多)」的整串匹配不上、房号被硬切并
+ * 和楼名挤在同一行。现在整段房号连同标记一起拆出来，单独成行。
+ */
+private val ROOM_SUFFIX_RE = Regex("""([A-Za-z]?\d{2,6}[A-Za-z]?)\s*((?:\([^()]*\))*)$""")
 
 /**
  * 课表格子里的地点（2026-12-22 省略号方案）：先 [shortLocation] 去校区、窄化符号，带 `@` 前缀。
  *
  * - 放得下就整段显示（至少保留 2 行给地点时，楼名与房号通常都完整）。
- * - 有房号（A1201 / B208 / 305）时房号永不省略、单独占最后一行，前面楼名放不下才中段省略：
- *   「@明德… / A1201」（用户拍板保房号）；楼名放得下则「@主楼 / A101」。
+ * - 有房号（A1201 / B208 / 305 / 04019，可带「(多)」标记）时房号永不省略、单独成行，
+ *   前面楼名放不下才中段省略：「@明德… / A1201」（用户拍板保房号）；楼名放得下则
+ *   「@主楼 / A101」。房号连标记一起按行宽折，绝不拆回楼名那一行（2026-12-27）；
+ *   多余行还有时（不压缩楼名）括号标记单独放最下面一行。
  * - 无房号（「东区田径场」）走尾部省略。
  * 返回带 `\n` 的显式分行文本，同课名。
  */
@@ -456,15 +487,30 @@ fun compactCourseLocation(
     val ellipsisW = charWidth('…')
     val roomMatch = ROOM_SUFFIX_RE.find(raw)
     if (roomMatch != null && roomMatch.range.first > 0) {
-        val room = roomMatch.value
+        val room = roomMatch.groupValues[1]
+        val suffix = roomMatch.groupValues[2]
         val buildingRaw = raw.substring(0, roomMatch.range.first).trimEnd()
-        if (buildingRaw.isNotEmpty() && courseCellTextWidth(room, charWidth) <= lineWidth + 1e-4f) {
-            val roomLines = wrapCourseCellLines(room, lineWidth, charWidth)
-            val buildingBudget = maxLines - roomLines.size
+        if (buildingRaw.isNotEmpty()) {
+            // 房号 + 括号标记一起折行：放得下就同一行，放不下标记另起一行，房号本身
+            // 不跟楼名粘连；5 位纯数字房号（04019）此时正好一整行。
+            val roomWithTag = wrapCourseCellLines(room + suffix, lineWidth, charWidth)
+            val buildingBudget = maxLines - roomWithTag.size
             if (buildingBudget >= 1) {
                 val building = truncateTailWithEllipsis("@$buildingRaw", buildingBudget, lineWidth, charWidth)
-                return building + "\n" + roomLines.joinToString("\n")
+                // 2026-12-27 补充（用户要求）：还有多余行时，括号标记（如「(多)」）
+                // 单独放到最下面一行；行数不够就保持和房号同一行，不为此压缩楼名。
+                if (suffix.isNotEmpty()) {
+                    val roomOnly = wrapCourseCellLines(room, lineWidth, charWidth)
+                    val tagLines = wrapCourseCellLines(suffix, lineWidth, charWidth)
+                    val buildingLines = building.count { it == '\n' } + 1
+                    if (buildingLines + roomOnly.size + tagLines.size <= maxLines) {
+                        return (listOf(building) + roomOnly + tagLines).joinToString("\n")
+                    }
+                }
+                return building + "\n" + roomWithTag.joinToString("\n")
             }
+            // 行数不够放下楼名：保房号（用户拍板房号优先），楼名让位。
+            return roomWithTag.take(maxLines.coerceAtLeast(1)).joinToString("\n")
         }
     }
     val lines = wrapCourseCellLines(full, lineWidth, charWidth)

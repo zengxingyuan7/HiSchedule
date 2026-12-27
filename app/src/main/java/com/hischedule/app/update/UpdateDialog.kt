@@ -104,7 +104,7 @@ fun UpdateAvailableDialog(
                 } else if (downloaded) {
                     UpdateDownloadManager.install(context)
                 } else {
-                    UpdateDownloadManager.start(context, release)
+                    UpdateDownloadManager.start(context, release, UpdatePrompt.downloadSource)
                 }
             }
         },
