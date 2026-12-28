@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
@@ -36,8 +37,10 @@ import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.ChevronDirection
 import com.hischedule.app.ui.components.FeatureBadge
+import com.hischedule.app.ui.components.heldPressHighlight
 import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.design.AppHaptics
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.TabularDigits
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.SettingsValue
@@ -69,7 +72,12 @@ import com.hischedule.app.ui.theme.TextSecondary
  * @param tags 标题后的一组小灰标签（如「本科生」「校园网」），排在 badge 之后。
  * @param value 行尾灰值。成列读数传 [tabularValue] = true，让冒号、短横上下对齐。
  * @param tabularValue 值是否用等宽数字（[TabularDigits]）。
+ * @param showChevron 行尾是否画 `›`（表示进入下一页）。[onClick] 为 null 时不会画。
+ * @param enabled 仅对可点行生效：false 时压到 45% 透明度、取消点击与按压反馈，
+ *   读屏朗读为停用（检查更新 / 下载中这类「正在忙」的行用）。
  * @param trailing 行尾自定部件（开关、渠道胶囊…），与 [showChevron] 互斥使用更清爽。
+ * @param pressed 外部让整行保持按压灰底（选择弹窗展开期间用）：true 时一直亮着，
+ *   回 false 后按松手同一时长淡出，收起动画播完才松开。
  * @param onClick 传 null 的行不可点、没有按压反馈，也不显示箭头。
  */
 @Composable
@@ -87,6 +95,8 @@ fun SettingsRow(
     badge: String? = null,
     tags: List<String> = emptyList(),
     showChevron: Boolean = true,
+    enabled: Boolean = true,
+    pressed: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -116,17 +126,23 @@ fun SettingsRow(
     Layout(
         modifier = modifier
             .fillMaxWidth()
+            .heldPressHighlight(pressed, RowPressed)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
                         interactionSource = null,
-                        indication = pressHighlight(RowPressed),
+                        // 弹窗接管期间关掉行自己的按压指示：那层松手要淡出 120ms，
+                        // 和 heldPressHighlight 叠在一起会先深后浅地闪一下。
+                        indication = if (pressed) null else pressHighlight(RowPressed),
+                        enabled = enabled,
                         onClick = onClick,
                     )
                 } else {
                     Modifier
                 }
             )
+            // 禁用态整行压淡：标题、值、尾部件一起退到 45%，一眼看出「正在忙，先别点」。
+            .then(if (!enabled) Modifier.alpha(0.45f) else Modifier)
             .then(
                 if (twoLine) {
                     // 双行同步放宽（2026-12-18 与单行的 58dp 配套）：76/14 → 82/16，
@@ -234,13 +250,22 @@ fun SettingsRow(
             Box {
                 if (trailing != null) trailing()
             }
-            // 5：行尾箭头
-            Box {
+            // 5：行尾图标（折角表示可继续操作 / 进下一页）。
+            // 不画箭头时不占 24dp 槽位，否则纯值行 / 开关行右侧会凭空多出一格空白（2026-12-29 反馈右边不齐）。
+            Box(
+                modifier = if (showChevron) {
+                    Modifier.size(SettingsStyle.ChevronSize)
+                } else {
+                    Modifier.size(0.dp)
+                },
+                contentAlignment = Alignment.CenterEnd,
+            ) {
                 if (showChevron) {
                     Chevron(
                         direction = ChevronDirection.Right,
+                        size = ChevronStyle.FoldGlyphSize,
                         tint = ChevronStyle.Tint,
-                        modifier = Modifier.size(SettingsStyle.ChevronSize),
+                        modifier = Modifier.size(ChevronStyle.FoldGlyphSize),
                     )
                 }
             }
@@ -254,13 +279,26 @@ fun SettingsRow(
 
         val iconGapPx = if (icon != null) SettingsStyle.IconGap.roundToPx() else 0
         // 2026-12-28 HIG 审查：标题与值之间的 8dp / 值与箭头之间 6dp 偏松，右侧值被挤到
-        // 「2026-2027 第1…」截断。折角图形本身只占 30dp 槽里的中间 20dp（两侧各 5dp 空），
-        // 收紧到 4dp / 2dp 后右侧读数才拿到完整空间，视觉上反而更贴 iOS 的紧凑排布。
+        // 「2026-2027 第1…」截断。收紧到 4dp / 2dp 后右侧读数才拿到完整空间，视觉上反而更贴 iOS 的紧凑排布。
         val titleValueGapPx = if (value != null) 8.dp.roundToPx() else 0
-        val valueGapPx = if (value != null) 0.dp.roundToPx() else 0
-        val trailingGapPx = if (trailing != null) 4.dp.roundToPx() else 0
+        // 值与尾部之间隔 4dp（只有选择器胶囊那类「值 + 图标」并排的行会用到）。
+        val valueGapPx = if (value != null && trailing != null) 4.dp.roundToPx() else 0
+        // 尾部件与折角并存才需要隔 4dp；只有开关 / 选择器时本身已按光学留白贴右。
+        val trailingGapPx = if (trailing != null && showChevron) 4.dp.roundToPx() else 0
+        // 无箭头的尾部（开关、选择器图标）与纯值行统一补 7dp 光学留白，和折角尖端对齐。
+        val trailingInsetPx = if (trailing != null && !showChevron) {
+            SettingsStyle.TrailingEndInset.roundToPx()
+        } else {
+            0
+        }
+        val valueInsetPx = if (value != null && trailing == null && !showChevron) {
+            SettingsStyle.TrailingEndInset.roundToPx()
+        } else {
+            0
+        }
         val fixedWidth = iconPlaceable.width + iconGapPx + titleValueGapPx +
-            valueGapPx + trailingPlaceable.width + trailingGapPx + chevronPlaceable.width
+            valueGapPx + valueInsetPx + trailingPlaceable.width + trailingGapPx +
+            trailingInsetPx + chevronPlaceable.width
         val flexibleWidth = (width - fixedWidth).coerceAtLeast(0)
 
         // 用 intrinsic 预估值的自然宽度（同一个 Measurable 不能 measure 两次，会抛
@@ -302,8 +340,14 @@ fun SettingsRow(
         layout(width, height) {
             val titleX = iconPlaceable.width + iconGapPx
             val chevronX = width - chevronPlaceable.width
-            val trailingX = chevronX - trailingGapPx - trailingPlaceable.width
-            val valueX = trailingX - valueGapPx - valuePlaceable.width
+            // 尾部右缘：仅有尾部时补光学留白贴右；值在尾部左侧；无尾部时值自己按光学留白贴右。
+            val trailingX = width - trailingInsetPx - trailingGapPx -
+                (if (showChevron) chevronPlaceable.width else 0) - trailingPlaceable.width
+            val valueX = if (trailing != null) {
+                trailingX - valueGapPx - valuePlaceable.width
+            } else {
+                width - valueInsetPx - chevronPlaceable.width - valueGapPx - valuePlaceable.width
+            }
 
             iconPlaceable.placeRelative(0, (height - iconPlaceable.height) / 2)
             chevronPlaceable.placeRelative(chevronX, (height - chevronPlaceable.height) / 2)

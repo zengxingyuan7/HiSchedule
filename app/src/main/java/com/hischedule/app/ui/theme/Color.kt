@@ -42,9 +42,10 @@ data class AppColors(
      */
     val textTertiary: Color,
     /**
-     * 设置行右侧的读数（值）：2026-12-28 按用户参考图校准，浅色 #7C7C80 压白卡约 4.1:1，
-     * 比标题的纯黑轻一档，但比原来的 #636366 更接近参考图里「已关闭 / ZTE-…」的中灰；
-     * 深色沿用 #98989D。右侧值统一用它，不跟随全局 textSecondary，避免改动其它副标题。
+     * 设置行右侧的读数（值）：比标题的纯黑轻一档，是中灰而不是浅灰。
+     * 2026-12-29 对比度复核：浅色 #8E8E93 压白卡只有 3.26:1，16sp Regular 不达 4.5:1；
+     * 加深到 #6C6C70 后白卡 5.23:1、页底 4.66:1。深色 #98989D 压 #1C1C1E 5.93:1 不变。
+     * 右侧值统一用它，不跟随全局 textSecondary，避免改动其它副标题。
      */
     val settingsValue: Color,
     val divider: Color,
@@ -287,8 +288,9 @@ val LightAppColors = AppColors(
     textSecondary = Color(0xFF636366),
     // 浅色未启用：占位取 systemGray，仅深色启用三级文字。
     textTertiary = Color(0xFF8E8E93),
-    // 设置行右侧值：比标题浅一档（2026-12-28 用户要求右侧值更小更浅），取系统灰 #8E8E93。
-    settingsValue = Color(0xFF8E8E93),
+    // 设置行右侧值：比标题浅一档的中灰。2026-12-29 从 #8E8E93（白卡 3.26:1）加深到
+    // #6C6C70（白卡 5.23:1 / 页底 4.66:1），满足 16sp Regular 的 4.5:1 下限。
+    settingsValue = Color(0xFF6C6C70),
     divider = Color(0xFFDCDCE0),
     // 卡片内的线：比 divider 淡 15 阶，在白卡上是提示而不是切口。
     cardDivider = Color(0xFFEBEBEB),
@@ -322,7 +324,9 @@ val LightAppColors = AppColors(
     glassDock = Color.White,
     // 浅色玻璃保持原样，不加高光边。
     glassEdge = Color.Transparent,
-    rowPressed = Color(0xFFE5E5EA),
+    // 2026-12-29 按压灰校准：原 #E5E5EA 偏深，提亮到 #EFEFF4 又太接近页底 #F2F2F7、
+    // 按在页底 / 浅灰区上会和背景融为一体；取中间档 #E9E9EE，比背景明显深、比原值轻。
+    rowPressed = Color(0xFFE9E9EE),
     idleCell = Color(0xFFF2F2F7),
 
     // 系统语义色：文字 / 细条用可读的深一档（纯 #FF3B30 / #FF9500 / #34C759 做小字白底对比度不够）。
@@ -406,7 +410,8 @@ val DarkAppColors = AppColors(
     // 保持 #2C2C2E：抬到 #3A3A3C 会变成比卡片亮两档的灰块，还把未选中标签压到 3.95:1。
     glassDock = Color(0xFF2C2C2E),
     glassEdge = Color.White.copy(alpha = 0.14f),
-    rowPressed = Color(0xFF2C2C2E),
+    // 深色同步减一档深度：#2C2C2E → #323234，不撞到 #3A3A3C 那一档。
+    rowPressed = Color(0xFF323234),
     idleCell = Color(0xFF2C2C2E),
 
     warningBg = Color(0xFF3A2A0C),
@@ -541,7 +546,7 @@ val TextSecondary: Color
 /** 三级文字：只给大号辅助 / 占位 / 禁用，不用于 ≤15sp 正文。 */
 val TextTertiary: Color
     @Composable get() = LocalAppColors.current.textTertiary
-/** 设置行右侧读数的中灰（浅 #7C7C80 / 深 #98989D）。 */
+/** 设置行右侧读数的中灰（浅 #6C6C70 / 深 #98989D）。 */
 val SettingsValue: Color
     @Composable get() = LocalAppColors.current.settingsValue
 val Divider: Color

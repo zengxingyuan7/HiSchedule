@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -149,6 +150,8 @@ fun ChangelogScreen(onBack: () -> Unit) {
                 ChangelogStage.Card -> ChangelogCard(
                     // 退场（如加载中 → 失败）时外层 phase 已走、cardModel 变 null：兜底留骨架，不闪空。
                     model = cardModel ?: ChangelogCardModel.Skeleton,
+                    // 骨架按「当前装着这一版的版本号 / 是否预发布」来排，宽度和标签数才和真卡一致。
+                    versionName = currentVersion,
                     modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
                 )
                 // 三种「不成列表」的状态都占一条固定高度的槽位：滚动容器里 fillMaxSize 拿不到
@@ -200,9 +203,11 @@ private fun ReleaseCardShell(
     }
 }
 
+/** 与 [ReleaseCard] 共用：版本号与日期文字样式，骨架直接复用，字号/字重/行高不会分叉。 */
+private val ReleaseTitleStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+private val ReleaseDateStyle = TextStyle(fontSize = AppType.Footnote)
+
 /** 与 [ReleaseCard] 共用的行尺寸，占位与真实文字对齐。 */
-private val SkeletonBarHeight = 14.dp
-private val SkeletonTagWidth = 56.dp
 private val TitleRowHeight = 22.dp
 private val DateRowHeight = 16.dp
 private val DateGap = 4.dp
@@ -222,6 +227,7 @@ private val ParagraphGap = 8.dp
 @Composable
 private fun ChangelogCard(
     model: ChangelogCardModel,
+    versionName: String,
     modifier: Modifier = Modifier,
 ) {
     ReleaseCardShell(modifier = modifier) {
@@ -254,7 +260,7 @@ private fun ChangelogCard(
                         .fillMaxWidth()
                         .clearAndSetSemantics { contentDescription = "正在获取更新日志" },
                 ) {
-                    SkeletonCardContent()
+                    SkeletonCardContent(version = versionName)
                 }
                 is ChangelogCardModel.Ready -> Column(modifier = Modifier.fillMaxWidth()) {
                     ReleaseCardContent(target.release)
@@ -265,14 +271,18 @@ private fun ChangelogCard(
 }
 
 /**
- * 扫光骨架屏的卡内内容：用与 [ReleaseCardContent] / [ReleaseNotes] 完全相同的字号、行高、
- * 圆点列与间距排一份透明占位文本，由 [ShimmerText] 按逐行排版结果画扫光条，
- * 因此版本号高度、日期宽度、条目换行和行距都与实际内容对齐。
+ * 扫光骨架屏的卡内内容：标题行、标签、日期、说明四块全部按真实组件的字号与尺寸来排。
+ *
+ * - 版本号直接用当前装着这一版的号（`v1.7.0`），与 [ReleaseCardContent] 共用
+ *   [ReleaseTitleStyle]；预发布版本同样排出第二枚「预发布」标签，行宽一致。
+ * - 标签用透明 [AppTag] 撑出与真标签完全相同的宽高（字号随系统放大、左右 6dp / 上下 2dp
+ *   内边距一并算在内），再把灰条盖在它上面，不再是写死的 56×14dp。
+ * - 说明部分直接调用 [ReleaseNotes] 的骨架模式，分块间距、圆点列、字号行高全走同一份代码。
  *
  * 所有占位共用一束扫光（[rememberShimmerProgress]）。
  */
 @Composable
-private fun SkeletonCardContent() {
+private fun SkeletonCardContent(version: String) {
     val sweep = rememberShimmerProgress()
     Row(
         modifier = Modifier.heightIn(min = TitleRowHeight.scaledByFontScale()),
@@ -280,18 +290,17 @@ private fun SkeletonCardContent() {
     ) {
         ShimmerText(
             sweep,
-            text = "v1.5.4",
-            style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+            text = "v${displayVersion(version)}",
+            style = ReleaseTitleStyle,
             maxLines = 1,
             softWrap = false,
         )
         Spacer(Modifier.width(8.dp))
-        ShimmerBar(
-            sweep,
-            Modifier
-                .width(SkeletonTagWidth.scaledByFontScale())
-                .height(SkeletonBarHeight.scaledByFontScale()), // fixed-size-ok: 骨架标签占位不含文字
-        )
+        SkeletonTag(sweep, "当前版本")
+        if (!Updater.isStableVersion(version)) {
+            Spacer(Modifier.width(6.dp))
+            SkeletonTag(sweep, "预发布")
+        }
     }
     Spacer(Modifier.height(DateGap))
     Box(
@@ -301,7 +310,7 @@ private fun SkeletonCardContent() {
         ShimmerText(
             sweep,
             text = "2026年12月16日",
-            style = TextStyle(fontSize = 12.sp),
+            style = ReleaseDateStyle,
             maxLines = 1,
             softWrap = false,
         )
@@ -310,51 +319,51 @@ private fun SkeletonCardContent() {
     SkeletonNotes(sweep)
 }
 
-/** 按 [ReleaseNotes] 的段落 + 圆点列表结构铺占位，间距同为 8dp / 6dp。 */
+/**
+ * 标签骨架：透明真标签定尺寸，灰条按同尺寸绘制。
+ *
+ * 标签宽高 = 文字宽度（随字号缩放）+ 左右 6dp、上下 2dp 内边距，再按 [AppRadius.Tag] 圆角；
+ * 自己用常数近似会在字号放大或文案变长时先小后大跳一下。
+ */
 @Composable
-private fun SkeletonNotes(sweep: Float) {
-    Column(verticalArrangement = Arrangement.spacedBy(ParagraphGap)) {
-        SkeletonParagraph(sweep, "界面")
-        SkeletonBullets(
-            sweep,
-            listOf(SkeletonBulletSample1, SkeletonBulletSample2, SkeletonBulletSample3),
+private fun SkeletonTag(sweep: Float, text: String) {
+    Box {
+        AppTag(
+            text = text,
+            modifier = Modifier
+                .alpha(0f)
+                .clearAndSetSemantics {},
         )
-        SkeletonParagraph(sweep, "性能")
-        SkeletonBullets(sweep, listOf(SkeletonBulletSample4, SkeletonBulletSample5))
-        SkeletonParagraph(sweep, "说明")
-        SkeletonBullets(sweep, listOf(SkeletonBulletSample6))
+        ShimmerBar(
+            sweep,
+            Modifier.matchParentSize(),
+        )
     }
 }
 
+/** 按 [ReleaseNotes] 的真实分块铺占位，间距与字号完全走同一份实现。 */
 @Composable
-private fun SkeletonParagraph(sweep: Float, text: String) {
-    ShimmerText(
-        sweep,
-        text = text,
-        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+private fun SkeletonNotes(sweep: Float) {
+    ReleaseNotes(
+        notes = SkeletonNotesMarkdown,
+        sweep = sweep,
     )
 }
 
-@Composable
-private fun SkeletonBullets(sweep: Float, samples: List<String>) {
-    Column(verticalArrangement = Arrangement.spacedBy(NotesLineGap)) {
-        samples.forEach { sample ->
-            Row {
-                ShimmerText(
-                    sweep,
-                    text = "•",
-                    style = TextStyle(fontSize = 13.sp, lineHeight = 21.sp),
-                    modifier = Modifier.widthIn(min = (12.dp).scaledByFontScale()),
-                )
-                ShimmerText(
-                    sweep,
-                    text = sample,
-                    style = TextStyle(fontSize = 13.sp, lineHeight = 21.sp),
-                )
-            }
-        }
-    }
-}
+/** 占位说明：贴近正式更新日志的段落 / 条目结构与长度，让行数和换行位置相近。 */
+private val SkeletonNotesMarkdown = """
+    ## 界面
+    - $SkeletonBulletSample1
+    - $SkeletonBulletSample2
+    - $SkeletonBulletSample3
+
+    ## 性能
+    - $SkeletonBulletSample4
+    - $SkeletonBulletSample5
+
+    ## 说明
+    - $SkeletonBulletSample6
+""".trimIndent()
 
 /** 占位文案长度贴近正式更新日志的一条说明，让排版引擎在任意字号下折出相近行数。 */
 private const val SkeletonBulletSample1 =
@@ -390,8 +399,7 @@ private fun ReleaseCardContent(release: Updater.ReleaseInfo) {
     ) {
         Text(
             text = "v${displayVersion(release.versionName)}",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = ReleaseTitleStyle,
             color = TextPrimary,
             maxLines = 1,
             softWrap = false,
@@ -415,7 +423,7 @@ private fun ReleaseCardContent(release: Updater.ReleaseInfo) {
         ) {
             Text(
                 text = date,
-                fontSize = 12.sp,
+                style = ReleaseDateStyle,
                 color = TextSecondary,
                 maxLines = 1,
                 softWrap = false,

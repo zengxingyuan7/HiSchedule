@@ -125,6 +125,16 @@ object SettingsStyle {
      */
     val ChevronSize = 24.dp
 
+    /**
+     * 行尾视觉留白（光学对齐用）。
+     *
+     * 折角图形只有 20dp、路径只占正中约 5dp 宽，摆进槽里右侧天然空出约 7dp；
+     * 开关、选择器图标、无箭头的纯值行如果直接贴到槽位右缘，就会比折角的尖端
+     * 多伸出 7dp，竖着看右边参差不齐。给这几类尾部统一补上同样的 7dp，
+     * 它们的视觉右缘才和折角尖端落在同一条竖线上（离卡片边约 17dp，对齐 iOS 的 16pt）。
+     */
+    val TrailingEndInset = 7.dp
+
     /** 分割线左端与标题文字对齐（让开图标槽 + 间隙），右端留出行尾留白——两端都不碰卡片边。 */
     val DividerStart = RowPaddingStart + IconSlot + IconGap
 

@@ -4,10 +4,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,17 +15,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
-import com.hischedule.app.ui.design.AppRadius
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,16 +32,15 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.R
+import com.hischedule.app.update.UpdateCheckState
+import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.UpdatePrompt
 import com.hischedule.app.update.Updater
-import com.hischedule.app.update.UpdateDownloadManager
 import com.hischedule.app.update.openUrl
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.PageTopBar
@@ -54,18 +49,18 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.design.AppRadius
+import com.hischedule.app.ui.design.AppSpacing
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.PageFooterNote
-import com.hischedule.app.ui.design.SoftPillButton
-import com.hischedule.app.ui.design.SoftPillPaddingH
-import com.hischedule.app.ui.design.SoftPillTextStyle
+import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.AppSurface
 import com.hischedule.app.ui.theme.Divider
 import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.Outline
+import com.hischedule.app.ui.theme.SettingsValue
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
-import kotlinx.coroutines.launch
-import com.hischedule.app.ui.MessageCenter
 
 /** 顶部文案区与第一张卡片之间的留白。 */
 private val GROUP_GAP = 16.dp
@@ -73,11 +68,16 @@ private val GROUP_GAP = 16.dp
 /**
  * 关于页：与其它设置类二级页同一套版式——PageTopBar + 圆角卡片分组 + 组内缩进细线。
  *
- * 顶部居中放图标和名字；紧接着是「检查更新」胶囊 + 「更新日志」动作行
- * （真实请求 GitHub Releases，有新版弹卡片）。
- * 「自动检测更新 / 更新渠道」两项偏好已按苹果 HIG 迁进「设置」页，本页不再有设置项；
- * 下面只留项目地址一条外链，以及「开源许可」——后者进 App 内的许可页
- * （三份许可证全文随包分发，见 [LicenseScreen]）。
+ * 2026-12-29 卡片式重构（HIG 审查后的方案）：
+ * - 顶部居中放图标、名字、版本号（`版本 1.7.0`，不再带工程味的 `v`）；
+ * - 动作不再用页外的白胶囊 + 灰字，改成一张「更新」卡的两行：
+ *   「检查更新」是动作不画箭头，结果就挂在行右侧值（已是最新版本 / 检查中… /
+ *   下载中 42% / 发现新版本 / 安装更新），检查和下载期间整行禁用压淡；
+ *   「更新日志」进更新日志页，保留 `›`；
+ * - 下面「项目」卡两行：项目地址（跳浏览器，行尾保留 ›）与开源许可；
+ * - 两张卡左上角各带 iOS 分组小标题「更新」「项目」，沿用 [SettingsCard] 的 title。
+ *
+ * 「自动检测更新 / 更新渠道」两项偏好按苹果 HIG 在「设置」页，本页不再有设置项。
  */
 @Composable
 fun AboutScreen(
@@ -88,7 +88,6 @@ fun AboutScreen(
 ) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsState()
-    val scope = rememberCoroutineScope()
 
     val version = remember(context) {
         runCatching {
@@ -99,54 +98,88 @@ fun AboutScreen(
     // 版本号里的渠道后缀统一用英文（Alpha / Beta / RC），和 gradle 里的写法对齐。
     val versionLabel = remember(version) { displayVersion(version) }
 
-    // 手动检查更新的状态：检查中 / 已最新（胶囊文字）/ 当前渠道暂无发布 / 有更新（弹卡片）。
-    var checking by remember { mutableStateOf(false) }
-    // 上次检查确认没有新版：结果显示在「检查更新」胶囊上，不再弹 Toast ——
-    // 信息就落在刚才点的地方，比屏幕下方的飘条更容易对上。
-    var upToDate by remember { mutableStateOf(false) }
+    // 手动检查更新的状态：检查中 / 已最新 / 当前渠道暂无发布 / 有新版。
+    // 2026-12-29 提到 [UpdateCheckState]：关于页跳去更新日志会离开组合、回来重建，
+    // 放 remember 会把这几次结果连同「发现新版本」的入口一起冲掉；现在同一次运行内保留，
+    // 切渠道由 syncChannel 清空，App 重启清空（不落盘）。
+    val channel = settings.releaseChannel
+    LaunchedEffect(channel) { UpdateCheckState.syncChannel(channel) }
+    val checkResult = UpdateCheckState.resultFor(channel)
+    val checking = UpdateCheckState.isChecking(channel)
+    val upToDate = checkResult is UpdateCheckState.Result.UpToDate
     // 请求成功但该渠道一条发布都没有：不能当成「已是最新版本」，两者含义不同。
-    var noRelease by remember { mutableStateOf(false) }
+    val noRelease = checkResult is UpdateCheckState.Result.NoRelease
+    // 查到新版后留在行右侧的版本信息：更新卡片被关掉后点这一行还能再打开它，不用重新联网。
+    val foundRelease = (checkResult as? UpdateCheckState.Result.Found)?.release
     // 后台下载更新包的全局状态：卡片关了也继续下，这里随时显示进度 / 安装入口。
     val downloadState by UpdateDownloadManager.state.collectAsState()
-    // 动作行里那颗胶囊的文案就是当前状态，几种取值在下面这一处算清。
     val downloading = downloadState as? UpdateDownloadManager.State.Downloading
     val downloaded = downloadState is UpdateDownloadManager.State.Done
-    val updateStatus = updateStatusLabel(downloadState, checking, upToDate, noRelease)
-
-    // 换渠道后上一次的「已是最新 / 暂无版本」不再成立，恢复初始文案，等用户重新检查。
-    LaunchedEffect(settings.releaseChannel) {
-        upToDate = false
-        noRelease = false
-    }
 
     fun onCheckUpdate() {
-        if (checking) return
-        checking = true
-        upToDate = false
-        noRelease = false
-        // 手动检查优先：通知冷启动的自动检查别再查、别再弹（避免同一张更新卡片被替换、闪一下）。
-        UpdatePrompt.markManualChecked()
-        scope.launch {
-            val result = Updater.fetchLatestRelease(settings.releaseChannel)
-            checking = false
-            when (result) {
-                is Updater.FetchResult.Found ->
-                    if (Updater.isNewer(result.release.versionName, version)) {
-                        // 卡片由 MainActivity 里的唯一入口渲染（见 UpdatePrompt）。
-                        // 同时记下「这个版本用户已经手动看过了」：之后冷启动的自动检查
-                        // 再查到同一版本只静默核对，不再重复弹窗。
-                        UpdatePrompt.markSeenByManualCheck(context, result.release.versionName)
-                        UpdatePrompt.show(result.release, settings.downloadSource)
-                    } else {
-                        // 已经是最新：胶囊换成「已是最新版本」即可，不再弹 Toast。
-                        upToDate = true
-                    }
-                // 选了正式版但仓库还没发过正式版：这是通道为空，不是网络挂了。
-                Updater.FetchResult.NoRelease -> noRelease = true
-                Updater.FetchResult.Failed ->
-                    MessageCenter.post("检查失败，请检查网络")
+        UpdateCheckState.check(
+            context = context,
+            channel = channel,
+            currentVersion = version,
+            downloadSource = settings.downloadSource,
+        )
+    }
+
+    // 点「检查更新」这一行：已下载好就安装、下载中不响应、查到过新版就重新弹更新卡片，否则重新检查。
+    fun onCheckRowClick() {
+        when (downloadState) {
+            is UpdateDownloadManager.State.Done -> UpdateDownloadManager.install(context)
+            is UpdateDownloadManager.State.Downloading -> Unit
+            else -> {
+                if (foundRelease != null) {
+                    UpdatePrompt.show(foundRelease, settings.downloadSource)
+                } else {
+                    onCheckUpdate()
+                }
             }
         }
+    }
+
+    val found = foundRelease
+    val busy = checking || downloading != null
+    val rowValue = when {
+        downloaded -> "安装更新"
+        downloading != null -> "下载中 ${downloading.progress}%"
+        checking -> null // 状态改由行尾「转圈 + 检查中…」承担
+        found != null -> "发现新版本 ${displayVersion(found.versionName)}"
+        upToDate -> "已是最新版本"
+        noRelease -> "暂无可更新版本"
+        else -> null
+    }
+    // 已下载可安装、或查到新版可再打开卡片：值用强调色提示「这里能点」；其余保持中灰。
+    val rowValueColor = if (downloaded || found != null) Accent else null
+
+    // 行尾「转圈 + 检查中…」：字色与右侧值一致，检查中整行同时压淡（enabled = false）。
+    val valueStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = SettingsStyle.RowValueSize,
+        lineHeight = SettingsStyle.RowValueLineHeight,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = (-0.1).sp,
+    )
+    val checkingTrailing: (@Composable () -> Unit)? = if (checking) {
+        {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 1.5.dp,
+                    color = SettingsValue,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "检查中…",
+                    style = valueStyle,
+                    color = SettingsValue,
+                    maxLines = 1,
+                )
+            }
+        }
+    } else {
+        null
     }
 
     ScrollPage(
@@ -155,32 +188,55 @@ fun AboutScreen(
         contentPadding = PaddingValues(top = GROUP_GAP, bottom = 28.dp),
         spacing = SettingsStyle.CardGap,
     ) {
-        // 顶部只剩图标 / 名字 / 版本号：slogan 已删（2026-12-09 用户要求），
-        // 版本号从原来的「当前版本 X」那一行搬到这里，成为身份信息而不是一个设置项。
         HeroBlock(version = versionLabel)
 
-        // 版本动作从卡片里搬出来，排成一颗白底胶囊 + 右边一颗灰字按钮：
-        // 卡片从此只装设置项（开关 / 下拉 / 跳转），执行动作不再和它们挤在同一列。
-        UpdateActions(
-            status = updateStatus,
-            progress = downloading?.progress,
-            onCheck = {
-                when (downloadState) {
-                    is UpdateDownloadManager.State.Done -> UpdateDownloadManager.install(context)
-                    // 下载中就让它安静下完：胶囊上已经有百分比，点它不该再发一次检查。
-                    is UpdateDownloadManager.State.Downloading -> Unit
-                    else -> onCheckUpdate()
+        // 更新卡：检查更新（动作，右侧值即状态，行尾保留 › 提示可点）+ 更新日志（进二级页）。
+        SettingsCard(title = "更新", dividerStart = SettingsStyle.DividerStartNoIcon) {
+            Box {
+                SettingsRow(
+                    title = "检查更新",
+                    value = rowValue,
+                    valueColor = rowValueColor,
+                    tabularValue = downloading != null,
+                    enabled = !busy,
+                    trailing = checkingTrailing,
+                    onClick = { onCheckRowClick() },
+                )
+                // 下载中在行底补一条 2dp 细进度条，两端与行内文字对齐；
+                // 进度必须补间：下载只在整数百分比变化时上报一次，不补间就是每 1% 硬跳一格。
+                // （R1 判定：这条不接 MotionScale——它平滑的是数据而非装饰。）
+                val progress = downloading?.progress
+                if (progress != null) {
+                    val animated by animateFloatAsState(
+                        targetValue = progress / 100f,
+                        animationSpec = tween(durationMillis = 260),
+                        label = "updateProgress",
+                    )
+                    LinearProgressIndicator(
+                        progress = { animated },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(
+                                start = SettingsStyle.RowPaddingStart,
+                                end = SettingsStyle.RowPaddingEnd,
+                            )
+                            .height(2.dp), // fixed-size-ok: 进度条装饰细线，不含文字
+                        color = Accent,
+                        trackColor = Divider,
+                    )
                 }
-            },
-            onOpenChangelog = onOpenChangelog,
-        )
+            }
+            SettingsDivider()
+            SettingsRow(
+                title = "更新日志",
+                onClick = onOpenChangelog,
+            )
+        }
 
-        // 项目主页与开源许可合成一块：前者是「点出去看一眼」的外链，
-        // 后者进 App 内的许可页（见 [LicenseScreen]）。
-        SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
-            // 项目主页：点击直达 GitHub 仓库，看源码 / 下载 Release。
-            // 行尾只写仓库名（课表的英文名），不挂 owner：那一串账号名是给开发者看的，
-            // 对用户没有信息量，还把这行撑得很长。
+        // 项目主页与开源许可合成一块：前者跳浏览器、后者进 App 内的许可页（见 [LicenseScreen]），
+        // 两行都保留 › ——用户习惯设置行右侧有箭头提示可点。
+        SettingsCard(title = "项目", dividerStart = SettingsStyle.DividerStartNoIcon) {
             SettingsRow(
                 title = "项目地址",
                 value = Updater.REPO_NAME,
@@ -188,8 +244,8 @@ fun AboutScreen(
             )
             SettingsDivider()
             // 开源许可：点进 App 内的许可页，那里有 GPL-3.0 / Apache-2.0 / MIT 三份正文、
-            // 本版本的源码入口和第三方组件清单。不再跳 GitHub —— GPL 要求许可证正文
-            // 随程序交付，一个外链做不到（断网、仓库改名都会让用户读不到自己的权利）。
+            // 本版本的源码入口和第三方组件清单。不跳 GitHub —— GPL 要求许可证正文随程序
+            // 交付，一个外链做不到（断网、仓库改名都会让用户读不到自己的权利）。
             SettingsRow(
                 title = "开源许可",
                 value = "GPL-3.0",
@@ -197,15 +253,9 @@ fun AboutScreen(
             )
         }
 
-        // 页脚：最后一张卡下面一行收尾，页面不至于以一块白卡硬生生结束。
-        //
-        // 只写版权，不再重复「GPL-3.0」：上一张卡末行就是「开源许可 / GPL-3.0」，
-        // 相隔 60dp 再说一遍同一件事，等于让页脚自己变成冗余。许可要能查到，
-        // 那一行进许可页就够了；页脚只回答「这是谁的东西、哪一年」。
-        // 长相统一走 [PageFooterNote]（12sp 居中 + 12dp 上间距），别的页脚也用它。
+        // 页脚：只回答「这是谁的东西、哪一年」，长相统一走 [PageFooterNote]。
         PageFooterNote(text = "© 2026 Hi 课表")
     }
-
 }
 
 /** 顶部居中的图标 + 名字 + 版本号。 */
@@ -219,13 +269,15 @@ private fun HeroBlock(version: String) {
     ) {
         // 桌面图标的同一张前景图：透明底，系统裁形那套在这里用不上，
         // 所以自己给一层白色圆角底，再放大让 Hi 的字面尺寸和参考图一致。
-        // 72dp 图标底属 HIG Fixed 小形状；shadow 与 clip 必须共用同一 Shape。
-        val iconShape = AppRadius.fixed(20.dp)
+        // 80dp 图标底，圆角按连续曲率超椭圆取 26dp（约 32%），和设置卡的弧度接近，
+        // 比 iOS 桌面图标遮罩的 22% 更圆一些，在当前尺寸下观感更柔和。
+        // shadow 与 clip 必须共用同一 Shape。
+        val iconShape = AppRadius.continuous(26.dp)
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(80.dp)
                 .shadow(
-                    elevation = 8.dp,
+                    elevation = 10.dp,
                     shape = iconShape,
                     ambientColor = Outline.copy(alpha = 0.16f),
                     spotColor = Outline.copy(alpha = 0.20f),
@@ -254,120 +306,30 @@ private fun HeroBlock(version: String) {
             )
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
             text = "Hi 课表",
-            fontSize = 22.sp,
+            fontSize = AppType.Hero,
             lineHeight = 28.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.2).sp,
             color = TextPrimary,
         )
         Spacer(Modifier.height(4.dp))
-        // 只留版本号：原来那行 slogan 已按用户要求删掉，名字下面这行现在只回答
-        // 「这是哪个版本」，不再兼任宣传语。
+        // 只留版本号：名字下面这行只回答「这是哪个版本」，加「版本」二字更像 iOS 关于页，
+        // 不再用工程习惯的 `v` 前缀。
         Text(
-            text = "v$version",
-            fontSize = 12.sp,
+            text = "版本 $version",
+            fontSize = AppType.Footnote,
             color = TextSecondary,
         )
     }
 }
 
 /**
- * 版本动作行：「检查更新」一颗白底胶囊 + 右边一颗灰字「更新日志」。
- *
- * 为什么从卡片里搬出来：原来这一行既是信息（我是什么版本）又是动作（点它检查），
- * 右侧还要在五种状态文案之间切换，和下面三行「设置项」混在同一列，四种交互
- * （执行 / 跳转 / 开关 / 下拉）长得一模一样。现在动作留在卡外，卡片里只剩设置。
- *
- * 胶囊宽度按最宽的一串状态文案定死（`已是最新版本` / `下载中 100%` 那一档），
- * 换字时胶囊和右边的「更新日志」都不动——这和顶栏动作胶囊是同一条规矩，
- * 不按文案收放，就不会出现「文字和邻居一起横移」。
+ * 检查更新胶囊的文案：抽成纯函数供 debug 演练台复用同一口径。
+ * 正式关于页 2026-12-29 起改为卡片行、状态挂在行右侧值，这个函数只给演练台留档。
  */
-@Composable
-private fun UpdateActions(
-    status: String,
-    progress: Int?,
-    onCheck: () -> Unit,
-    onOpenChangelog: () -> Unit,
-) {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    // 用和按钮渲染完全相同的样式测量：字距一致，最宽那档才不会撑破预留宽度偏到一边。
-    val textStyle = SoftPillTextStyle
-    val pillWidth = remember(textStyle, density) {
-        val widest = UpdateStatusVariants.maxOf { text ->
-            measurer.measure(text = text, style = textStyle, maxLines = 1).size.width
-        }
-        with(density) { widest.toDp() } + SoftPillPaddingH * 2
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SettingsStyle.ScreenPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // 两颗按钮一行放不下时（2.0 字号下左侧胶囊按最宽状态文案定宽，「更新日志」会被挤出屏幕）
-        // 自动折成两行并居中，不再把「更新日志」裁成「更新日」。
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SoftPillButton(
-                text = status,
-                onClick = onCheck,
-                modifier = Modifier.width(pillWidth),
-            )
-            SoftPillButton(
-                text = "更新日志",
-                onClick = onOpenChangelog,
-                primary = false,
-            )
-        }
-        // 下载中在胶囊下面补一条细进度条：宽度跟胶囊走，读起来是这颗按钮自己的进度，
-        // 而不是横穿整页的一条线。
-        //
-        // 进度必须补间：M3 的 determinate 进度条是直接按传入值画的，没有任何动画，
-        // 而下载只在整数百分比变化时上报一次——不补间就是每 1% 硬跳一格。
-        // （R1 判定：这条不接 MotionScale——它平滑的是数据而非装饰，关动画会让进度条
-        // 一格一格跳，信息反而更难读。见 docs/R1_MOTION_PLAN.md §3.6。）
-        if (progress != null) {
-            val animated by animateFloatAsState(
-                targetValue = progress / 100f,
-                animationSpec = tween(durationMillis = 260),
-                label = "updateProgress",
-            )
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { animated },
-                modifier = Modifier
-                    .width(pillWidth)
-                    .height(2.dp), // fixed-size-ok: 进度条装饰细线，不含文字
-                trackColor = Divider,
-            )
-        }
-    }
-}
-
-/** 胶囊可能出现的那几串状态文案：取最宽的一串定宽，换字时按钮不横移。 */
-private val UpdateStatusVariants = listOf(
-    "检查更新",
-    "检查中…",
-    "已是最新版本",
-    "暂无可更新版本",
-    "下载中 100%",
-    "点击安装",
-)
-
-/**
- * 把 versionName 的渠道后缀整理成统一写法：
- * `1.0.0-alpha01` → `1.0.0 Alpha1`，`1.0.0-beta02` → `1.0.0 Beta2`，
- * 正式版（没有后缀）原样返回。全部保持英文，和 gradle 里的命名一致。
- */
-/** 关于页「检查更新」胶囊的文案：抽成纯函数供 debug 演练台复用同一口径。 */
 internal fun updateStatusLabel(
     downloadState: UpdateDownloadManager.State,
     checking: Boolean,
@@ -382,6 +344,11 @@ internal fun updateStatusLabel(
     else -> "检查更新"
 }
 
+/**
+ * 把 versionName 的渠道后缀整理成统一写法：
+ * `1.0.0-alpha01` → `1.0.0 Alpha1`，`1.0.0-beta02` → `1.0.0 Beta2`，
+ * 正式版（没有后缀）原样返回。全部保持英文，和 gradle 里的命名一致。
+ */
 internal fun displayVersion(raw: String): String {
     val dash = raw.indexOf('-')
     if (dash <= 0) return raw

@@ -62,17 +62,21 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hischedule.app.glass.applyLiquidPress
 import com.hischedule.app.glass.inspectDragGestures
 import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.LocalAppWindowWidth
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.theme.Accent
@@ -249,7 +253,7 @@ fun AnimatedPopupMenu(
     // 1.0 字号仍是 38dp。宽度按每条菜单自己的「文案 + 实际图标/勾选开销」取最宽值，
     // 不再统一多留勾选位；上限为屏幕宽度减两侧 8dp。
     val density = LocalDensity.current
-    val labelStyle = MaterialTheme.typography.bodyMedium
+    val labelStyle = popupMenuLabelStyle()
     val lineHeightDp = with(density) { labelStyle.lineHeight.toDp() }
     val effectiveRowHeight = maxOf(rowHeight, lineHeightDp + 12.dp)
     val measurer = rememberTextMeasurer()
@@ -552,6 +556,21 @@ private fun PopupMenuPanel(
 private val POPUP_MENU_ROW_HEIGHT = 38.dp
 
 /**
+ * 菜单项文字取 15sp Regular / 20sp 行高（全局字阶 [AppType.RowTitle] 字号档，
+ * 对应 iOS Subhead 15pt）：14sp 偏小、16sp 仍偏大，15sp 落在两者中间；
+ * lineHeight 按 iOS Subhead 的 20pt 给，不用 Body 的 22/21，避免 44dp 行里上下顶满。
+ * 宽度测量与渲染共用这一份，两处字号不会分叉。
+ */
+@Composable
+private fun popupMenuLabelStyle(): TextStyle =
+    MaterialTheme.typography.bodyLarge.copy(
+        fontSize = AppType.RowTitle,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = (-0.1).sp,
+    )
+
+/**
  * 菜单列表：按下与拖动都由这一层统一处理，高亮胶囊跟着手指在行间移动。
  * 不在每行放 clickable + 涟漪（会被锁在单行里拖不动、还会双反馈闪两下），
  * 只在容器收一次手势，每行按 activeIndex 画唯一的灰胶囊，抬起才执行命中行动作。
@@ -734,7 +753,7 @@ private fun PopupMenuRow(
         }
         Text(
             item.label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = popupMenuLabelStyle(),
             color = ink,
             maxLines = 1,
             softWrap = false,

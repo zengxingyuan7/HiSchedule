@@ -21,7 +21,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +53,6 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
-import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.design.TabularDigits
@@ -63,7 +61,6 @@ import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 身份行头像直径（本页比「我的」账号卡大一档；2026-12-28 先缩到 52dp 后回调到 60dp）。 */
@@ -76,8 +73,8 @@ private val AccountPageCardGap = 16.dp
  * 学生账号页（`ROUTE_ACCOUNT`）：从「我的」账号卡点进来的二级页（2026-12-28 v3 重排）。
  *
  * 结构：
- * - 顶栏沿用 [PageTopBar] 原样式：左玻璃返回圆钮 + 居中 17pt SemiBold「学生账号」+
- *   右上玻璃刷新圆钮（点击重新获取学籍，刷新中转圈，离线时置灰）；
+ * - 顶栏沿用 [PageTopBar] 原样式：左玻璃返回圆钮 + 17pt SemiBold「学生账号」，不加右上刷新钮
+ *   （进页与回到前台时自动静默补拉学籍，2026-12-29 用户要求去掉手动刷新入口）；
  * - 身份行直接坐在灰底上（不进卡片）：64dp 头像 + 20pt 姓名 + 14pt 学号（只显示数字）；
  * - 「学籍信息」分组：子页普通行，无图标、无箭头——左侧标签黑色 17pt、右侧值次级灰 17pt
  *   （学院 / 专业 / 年级 / 班级，拿不到的字段整行隐藏；一个都没有时只显示「状态」一行）；
@@ -101,12 +98,10 @@ fun StudentAccountScreen(
     val school = remember {
         JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
     }
-    val scope = rememberCoroutineScope()
     val glassSheet = LocalGlassSheetHost.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var state by remember { mutableStateOf(readAccountState(context, school)) }
-    var refreshing by remember { mutableStateOf(false) }
 
     fun reload() {
         state = readAccountState(context, school)
@@ -135,28 +130,14 @@ fun StudentAccountScreen(
         AccountStatus.Unknown -> state.online
     }
 
-    fun refreshProfile(force: Boolean) {
-        if (user.isBlank() || refreshing || !online) return
-        refreshing = true
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { JwProfileSync.refresh(context, school, user, force = force) }
-            }
-            refreshing = false
-            reload()
-        }
-    }
-
     // 在线时补拉学籍：没缓存 / 缓存过期 / 上次没拿到姓名，都静默拉一次（拉不到不影响页面）。
     LaunchedEffect(user, online) {
         if (user.isBlank() || !online) return@LaunchedEffect
         val cached = JwProfileStore.load(context, user)
         if (cached == null || cached.isStale() || cached.name.isBlank()) {
-            refreshing = true
             val fetched = withContext(Dispatchers.IO) {
                 runCatching { JwProfileSync.refresh(context, school, user, force = false) }.getOrNull()
             }
-            refreshing = false
             if (fetched != null) reload()
         }
     }
@@ -173,12 +154,6 @@ fun StudentAccountScreen(
             PageTopBar(
                 title = "学生账号",
                 onBack = onBack,
-                // 刷新入口只留顶栏右上圆钮：在线且拿到学号才可点；转圈复用顶栏自带的等待逻辑。
-                actionIcon = AppIcons.Refresh,
-                actionIconDescription = "重新获取学籍信息",
-                actionIconEnabled = online && user.isNotBlank() && !refreshing,
-                actionIconRotating = refreshing,
-                onActionIcon = { refreshProfile(force = true) },
             )
         },
         contentPadding = PaddingValues(

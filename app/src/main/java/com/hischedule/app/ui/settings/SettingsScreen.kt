@@ -119,14 +119,17 @@ private fun ChannelRow(
     onSelect: (UpdateChannel) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    // 弹窗开着（含收起动画）期间原行保持按压灰底，选择结束、收起完成才一起松开。
+    var pressed by remember { mutableStateOf(false) }
     val valueColor = SettingsValue
 
     Box {
         SettingsRow(
-            title = "更新渠道",
+            title = "版本类型",
             value = channelLabel(channel),
             valueColor = valueColor,
             showChevron = false,
+            pressed = pressed,
             trailing = {
                 Icon(
                     imageVector = AppIcons.Selector,
@@ -135,7 +138,10 @@ private fun ChannelRow(
                     modifier = Modifier.size(18.dp),
                 )
             },
-            onClick = { expanded = true },
+            onClick = {
+                pressed = true
+                expanded = true
+            },
         )
 
         if (expanded) {
@@ -152,10 +158,14 @@ private fun ChannelRow(
                         showCheck = true,
                     ) { if (UpdateChannel.PRE_RELEASE != channel) onSelect(UpdateChannel.PRE_RELEASE) },
                 ),
-                onDismiss = { expanded = false },
+                onDismiss = {
+                    expanded = false
+                    pressed = false
+                },
                 width = 160.dp,
                 rowHeight = 44.dp,
-                offsetY = SettingsStyle.RowHeight,
+                // 面板顶边从触发行的中线开始（上移半行），只盖住该行下半截。
+                offsetY = SettingsStyle.RowHeight / 2,
             )
         }
     }
@@ -174,14 +184,16 @@ private fun DownloadSourceRow(
     onSelect: (DownloadSource) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
     val valueColor = SettingsValue
 
     Box {
         SettingsRow(
-            title = "下载源",
+            title = "下载来源",
             value = downloadSourceLabel(source),
             valueColor = valueColor,
             showChevron = false,
+            pressed = pressed,
             trailing = {
                 Icon(
                     imageVector = AppIcons.Selector,
@@ -190,7 +202,10 @@ private fun DownloadSourceRow(
                     modifier = Modifier.size(18.dp),
                 )
             },
-            onClick = { expanded = true },
+            onClick = {
+                pressed = true
+                expanded = true
+            },
         )
 
         if (expanded) {
@@ -207,10 +222,14 @@ private fun DownloadSourceRow(
                         showCheck = true,
                     ) { if (DownloadSource.GITEE != source) onSelect(DownloadSource.GITEE) },
                 ),
-                onDismiss = { expanded = false },
+                onDismiss = {
+                    expanded = false
+                    pressed = false
+                },
                 width = 160.dp,
                 rowHeight = 44.dp,
-                offsetY = SettingsStyle.RowHeight,
+                // 面板顶边从触发行的中线开始（上移半行），只盖住该行下半截。
+                offsetY = SettingsStyle.RowHeight / 2,
             )
         }
     }

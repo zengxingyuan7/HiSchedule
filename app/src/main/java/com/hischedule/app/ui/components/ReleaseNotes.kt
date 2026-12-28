@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.ui.design.ShimmerText
 import com.hischedule.app.ui.theme.SurfaceLow
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -31,6 +33,10 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 各写一遍就会出现「一处排好了、另一处还在裸奔 `##`」这种不一致。
  *
  * 尺寸可调：【弹窗】比页面略大一档更好读，所以字号/行高做成参数而不是写死。
+ *
+ * [sweep] 非空时进入骨架模式：同样的分块、同样的间距、同样的字号/行高/圆点列，
+ * 只是把文字换成 [ShimmerText] 的扫光灰条——更新日志的骨架屏直接借这份排版，
+ * 不再另抄一套占位样式，就不会出现「占位比真字小一档 / 间距对不上」的错位。
  */
 @Composable
 fun ReleaseNotes(
@@ -38,6 +44,7 @@ fun ReleaseNotes(
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 13.sp,
     lineHeight: TextUnit = 21.sp,
+    sweep: Float? = null,
 ) {
     val blocks = remember(notes) { parseNoteBlocks(notes) }
     Column(modifier = modifier) {
@@ -45,25 +52,65 @@ fun ReleaseNotes(
             when (block) {
                 is NoteBlock.Heading -> {
                     if (index > 0) Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = block.text,
-                        fontSize = fontSize,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
-                    )
+                    if (sweep != null) {
+                        ShimmerText(
+                            sweep = sweep,
+                            text = block.text,
+                            style = TextStyle(fontSize = fontSize, fontWeight = FontWeight.SemiBold),
+                        )
+                    } else {
+                        Text(
+                            text = block.text,
+                            fontSize = fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                        )
+                    }
                 }
                 is NoteBlock.Bullet -> {
                     if (index > 0) Spacer(Modifier.height(6.dp))
                     Row {
                         // 圆点单独一列并固定宽度，换行的第二行才会和第一行文字对齐。
-                        Text(
-                            text = "•",
-                            fontSize = fontSize,
-                            lineHeight = lineHeight,
-                            color = TextSecondary,
-                            // 最小宽度：1.0 字号仍是 12dp，大字号下圆点按实际宽度撑开，不裁字。
-                            modifier = Modifier.widthIn(min = 12.dp),
+                        // 最小宽度：1.0 字号仍是 12dp，大字号下圆点按实际宽度撑开，不裁字。
+                        val dotModifier = Modifier.widthIn(min = 12.dp)
+                        if (sweep != null) {
+                            ShimmerText(
+                                sweep = sweep,
+                                text = "•",
+                                style = TextStyle(fontSize = fontSize, lineHeight = lineHeight),
+                                modifier = dotModifier,
+                            )
+                            ShimmerText(
+                                sweep = sweep,
+                                text = block.text,
+                                style = TextStyle(fontSize = fontSize, lineHeight = lineHeight),
+                            )
+                        } else {
+                            Text(
+                                text = "•",
+                                fontSize = fontSize,
+                                lineHeight = lineHeight,
+                                color = TextSecondary,
+                                modifier = dotModifier,
+                            )
+                            Text(
+                                text = inlineStyled(block.text, TextPrimary, SurfaceLow),
+                                fontSize = fontSize,
+                                lineHeight = lineHeight,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                }
+                is NoteBlock.Paragraph -> {
+                    if (index > 0) Spacer(Modifier.height(8.dp))
+                    if (sweep != null) {
+                        ShimmerText(
+                            sweep = sweep,
+                            text = block.text,
+                            style = TextStyle(fontSize = fontSize, lineHeight = lineHeight),
                         )
+                    } else {
                         Text(
                             text = inlineStyled(block.text, TextPrimary, SurfaceLow),
                             fontSize = fontSize,
@@ -71,15 +118,6 @@ fun ReleaseNotes(
                             color = TextSecondary,
                         )
                     }
-                }
-                is NoteBlock.Paragraph -> {
-                    if (index > 0) Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = inlineStyled(block.text, TextPrimary, SurfaceLow),
-                        fontSize = fontSize,
-                        lineHeight = lineHeight,
-                        color = TextSecondary,
-                    )
                 }
             }
         }

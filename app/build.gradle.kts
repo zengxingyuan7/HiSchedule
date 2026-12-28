@@ -40,10 +40,11 @@ android {
         minSdk = 31
         targetSdk = 37
         // versionCode 只增不减：新包必须能覆盖旧包，回退版本号会导致用户无法安装。
-        versionCode = 45
-        // 1.7.0 正式版：「我的」与账号页改为苹果设置风格、课表非本周开关回归、全局设置字号统一；
-        // 与 1.6.x 同签名，覆盖安装不丢数据。
-        versionName = "1.7.0"
+        versionCode = 46
+        // 1.7.1 正式版：关于页改分组卡片、设置项改名「版本类型」「下载来源」、
+        // 选择弹窗与按压反馈打磨、检查更新结果运行期保留、骨架屏按真实卡片占位；
+        // 与 1.7.0 同签名，覆盖安装不丢数据。
+        versionName = "1.7.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -1,13 +1,16 @@
 package com.hischedule.app.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DrawModifierNode
@@ -79,6 +82,31 @@ private class PressHighlightNode(
         val alpha = fade.value
         if (alpha > 0f) drawRect(color.copy(alpha = color.alpha * alpha))
         drawContent()
+    }
+}
+
+/**
+ * 受控常亮的按压底色：供「点开后原行要保持按下去的灰底」这类场景用。
+ *
+ * 和 [pressHighlight] 的区别：那个由手指交互驱动、松手 120ms 内必淡出；
+ * 这个由外部布尔值决定，`active` 为 true 时一直铺着色（选择弹窗开着期间不撤），
+ * 变 false 后再按同一时长淡出——收起动画播完才松开，行不会提前白回去。
+ * 同样只在绘制阶段读进度，动画不触发重组。
+ *
+ * `active` 由 false 变 true 时**立刻满色**（时长 0）：这一下是在手指松开、点击成立的
+ * 同一帧接管的，如果再从 0 淡入，会和松手淡出的那层交错成「闪一下」；只有收起时
+ * 才走 120ms 淡出。调用方仍需在 active 期间关掉行自己的 pressHighlight，避免两层叠加。
+ */
+@Composable
+fun Modifier.heldPressHighlight(active: Boolean, color: Color): Modifier {
+    val alpha = animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(durationMillis = if (active) 0 else PRESS_FADE_MS),
+        label = "heldPressHighlight",
+    )
+    return drawBehind {
+        val a = alpha.value
+        if (a > 0f) drawRect(color.copy(alpha = color.alpha * a))
     }
 }
 
