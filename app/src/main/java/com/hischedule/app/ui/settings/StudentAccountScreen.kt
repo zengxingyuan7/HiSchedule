@@ -5,11 +5,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,8 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -41,10 +45,8 @@ import com.hischedule.app.ui.AccountStatus
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.components.LocalGlassSheetHost
 import com.hischedule.app.ui.components.PageTopBar
-import com.hischedule.app.ui.components.PrimaryPillButton
 import com.hischedule.app.ui.components.ProfileAvatar
 import com.hischedule.app.ui.components.ScrollPage
-import com.hischedule.app.ui.components.TextActionButton
 import com.hischedule.app.ui.components.confirm
 import com.hischedule.app.ui.components.givenNameOf
 import com.hischedule.app.ui.components.pressHighlight
@@ -52,9 +54,10 @@ import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsRow
 import com.hischedule.app.ui.components.settings.SettingsStyle
+import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
-import com.hischedule.app.ui.theme.Accent
+import com.hischedule.app.ui.design.TabularDigits
 import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
@@ -63,17 +66,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 身份行头像直径（本页比「我的」账号卡大一档；2026-12-28 先缩到 52dp 后回调到 60dp）。 */
+private val AccountPageAvatarSize = 60.dp
+
+/** 学籍卡与退出卡之间的竖向间隔（2026-12-28 随参考图口径与全局 CardGap 一起收到 16dp）。 */
+private val AccountPageCardGap = 16.dp
+
 /**
- * 学生账号页（`ROUTE_ACCOUNT`）：从「我的」第一张卡（已登录态）点进来的社交平台式主页。
+ * 学生账号页（`ROUTE_ACCOUNT`）：从「我的」账号卡点进来的二级页（2026-12-28 v3 重排）。
  *
- * 结构：身份头（彩底字标头像 + 姓名；在线时不显示状态字与学号，离线才写「离线 · 需重新登录」；
- * 头像不再叠绿点 / 灰点）→ 学籍信息卡
- * （学院 / 专业 / 年级 / 班级 + 最后一行学号，拿不到的字段整行隐藏）→ 退出登录。
+ * 结构：
+ * - 顶栏沿用 [PageTopBar] 原样式：左玻璃返回圆钮 + 居中 17pt SemiBold「学生账号」+
+ *   右上玻璃刷新圆钮（点击重新获取学籍，刷新中转圈，离线时置灰）；
+ * - 身份行直接坐在灰底上（不进卡片）：64dp 头像 + 20pt 姓名 + 14pt 学号（只显示数字）；
+ * - 「学籍信息」分组：子页普通行，无图标、无箭头——左侧标签黑色 17pt、右侧值次级灰 17pt
+ *   （学院 / 专业 / 年级 / 班级，拿不到的字段整行隐藏；一个都没有时只显示「状态」一行）；
+ * - 底部独立「退出登录」卡（红字居中，走现有贴底确认面板）+ 卡下 13pt 说明。
  *
- * 离线时身份头下方多一段说明 + 「重新登录」主按钮；退出登录走贴底确认面板，
- * 确认后由 [onLogout] 清账号并回到「我的」。
- *
- * 不做：课表 / 课程 / 成绩统计（各自功能页里看）、清除登录缓存（统一走退出登录）。
+ * 本页不显示登录过期提示，也不设「重新登录」「重新获取学籍信息」按钮或学籍告警卡；
+ * 学号在身份行副行显示，学籍卡里不再重复。
  */
 @Composable
 fun StudentAccountScreen(
@@ -116,15 +127,13 @@ fun StudentAccountScreen(
     val account = state.account
     val user = account?.user.orEmpty()
     val profile = state.profile
-    // 以共享账号状态为准；只有核验中（Unknown）才用本机票据作为过渡显示。
+    val name = profile?.name?.takeIf { it.isNotBlank() }
+    val displayName = name ?: user.ifBlank { "未登录" }
     val online = account != null && when (accountStatus) {
         AccountStatus.Online -> true
         AccountStatus.Offline, AccountStatus.NotSignedIn -> false
         AccountStatus.Unknown -> state.online
     }
-    val name = profile?.name?.takeIf { it.isNotBlank() }
-    val displayName = name ?: user.ifBlank { "未登录" }
-    val missingProfile = profile == null || profile.name.isBlank()
 
     fun refreshProfile(force: Boolean) {
         if (user.isBlank() || refreshing || !online) return
@@ -164,75 +173,67 @@ fun StudentAccountScreen(
             PageTopBar(
                 title = "学生账号",
                 onBack = onBack,
+                // 刷新入口只留顶栏右上圆钮：在线且拿到学号才可点；转圈复用顶栏自带的等待逻辑。
+                actionIcon = AppIcons.Refresh,
+                actionIconDescription = "重新获取学籍信息",
+                actionIconEnabled = online && user.isNotBlank() && !refreshing,
+                actionIconRotating = refreshing,
+                onActionIcon = { refreshProfile(force = true) },
             )
         },
         contentPadding = PaddingValues(
-            top = AppSpacing.Xl,
+            top = 4.dp,
             bottom = AppSpacing.Xxl,
         ),
+        spacing = 0.dp,
     ) {
-        // ------------------------------------------------------------ 身份头
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        // ------------------------------------------------------------ 身份行（灰底直排）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = SettingsStyle.ScreenPadding + 4.dp,
+                    end = SettingsStyle.ScreenPadding + 4.dp,
+                    top = 6.dp,
+                    bottom = 16.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 彩底头像按名字稳定取色，与我的页账号区同一规格；不再叠在线绿点 / 离线灰点。
             ProfileAvatar(
                 givenName = givenNameOf(name),
-                size = 72.dp,
+                size = AccountPageAvatarSize,
             )
-            Spacer(Modifier.height(AppSpacing.Md))
-            Text(
-                text = displayName,
-                fontSize = AppType.Hero,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding),
-            )
-            // 在线时姓名下不再写「在线」两个字，也不显示学号（学号在下面「学籍信息」最后一行）；
-            // 离线 / 未登录仍保留状态文字。
-            val statusText: String? = when {
-                account == null -> "未登录"
-                online -> null
-                else -> "离线 · 需重新登录"
-            }
-            if (statusText != null) {
-                Spacer(Modifier.height(AppSpacing.Xs))
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = statusText,
-                    fontSize = AppType.BodySmall,
-                    color = TextSecondary,
+                    text = displayName,
+                    fontSize = SettingsStyle.IdentityNameSize,
+                    lineHeight = SettingsStyle.IdentityNameLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                // 学号只显示数字，不加「账号：」前缀。
+                if (user.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = user,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = SettingsStyle.IdentitySubtitleSize,
+                            lineHeight = SettingsStyle.IdentitySubtitleLineHeight,
+                            fontFeatureSettings = TabularDigits,
+                        ),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
-        // ------------------------------------------------------------ 离线提示
-        if (account != null && !online) {
-            Spacer(Modifier.height(AppSpacing.Lg))
-            Text(
-                text = "登录状态已过期，重新登录后可查看最新成绩与考试",
-                fontSize = AppType.BodySmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = SettingsStyle.ScreenPadding),
-            )
-            Spacer(Modifier.height(AppSpacing.Md))
-            PrimaryPillButton(
-                text = "重新登录",
-                onClick = onOpenLogin,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = SettingsStyle.ScreenPadding),
-            )
-        }
-
-        Spacer(Modifier.height(AppSpacing.Xl))
-
-        // ------------------------------------------------------------ 学籍信息
+        // ------------------------------------------------------------ 学籍信息（左文字 · 右信息）
         SettingsCard(
             title = "学籍信息",
             dividerStart = SettingsStyle.DividerStartNoIcon,
@@ -242,11 +243,12 @@ fun StudentAccountScreen(
                 SettingsRow(
                     title = label,
                     value = value,
-                    valueColor = TextPrimary,
                     valueMaxWidth = 240.dp,
+                    tabularValue = true,
                     showChevron = false,
                 )
             }
+            // 拿不到任何学籍字段时只保留一行状态，不做额外提示或告警。
             if (infoRows.isEmpty()) {
                 SettingsRow(
                     title = "状态",
@@ -254,37 +256,9 @@ fun StudentAccountScreen(
                     showChevron = false,
                 )
             }
-            // 学号固定放在学籍信息最后一行（身份头原位置已改为「在线 / 离线」状态）。
-            if (user.isNotBlank()) {
-                if (infoRows.isNotEmpty()) SettingsDivider()
-                SettingsRow(
-                    title = "学号",
-                    value = user,
-                    valueColor = TextPrimary,
-                    valueMaxWidth = 240.dp,
-                    showChevron = false,
-                )
-            }
-            if (missingProfile && online && account != null) {
-                SettingsDivider()
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    TextActionButton(
-                        text = if (refreshing) "获取中…" else "重新获取学籍信息",
-                        enabled = !refreshing,
-                        contentColor = Accent,
-                        emphasized = true,
-                        onClick = { refreshProfile(force = true) },
-                    )
-                }
-            }
         }
 
-        Spacer(Modifier.height(SettingsStyle.CardGap))
+        Spacer(Modifier.height(AccountPageCardGap))
 
         // ------------------------------------------------------------ 退出登录
         SettingsCard {
@@ -299,7 +273,7 @@ fun StudentAccountScreen(
                         glassSheet?.confirm(
                             title = "退出登录",
                             onConfirm = { onLogout() },
-                            note = "退出后本机不再保留学号和密码，下次需重新登录并完成企业微信验证。已导入的课表、成绩和考试不受影响。",
+                            note = "退出后本机不再保留学号和密码，下次需重新登录。",
                             confirmText = "退出登录",
                             destructive = true,
                         )
@@ -308,12 +282,23 @@ fun StudentAccountScreen(
             ) {
                 Text(
                     text = "退出登录",
-                    fontSize = AppType.Title,
+                    // 与「我的」页设置行标题同一档（2026-12-28 全局设置页标准）。
+                    fontSize = SettingsStyle.RowTitleSize,
+                    lineHeight = SettingsStyle.RowTitleLineHeight,
                     fontWeight = FontWeight.Medium,
                     color = DangerInk,
                 )
             }
         }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "退出后本机不再保留学号与密码，下次需重新登录。\n已导入的课表、成绩和考试不受影响。",
+            fontSize = AppType.BodySmall,
+            lineHeight = 18.sp,
+            color = TextSecondary,
+            modifier = Modifier.padding(horizontal = SettingsStyle.ScreenPadding + 4.dp),
+        )
     }
 }
 

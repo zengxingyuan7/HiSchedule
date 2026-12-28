@@ -41,6 +41,12 @@ data class AppColors(
      * 深色 #6E6E73 压卡片 #1C1C1E 仅 3.36:1；浅色未启用（沿用占位灰，不参与现有界面）。
      */
     val textTertiary: Color,
+    /**
+     * 设置行右侧的读数（值）：2026-12-28 按用户参考图校准，浅色 #7C7C80 压白卡约 4.1:1，
+     * 比标题的纯黑轻一档，但比原来的 #636366 更接近参考图里「已关闭 / ZTE-…」的中灰；
+     * 深色沿用 #98989D。右侧值统一用它，不跟随全局 textSecondary，避免改动其它副标题。
+     */
+    val settingsValue: Color,
     val divider: Color,
     /**
      * 设置卡片内部的分割线：只给 `SettingsDivider` 用，**不要拿它去替 [divider]**。
@@ -51,6 +57,15 @@ data class AppColors(
      * 厚度仍走 `SettingsDivider` 的 2 物理像素，这里只管颜色。
      */
     val cardDivider: Color,
+    /**
+     * 设置卡片内的行分隔线（只给 `SettingsDivider` 用）：对齐 iOS 分组列表分隔线的对比度
+     * （浅色白卡约 1.7:1、深色 #1C1C1E 卡约 1.6:1）。
+     *
+     * 旧值 #EBEBEB / #2E2E30 分别是 1.19:1 / 1.26:1，在真机上几乎看不见分组节奏；
+     * 2026-12-28 HIG 审查后从 [cardDivider] 拆出来单独调深，[cardDivider] 继续给进度轨道等
+     * 非「分隔」用途留原值，不被这条线连累。
+     */
+    val settingsSeparator: Color,
     /**
      * 深色卡片 0.5dp 细边：纯黑底上勾出卡片轮廓（白 14% 合成 #3C3C3E，压卡片 #1C1C1E 1.55:1）。
      * 浅色取 [Color.Transparent]——白卡靠底色与页面灰分离，不画边。
@@ -272,9 +287,13 @@ val LightAppColors = AppColors(
     textSecondary = Color(0xFF636366),
     // 浅色未启用：占位取 systemGray，仅深色启用三级文字。
     textTertiary = Color(0xFF8E8E93),
+    // 设置行右侧值：比标题浅一档（2026-12-28 用户要求右侧值更小更浅），取系统灰 #8E8E93。
+    settingsValue = Color(0xFF8E8E93),
     divider = Color(0xFFDCDCE0),
     // 卡片内的线：比 divider 淡 15 阶，在白卡上是提示而不是切口。
     cardDivider = Color(0xFFEBEBEB),
+    // 设置行分隔线：2026-12-28 用户反馈 #E2E2E4 仍偏深，再压浅一档到 #ECECEE，只留一点节奏。
+    settingsSeparator = Color(0xFFECECEE),
     // 浅色不画卡片细边：白卡靠底色与页面灰分离。
     cardHairline = Color.Transparent,
     timetableLine = Color(0xFFE1E7EE),
@@ -352,9 +371,12 @@ val DarkAppColors = AppColors(
     textSecondary = Color(0xFF98989D),
     // 只给大号辅助 / 占位 / 禁用：压 #1C1C1E 3.36:1，不用于 ≤15sp 正文。
     textTertiary = Color(0xFF6E6E73),
+    settingsValue = Color(0xFF98989D),
     divider = Color(0xFF38383A),
     // 深色卡 #1C1C1E 上比 divider 淡一档：仍然看得见分组，但不把卡片割成条形。
     cardDivider = Color(0xFF2E2E30),
+    // 设置行分隔线：2026-12-28 用户反馈 #353538 仍偏重，再压浅一档到 #2C2C2F，保留存在感但不抢视线。
+    settingsSeparator = Color(0xFF2C2C2F),
     // 0.5dp 细边：合成 #3C3C3E，压卡片 1.55:1（0.07 只有 1.22:1，等于看不见）。
     cardHairline = Color.White.copy(alpha = 0.14f),
     timetableLine = Color(0xFF353B44),
@@ -519,12 +541,18 @@ val TextSecondary: Color
 /** 三级文字：只给大号辅助 / 占位 / 禁用，不用于 ≤15sp 正文。 */
 val TextTertiary: Color
     @Composable get() = LocalAppColors.current.textTertiary
+/** 设置行右侧读数的中灰（浅 #7C7C80 / 深 #98989D）。 */
+val SettingsValue: Color
+    @Composable get() = LocalAppColors.current.settingsValue
 val Divider: Color
     @Composable get() = LocalAppColors.current.divider
 
 /** 设置卡片内部的分割线（只给 `SettingsDivider`）：比 [Divider] 淡，白卡上是提示不是切口。 */
 val CardDivider: Color
     @Composable get() = LocalAppColors.current.cardDivider
+/** 设置行分隔线（[SettingsDivider] 专用），对比度对齐 iOS 分组列表。 */
+val SettingsSeparator: Color
+    @Composable get() = LocalAppColors.current.settingsSeparator
 /** 深色卡片 0.5dp 细边；浅色为透明（不画边）。 */
 val CardHairline: Color
     @Composable get() = LocalAppColors.current.cardHairline

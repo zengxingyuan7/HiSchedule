@@ -64,9 +64,11 @@ object ChevronStyle {
      * 以前三处各取各的：设置行 `#B8BEC7`、表单行 `onSurfaceVariant@0.7`、添加课程的下拉
      * 箭头 `TextSecondary` —— 同一个「可以过去 / 可以展开」的符号在相邻两行里深浅都不一样。
      * 现在全部取这一档浅灰：箭头是提示，不是内容，别和右侧的值抢注意力。
+     * 2026-12-28 HIG 审查：原先再叠 0.75 alpha 后白卡上只有约 1.4:1，真机上几乎看不见；
+     * 直接用 outline 原值（浅色 #C7C7CC / 深色 #636366），对齐 iOS 披露指示符的存在感。
      */
     val Tint: Color
-        @Composable get() = LocalAppColors.current.outline.copy(alpha = 0.75f)
+        @Composable get() = LocalAppColors.current.outline
 }
 
 /** 尖括号朝向。左右会自动跟随 RTL 镜像。 */

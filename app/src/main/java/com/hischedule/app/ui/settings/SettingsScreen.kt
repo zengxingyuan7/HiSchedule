@@ -27,7 +27,7 @@ import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.components.settings.SettingsSwitchRow
 import com.hischedule.app.ui.design.AppHaptics
 import com.hischedule.app.ui.design.AppIcons
-import com.hischedule.app.ui.theme.TextSecondary
+import com.hischedule.app.ui.theme.SettingsValue
 
 /**
  * 「设置」二级页：按苹果 HIG《Settings》把不常改的通用偏好集中到一处。
@@ -119,7 +119,7 @@ private fun ChannelRow(
     onSelect: (UpdateChannel) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val valueColor = TextSecondary
+    val valueColor = SettingsValue
 
     Box {
         SettingsRow(
@@ -174,7 +174,7 @@ private fun DownloadSourceRow(
     onSelect: (DownloadSource) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val valueColor = TextSecondary
+    val valueColor = SettingsValue
 
     Box {
         SettingsRow(

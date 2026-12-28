@@ -2,6 +2,7 @@ package com.hischedule.app.ui.components.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,17 +21,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.components.AppSwitch
 import com.hischedule.app.ui.components.Chevron
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.ChevronDirection
 import com.hischedule.app.ui.components.FeatureBadge
 import com.hischedule.app.ui.components.pressHighlight
+import com.hischedule.app.ui.design.AppHaptics
+import com.hischedule.app.ui.design.TabularDigits
 import com.hischedule.app.ui.theme.RowPressed
+import com.hischedule.app.ui.theme.SettingsValue
 import com.hischedule.app.ui.theme.TextSecondary
 
 /** 行尾箭头的颜色：比正文灰再浅一档，存在感刚好够指路。 */
@@ -43,11 +53,13 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 版式尺寸全部来自 [SettingsStyle]，所以所有设置页的行天然对齐；
  * 行与行之间的线由调用方插 [SettingsDivider]（卡片知道该缩进多少）。
  *
- * **标题优先单行完整**：大字体下标题不换行、不被挤成两行，宽度不够时右侧灰值先让位省略
+ * **标题优先单行完整**：大字体下标题不换行、不被挤成两行，宽度不够时右侧灰值先让位
  * （2026-12-21 用户要求：「我的页在大字体的时候不要让前面的文字被撑到2行，需要优先显示完整」）。
+ * 右侧值先折到两行（右对齐），两行仍放不下才省略（2026-12-28 HIG 审查）。
  *
  * @param icon 传 null 表示这一组没有图标（关于页那种纯文字列表）。传了就是一枚裸描边图标
  *   （与标题同色），不套任何底框——框会先把一列图标读成装饰，描边本身已经够指路了。
+ * @param iconTint 单独给图标上色（「我的」页逐行一色）；不传跟随行内文字色。
  * @param titlePrefix 标题前的一段**次级色同字号**文字（考试页的日期 `12-10`）。
  *   它和标题同一行、同一字号，只有深浅不同，读起来是「什么时候 → 是什么」；
  *   因为前缀长度固定（MM-dd 都是 5 个字符），一列下来天然对齐，不需要定宽列。
@@ -55,6 +67,8 @@ import com.hischedule.app.ui.theme.TextSecondary
  * @param subtitle 第二行灰色说明，有它就自动变成两行高度。
  * @param badge 标题后的「测试功能」小胶囊。
  * @param tags 标题后的一组小灰标签（如「本科生」「校园网」），排在 badge 之后。
+ * @param value 行尾灰值。成列读数传 [tabularValue] = true，让冒号、短横上下对齐。
+ * @param tabularValue 值是否用等宽数字（[TabularDigits]）。
  * @param trailing 行尾自定部件（开关、渠道胶囊…），与 [showChevron] 互斥使用更清爽。
  * @param onClick 传 null 的行不可点、没有按压反馈，也不显示箭头。
  */
@@ -63,11 +77,13 @@ fun SettingsRow(
     title: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    iconTint: Color? = null,
     titlePrefix: String? = null,
     subtitle: String? = null,
     value: String? = null,
     valueColor: Color? = null,
     valueMaxWidth: Dp = 170.dp,
+    tabularValue: Boolean = false,
     badge: String? = null,
     tags: List<String> = emptyList(),
     showChevron: Boolean = true,
@@ -77,6 +93,20 @@ fun SettingsRow(
     // 按下状态驱动一层底色：用 draw 阶段的 Indication 而不是 collectIsPressedAsState，
     // 按压不经过重组，长按多久都稳稳地灰、松手立刻还原。实现统一在 [pressHighlight]。
     val twoLine = subtitle != null
+    // 标题 17sp Medium；右侧值比标题小一档（16sp Regular）并压浅一档（[SettingsValue]），
+    // 层级由「字号 + 字重 + 颜色」三层拉开（2026-12-28 以「我的」页为全局设置页标准，数值收进 SettingsStyle）。
+    val rowTextStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = SettingsStyle.RowTitleSize,
+        lineHeight = SettingsStyle.RowTitleLineHeight,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = (-0.2).sp,
+    )
+    val valueTextStyle = rowTextStyle.copy(
+        fontSize = SettingsStyle.RowValueSize,
+        lineHeight = SettingsStyle.RowValueLineHeight,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = (-0.1).sp,
+    )
 
     // 行内布局：标题优先拿宽度、右侧值吃剩余空间（2026-12-21 用户要求：大字体下
     // 「我的」页标题不要被挤成两行，优先完整显示）。Compose 的 Row 会先量非 weight 的
@@ -117,16 +147,20 @@ fun SettingsRow(
             ),
         content = {
             // 固定 6 个槽位（空槽也包一层空 Box），测量时按下标取，不会因可选部件错位。
-            // 0：行首图标
+            // 0：行首图标（28dp 透明占位槽，图标 22dp 居中；不画底框）
             Box {
                 if (icon != null) {
-                    // 裸描边图标：不套圆角底块，图标和标题同一个颜色（都取行内的 LocalContentColor）。
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = LocalContentColor.current,
-                        modifier = Modifier.size(SettingsStyle.IconSize),
-                    )
+                    Box(
+                        modifier = Modifier.size(SettingsStyle.IconSlot),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = iconTint ?: LocalContentColor.current,
+                            modifier = Modifier.size(SettingsStyle.IconSize),
+                        )
+                    }
                 }
             }
             // 1：标题行（前缀 + 标题 + 徽章/标签）
@@ -145,7 +179,7 @@ fun SettingsRow(
                     }
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = rowTextStyle,
                         // 标题只占一行、不换行：宽度不够时由右侧值让位，而不是把标题撑成两行。
                         maxLines = 1,
                         softWrap = false,
@@ -179,9 +213,19 @@ fun SettingsRow(
                 if (value != null) {
                     Text(
                         text = value,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = valueColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        style = (if (tabularValue) {
+                            valueTextStyle.copy(fontFeatureSettings = TabularDigits)
+                        } else {
+                            valueTextStyle
+                        }).copy(
+                            // 折行时按短语均衡断行，避免「2026年8月31 / 日」这种末字掉队。
+                            lineBreak = LineBreak.Heading,
+                        ),
+                        color = valueColor ?: SettingsValue,
+                        // 2026-12-28 HIG 审查：单行省略在大字号下把「2026-2027 第1学期」「2026年8月31日」
+                        // 都截成半截。值允许折到两行（右对齐），读得全；正常字号下仍是一行。
+                        maxLines = 2,
+                        textAlign = TextAlign.End,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -209,8 +253,11 @@ fun SettingsRow(
         val chevronPlaceable = measurables[5].measure(Constraints())
 
         val iconGapPx = if (icon != null) SettingsStyle.IconGap.roundToPx() else 0
+        // 2026-12-28 HIG 审查：标题与值之间的 8dp / 值与箭头之间 6dp 偏松，右侧值被挤到
+        // 「2026-2027 第1…」截断。折角图形本身只占 30dp 槽里的中间 20dp（两侧各 5dp 空），
+        // 收紧到 4dp / 2dp 后右侧读数才拿到完整空间，视觉上反而更贴 iOS 的紧凑排布。
         val titleValueGapPx = if (value != null) 8.dp.roundToPx() else 0
-        val valueGapPx = if (value != null) 6.dp.roundToPx() else 0
+        val valueGapPx = if (value != null) 0.dp.roundToPx() else 0
         val trailingGapPx = if (trailing != null) 4.dp.roundToPx() else 0
         val fixedWidth = iconPlaceable.width + iconGapPx + titleValueGapPx +
             valueGapPx + trailingPlaceable.width + trailingGapPx + chevronPlaceable.width
@@ -230,7 +277,7 @@ fun SettingsRow(
         val titlePlaceable = measurables[1].measure(
             Constraints(maxWidth = (flexibleWidth - valueMinPx).coerceAtLeast(0)),
         )
-        // 值只吃标题剩下的宽度，并且不超过 valueMaxWidth；不够就自己省略。
+        // 值只吃标题剩下的宽度，并且不超过 valueMaxWidth；不够就折行（最多两行）再省略。
         val valueMaxPx = minOf(
             (flexibleWidth - titlePlaceable.width).coerceAtLeast(0),
             valueMaxWidthPx,
@@ -276,7 +323,8 @@ fun SettingsRow(
 }
 
 /**
- * 开关行：右侧一枚 [AppSwitch]，行本身不挂点击——点文字不该误触开关。
+ * 开关行：整行是一个 [Role.Switch] 语义节点 + 热区（读屏念「标题，开关，开 / 关」，
+ * 点文字也能切换，与 iOS 设置一致），右侧 [AppSwitch] 只负责外观与动画、不再单独可点。
  */
 @Composable
 fun SettingsSwitchRow(
@@ -285,18 +333,43 @@ fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    iconTint: Color? = null,
     subtitle: String? = null,
     badge: String? = null,
 ) {
-    SettingsRow(
-        title = title,
-        modifier = modifier,
-        icon = icon,
-        subtitle = subtitle,
-        badge = badge,
-        showChevron = false,
-        trailing = { AppSwitch(checked = checked, onCheckedChange = onCheckedChange) },
-    )
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                interactionSource = null,
+                indication = pressHighlight(RowPressed),
+                onValueChange = { next ->
+                    // 先落状态再震：关掉「触感反馈」本身时回调已把 AppHaptics 关掉，这一记静默；
+                    // 打开时能收到确认的一记轻震（与 AppSwitch 原来的顺序一致）。
+                    onCheckedChange(next)
+                    AppHaptics.impact(haptic)
+                },
+            ),
+    ) {
+        SettingsRow(
+            title = title,
+            icon = icon,
+            iconTint = iconTint,
+            subtitle = subtitle,
+            badge = badge,
+            showChevron = false,
+            trailing = {
+                AppSwitch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    interactive = false,
+                )
+            },
+        )
+    }
 }
 
 /** 跳转行：右侧灰字是可选的当前值，行尾是箭头，整行可点。 */
@@ -306,6 +379,7 @@ fun SettingsNavRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    iconTint: Color? = null,
     value: String? = null,
     valueColor: Color? = null,
     valueMaxWidth: Dp = 170.dp,
@@ -315,6 +389,7 @@ fun SettingsNavRow(
         title = title,
         modifier = modifier,
         icon = icon,
+        iconTint = iconTint,
         value = value,
         valueColor = valueColor,
         badge = badge,

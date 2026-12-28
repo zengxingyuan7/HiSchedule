@@ -1,6 +1,5 @@
 package com.hischedule.app.ui.components.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,16 +21,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.components.ChevronStyle
 import com.hischedule.app.ui.components.pressHighlight
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppRadius
+import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.AppSurface
-import com.hischedule.app.ui.theme.CardDivider
-import com.hischedule.app.ui.theme.CardHairline
 import com.hischedule.app.ui.theme.RowPressed
+import com.hischedule.app.ui.theme.SettingsSeparator
 import com.hischedule.app.ui.theme.TextSecondary
 
 /**
@@ -43,14 +41,17 @@ import com.hischedule.app.ui.theme.TextSecondary
  * 新页面直接用 [SettingsCard] + [SettingsRow] 就自动是同一套版式。
  */
 object SettingsStyle {
-    /** 卡片左右留白：卡片不贴屏幕边，露出页面浅灰底，一块一块分开。 */
+    /** 卡片左右留白：参考图卡片距屏边约 17dp，16dp 基本对齐。 */
     val ScreenPadding = 16.dp
 
-    /** 卡片圆角：全 App 一级卡片统一取 [AppRadius.Card]，单一真值。 */
-    val CardCorner = AppRadius.Card
+    /** 卡片圆角：保持苹果式 26dp 连续曲率圆角，不按参考图改小（2026-12-28 用户明确保留）。 */
+    val CardCorner = 26.dp
 
-    /** 卡片之间的竖向间距。 */
-    val CardGap = 12.dp
+    /**
+     * 卡片之间的竖向间距。参考图实测约 16dp（卡 2 高约 259dp / 5 行，行距 16dp），
+     * 2026-12-28 从 34 → 24 → 16dp 收到参考图口径：卡与卡分开但不散。
+     */
+    val CardGap = 16.dp
 
     /**
      * 页面顶栏到第一张卡的距离。
@@ -71,29 +72,47 @@ object SettingsStyle {
     val CardPaddingV = 0.dp
 
     /**
-     * 单行（无副标题）的行高。
-     *
-     * 54dp → 58dp（2026-12-18）：同样四行卡，WorkBuddy 比我们高约 8%，行与行之间呼吸更足；
-     * 54dp 配 bodyLarge 16sp 读起来是「挤在一起的一列」，不是「一列可以点的项」。
+     * 单行（无副标题）的行高。参考图卡 2 共 5 行、卡高约 259dp → 单行 51.8dp，
+     * 维持 52dp 不变（2026-12-28 按 iOS 26 设置页实测从 58dp 收到 52dp，标题与右侧值统一 18sp）。
      */
-    val RowHeight = 58.dp
+    val RowHeight = 52.dp
+
+    // 设置页字号标准（2026-12-28 以「我的」页为全局设置页标准定稿，所有设置类页面从这里取）：
+    // 行标题 17sp Medium / 22sp 行高（2026-12-28 用户要求左侧黑字回到苹果 Body 17pt），
+    // 右侧值 16sp Regular / 21sp 行高 + 专用中灰 [SettingsValue]。
+    // 颜色与层级仍走设置页口径，不要再在各页单独写数字。
+    val RowTitleSize = 17.sp
+    val RowTitleLineHeight = 22.sp
+    val RowValueSize = 16.sp
+    val RowValueLineHeight = 21.sp
+
+    /** 身份区（账号卡 / 学生账号页）：姓名 20sp SemiBold、副行 14sp。 */
+    val IdentityNameSize = 20.sp
+    val IdentityNameLineHeight = 25.sp
+    val IdentitySubtitleSize = 14.sp
+    val IdentitySubtitleLineHeight = 19.sp
+
+    /** 根页大标题：34sp Bold / 41sp 行高左对齐（HIG Large Title 34pt，2026-12-28 从参考图的 38sp 收敛）。 */
+    val LargeTitleSize = 34.sp
+    val LargeTitleLineHeight = 41.sp
 
     val RowPaddingStart = 18.dp
-    val RowPaddingEnd = 18.dp
+    // 参考图右侧箭头更靠边，同时给 18sp 的长右值（如「2026-2027 第1学期」）腾出单行宽度；
+    // 收到 10dp 后标题与右值之间还能留下约 8–10dp 空隙，不贴在一起。
+    val RowPaddingEnd = 10.dp
 
     /**
-     * 行首图标尺寸。
-     *
-     * 21dp → 20dp（2026-12-18）：与 16sp 标题的比例更接近 WorkBuddy 实测（约 20dp 图标 / 17pt 字）。
+     * 行首图标的占位槽：28dp（图标 22dp 居中放在槽里）。
+     * 「我的」页图标不画底框，但槽位保留，文字左缘因此固定在第 56dp、分隔线左缩进不挪。
      */
-    val IconSize = 20.dp
+    val IconSlot = 28.dp
+
+    /** 行首图标尺寸：22dp 无底框线性图标（中性灰，不上色）。 */
+    val IconSize = 22.dp
 
     /**
-     * 图标到标题的空隙。
-     *
-     * 图标是一整格方框，图形本身四周还留了 2dp 内边距，所以这里写 8dp 时
-     * 肉眼看到的空隙接近 12dp，图标和标题读作一组的两个部分、但又不会挤在一起。
-     * （6dp 的旧值视觉约 10dp，配 20dp 图标偏紧。）
+     * 图标槽到标题的空隙：28dp 槽 + 8dp = 文字左缘 18 + 28 + 8 = 54dp。
+     * 参考图文字左缘约 57dp；为 18sp 长右值多让 2dp，视觉几乎无差。
      */
     val IconGap = 8.dp
 
@@ -101,12 +120,13 @@ object SettingsStyle {
      * 行尾箭头。图标是一整块方框，里面的折角本身只占中间一竖条——
      * 24dp 的框里折角只有 11dp 高，比正文的 14dp 明显小一截。
      * 尺寸直接取全 App 的 [ChevronStyle.Size]（30dp），折角才和标题文字等高；
-     * 以后要整体调箭头，只改那一处。
+     * 原按 [ChevronStyle.Size]（30dp）占位，2026-12-28 参考图里折角更小巧、更靠右，
+     * 收到 24dp（内层 20dp 图形不变），给 18sp 右值留出完整单行和标题间距。
      */
-    val ChevronSize = ChevronStyle.Size
+    val ChevronSize = 24.dp
 
-    /** 分割线左端与标题文字对齐（让开图标），右端留出行尾留白——两端都不碰卡片边。 */
-    val DividerStart = RowPaddingStart + IconSize + IconGap
+    /** 分割线左端与标题文字对齐（让开图标槽 + 间隙），右端留出行尾留白——两端都不碰卡片边。 */
+    val DividerStart = RowPaddingStart + IconSlot + IconGap
 
     /** 没有图标的分组（如关于页），分割线从文字左缘起笔。 */
     val DividerStartNoIcon = RowPaddingStart
@@ -163,7 +183,7 @@ fun SettingsCard(
                         .padding(
                             // 卡片外留白 16dp 之后再加 4dp，标题比卡片边略缩进一点。
                             start = SettingsStyle.ScreenPadding + 4.dp,
-                            bottom = 8.dp,
+                            bottom = 6.dp,
                         )
                         .then(
                             if (titleAction != null) {
@@ -180,7 +200,9 @@ fun SettingsCard(
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.labelLarge,
+                        // iOS 分组标题：13pt 次级灰，比卡片边内缩 4dp。
+                        fontSize = AppType.BodySmall,
+                        lineHeight = 18.sp,
                         color = TextSecondary,
                     )
                     if (titleAction != null) {
@@ -199,12 +221,10 @@ fun SettingsCard(
         CompositionLocalProvider(
             LocalSettingsDividerInsets provides SettingsDividerInsets(dividerStart, dividerEnd),
         ) {
-            // 深色卡片细边：纯黑底上勾出卡片轮廓（浅色 CardHairline 为透明，不画边）。
-            val hairline = CardHairline
+            // 卡片只留纯色块面：浅色靠页面灰底衬出白卡，深色 #1C1C1E 压纯黑底，按 iOS 26 不再画细边。
             Surface(
-                shape = AppRadius.card(),
+                shape = AppRadius.continuous(SettingsStyle.CardCorner),
                 color = AppSurface,
-                border = if (hairline != Color.Transparent) BorderStroke(0.5.dp, hairline) else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SettingsStyle.ScreenPadding),
@@ -219,17 +239,13 @@ fun SettingsCard(
 }
 
 /**
- * 组内分割线：`CardDivider` 色（比全局 `Divider` 淡一档——白卡上这条线是提示不是切口），
+ * 组内分割线：`SettingsSeparator` 色（2026-12-28 用户两次反馈偏深，先 #E2E2E4 再压到 #ECECEE / 深色 #2C2C2F），
  * 两端都不到卡片边缘。位置由所在卡片的 [LocalSettingsDividerInsets] 决定。
  *
  * 线宽按「2 个物理像素」算而不是写死 1dp：这台机器密度 3.x，1dp 会被画成 3 个像素，
  * 看起来是一条实线，把卡片割成一块一块；1 个物理像素又太细几乎看不见，1.5 仍偏细，
  * 所以取 2 物理像素（2026-12-17 用户反馈「太细，加粗一点点 → 再加粗一点」）。
  * 除以 density 之后不管什么屏幕都保持细线观感。
- *
- * **粗细是对的，颜色曾经是错的**：2026-12-18 与 WorkBuddy 截图逐像素对比，
- * 对方同样是 2 物理像素但色值约 `#EBEBEB`，我们沿用 `#DCDCE0` 深了 15 阶，
- * 于是「线在、但读成了刀口」。现在颜色走 [CardDivider]，厚度别动。
  */
 @Composable
 fun SettingsDivider(
@@ -239,7 +255,7 @@ fun SettingsDivider(
     val line = with(LocalDensity.current) { (2f / density).dp }
     HorizontalDivider(
         thickness = line,
-        color = CardDivider,
+        color = SettingsSeparator,
         modifier = Modifier.padding(start = start, end = end),
     )
 }

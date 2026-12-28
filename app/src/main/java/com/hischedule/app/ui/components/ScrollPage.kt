@@ -81,7 +81,7 @@ fun ScrollPage(
 
     // 效果带就在顶栏区域内：从屏幕顶端到顶栏按钮下沿为止（不往正文区拖尾）。
     // 顶栏按钮（返回圆钮 / 右侧动作胶囊）在标题行里垂直居中，下沿 = (行高 + 按钮高) / 2；
-    // 悬浮顶栏槽（topBarHeight = 0.dp，如「我的」的「更多」圆钮）固定 64dp 高，同样按此推导。
+    // 悬浮顶栏槽（topBarHeight = 0.dp）固定 64dp 高，同样按此推导。
     // 带内前 [ScrollEdgeHoldFraction] 保持满半径 / 峰值，之后半径和底色淡出同步收到 0。
     val topButtonRowHeight = when {
         topBar == null -> 0.dp
@@ -182,5 +182,5 @@ fun ScrollPage(
  */
 private const val ScrollEdgeHoldFraction = 0.32f
 
-/** 无标题栏、只有悬浮圆钮的顶栏槽高度（如「我的」右上角「更多」圆钮，与课表页「+」同源）。 */
+/** 无标题栏、只有悬浮圆钮的顶栏槽高度。 */
 private val FloatingTopBarRow = 64.dp

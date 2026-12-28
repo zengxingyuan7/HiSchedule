@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.AppType
 import com.hischedule.app.ui.theme.AvatarTone
@@ -21,8 +22,8 @@ import com.hischedule.app.ui.theme.SurfaceContainer
 import com.hischedule.app.ui.theme.TextSecondary
 import com.hischedule.app.ui.theme.avatarTone
 
-/** 头像大字/小字的分界：≥64dp 当作资料页大头像，显示名全字；以下只显示名首字。 */
-private val AvatarLargeThreshold = 64.dp
+/** 头像大字/小字的分界：≥48dp 当作身份头像（我的页账号卡 56dp / 账号页 60dp / 资料页 72dp），显示名全字；以下只显示名首字。 */
+private val AvatarLargeThreshold = 48.dp
 
 /** 常见复姓：取「名」时剥掉两个字的姓，避免「欧阳娜娜」被切成「阳娜娜」。 */
 private val CompoundSurnames = setOf(
@@ -102,8 +103,18 @@ fun ProfileAvatar(
             Text(
                 text = label,
                 fontSize = when {
-                    label.length >= 2 -> AppType.Hero
-                    large -> AppType.Display
+                    // 身份头像按圆径分档：72dp 资料头像用 Display/Hero(36/22sp)；
+                    // 56–60dp 账号头像双字 19sp、单字 22sp；更小的行内头像退回单字 Title(17sp)。
+                    label.length >= 2 -> when {
+                        size >= 72.dp -> AppType.Hero
+                        size >= 56.dp -> 19.sp
+                        else -> 16.sp
+                    }
+                    large -> when {
+                        size >= 72.dp -> AppType.Display
+                        size >= 56.dp -> AppType.Hero
+                        else -> 20.sp
+                    }
                     else -> AppType.Title
                 },
                 fontWeight = FontWeight.SemiBold,

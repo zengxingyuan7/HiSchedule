@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hischedule.app.ui.design.AppIcons
 import com.hischedule.app.ui.design.MotionScale
 import com.hischedule.app.ui.design.scaledByFontScale
@@ -46,10 +49,10 @@ import com.hischedule.app.ui.theme.InteractionInk
 import com.hischedule.app.ui.theme.TextPrimary
 
 /**
- * 全屏二级页的顶栏：左返回、居中标题、右侧文字动作（如「保存」「管理」）。
+ * 全屏二级页的顶栏：左返回、紧跟其后的左对齐标题、右侧文字动作（如「保存」「管理」）。
  *
- * 标题用独立的 Box 居中，不靠 weight 挤出来——右侧动作宽度随文字变化，
- * 用 weight 会让标题偏左；也不能给动作固定宽度，「保存」两个字放不下会竖排折行。
+ * 2026-12-28 用户要求标题由居中改为左对齐：Row 顺序排「返回键 → 间距 → 标题(weight 1) → 动作」，
+ * 动作宽度不再靠写死的 72dp 内边距去猜，长标题也不会压到右侧按钮上。
  *
  * 返回键与右侧动作共用同一套液态玻璃材质：左边是 [RoundBackButton] 圆钮，
  * 右边「保存 / 管理 / 完成」是 [LiquidActionButton] 胶囊，配方逐项相同，
@@ -90,12 +93,14 @@ fun PageTopBar(
     actionTextVariants: List<String> = emptyList(),
 ) {
     Box(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 // 顶栏行高随系统字号放大：2.0 字号下标题行高翻倍，定高 56dp 会把标题裁掉。
                 // ScrollPage 的默认 topBarHeight 用同一个基准派生，内容静止位置同步下移。
-                .height(PageTopBarBaseHeight.scaledByFontScale()),
+                .height(PageTopBarBaseHeight.scaledByFontScale())
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             // 返回键：白色圆玻璃 + 黑色左箭头。符号和 [RoundBackButton] 同取
             // AppIcons.ArrowLeft，导入页那种自定义顶栏也走同一颗，三处不会再长得不一样。
@@ -115,9 +120,7 @@ fun PageTopBar(
                 onClick = onBack,
                 contentColor = InteractionInk,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 16.dp)
-                    // 圆钮 ↔「取消」胶囊之间补间宽度。刚度用 Medium 而不是
+                    // 返回圆钮 ↔「取消」胶囊之间补间宽度。刚度用 Medium 而不是
                     // animateGlassSize 默认的 MediumLow：后者要滑一秒才停，
                     // 换字时看着像按钮在慢慢挪（2026-12-09 用户反馈「切换会有移动」）。
                     .animateGlassSize(
@@ -162,27 +165,31 @@ fun PageTopBar(
                     }
                 },
             )
+            // 2026-12-28 用户要求顶栏标题改为左对齐：标题紧跟返回键，右侧动作由 Row 先量走，
+            // 剩余宽度全给标题（最长两行、放不下省略），不再为了视觉居中牺牲左侧空间。
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
+                // 2026-12-28 用户反馈顶栏标题偏小：M3 titleMedium 只有 16sp，比设置行标题(17sp)还小；
+                // 收到 18sp / 24sp 行高，比行标题大一档，与 44dp 圆钮也更协调（iOS 导航标题 17pt 粗体）。
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
-                textAlign = TextAlign.Center,
-                // 大字号下长标题允许折两行，不裁字；左右给返回 / 动作胶囊留出位置，不压到按钮上。
+                textAlign = TextAlign.Start,
+                // 大字号下长标题允许折两行，不裁字；返回 / 动作胶囊先占位，标题吃剩余宽度。
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 72.dp),
+                modifier = Modifier.weight(1f),
             )
             if (actionIcon != null) {
-                // 图标动作和左上角返回同一颗白圆钮：一排按钮不分大小，标题仍按整行居中。
+                // 图标动作和左上角返回同一颗白圆钮：一排按钮不分大小，标题在其左侧左对齐。
+                Spacer(Modifier.width(8.dp))
                 RoundIconButton(
                     onClick = onActionIcon,
                     enabled = actionIconEnabled,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp),
+                    modifier = Modifier,
                 ) {
                     TopBarActionIcon(
                         imageVector = actionIcon,
@@ -203,6 +210,7 @@ fun PageTopBar(
                 // 换字时胶囊和文字都不动。原来是让宽度跟着文字补间，文字在补间那几百
                 // 毫秒里会持续往左/往右滑（用户看到的就是「按钮切换还是有移动」）。
                 val fixedWidth = rememberActionWidth(actionTextVariants)
+                Spacer(Modifier.width(8.dp))
                 LiquidActionButton(
                     text = "",
                     enabled = actionEnabled,
@@ -211,16 +219,13 @@ fun PageTopBar(
                     // 这里再钉一个 GlassButtonFill 会让它永远停在 0.72，采样那档就失效了。
                     contentColor = InteractionInk,
                     onClick = onAction,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp)
-                        .then(
-                            if (fixedWidth != null) {
-                                Modifier.width(fixedWidth)
-                            } else {
-                                Modifier.animateGlassSize()
-                            },
-                        ),
+                    modifier = Modifier.then(
+                        if (fixedWidth != null) {
+                            Modifier.width(fixedWidth)
+                        } else {
+                            Modifier.animateGlassSize()
+                        },
+                    ),
                     content = { tint ->
                         TopBarContentFade(
                             target = actionText,

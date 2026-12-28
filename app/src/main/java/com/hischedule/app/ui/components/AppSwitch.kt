@@ -44,23 +44,30 @@ import com.hischedule.app.ui.theme.OnAccent
  *   这个放大没有公开参数能关；长按那颗圆会“鼓”一圈，正是我们不要的。
  * - 它自带的圆形涟漪也和全 App 其它控件（[pressHighlight] 的纯色块、无涟漪）不是一套，
  *   还会被 0.85 的缩放一起缩、圆心半径跟着变形。
- * 自绘之后按压只改轨道颜色，拇指尺寸固定 20dp，开、关、按压都不会变。
+ * 自绘之后按压只改轨道颜色，拇指尺寸固定 23dp，开、关、按压都不会变。
  *
- * 视觉规格：轨道 44×27dp、拇指开 / 关统一 20dp（两端各留 3.5dp）、开启浅蓝 [Accent]、
- * 关闭中性灰 [InteractionFill]；轨道是把 M3 原尺寸（52×32）按 0.85 折过来的。
+ * 视觉规格：原按 iOS 原生比例做过 51×31dp（拇指 27dp），2026-12-28 用户反馈「开关按钮太大」，
+ * 整体收到轨道 44×27dp、拇指 23dp（两端仍各留 2dp），行内比例更轻、不压过 17sp 标题。
+ * 开启主题蓝 [Accent]、关闭中性灰 [InteractionFill]。
  */
 private val TrackWidth = 44.dp
 private val TrackHeight = 27.dp
-private val ThumbSize = 20.dp
+private val ThumbSize = 23.dp
 
 /**
  * 开 / 关的进度，0 关、1 开。轨道颜色、拇指直径、拇指位置都从它插值，
  * 只有 `checked` 变化才会动，和按压完全无关。
  */
+/**
+ * @param interactive false 时只当「开关外观」画：不挂 toggleable、不进无障碍树、不响应触摸。
+ *   开关行（SettingsSwitchRow）把整行做成 toggleable + Role.Switch，由行负责点击、语义与触感，
+ *   开关本体只跟着 checked 做动画，避免出现「行一个开关、圆点又一个小开关」的双热区。
+ */
 @Composable
 fun AppSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
+    interactive: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
@@ -98,8 +105,8 @@ fun AppSwitch(
         label = "appSwitchThumb",
     )
 
-    // 拇指开 / 关都是同一个 20dp 圆（用户要求：两态白圆点一样大，统一按开态尺寸），
-    // 只有位置随进度滑动；不再做 14→20 的缩放。两端各留 (轨道高 - 拇指) / 2。
+    // 拇指开 / 关都是同一个 23dp 圆（用户要求：两态白圆点一样大，统一按开态尺寸），
+    // 只有位置随进度滑动；不做 14→20 的缩放。两端各留 (轨道高 - 拇指) / 2。
     val thumbInset = (TrackHeight - ThumbSize) / 2
     val thumbX = lerpDp(
         thumbInset,
@@ -109,24 +116,35 @@ fun AppSwitch(
 
     Box(
         modifier = Modifier
-            // 保留 M3 原来的 48dp 最小触控热区：行高没变，点按范围不缩水。
-            .minimumInteractiveComponentSize()
-            .size(TrackWidth, TrackHeight)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(trackColor)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                interactionSource = interactionSource,
-                indication = null,
-                onValueChange = { value ->
-                    // HIG Impact：iOS 原生 UISwitch 自带轻拍，自绘控件补回这一记；
-                    // 只认用户翻转，程序化改 checked 不走这里。
-                    // 先落状态再震：关掉「触感反馈」本身时，回调已把 AppHaptics 关掉，
-                    // 这一记 Impact 才会如实静默；打开时则能收到确认的一记轻震。
-                    onCheckedChange?.invoke(value)
-                    AppHaptics.impact(haptic)
+            .then(
+                if (interactive) {
+                    // 保留 M3 原来的 48dp 最小触控热区：行高没变，点按范围不缩水。
+                    Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(TrackWidth, TrackHeight)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(trackColor)
+                        .toggleable(
+                            value = checked,
+                            enabled = enabled,
+                            role = Role.Switch,
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onValueChange = { value ->
+                                // HIG Impact：iOS 原生 UISwitch 自带轻拍，自绘控件补回这一记；
+                                // 只认用户翻转，程序化改 checked 不走这里。
+                                // 先落状态再震：关掉「触感反馈」本身时，回调已把 AppHaptics 关掉，
+                                // 这一记 Impact 才会如实静默；打开时则能收到确认的一记轻震。
+                                onCheckedChange?.invoke(value)
+                                AppHaptics.impact(haptic)
+                            },
+                        )
+                } else {
+                    // 纯展示：尺寸与圆角照旧，不挂任何语义与交互（整行开关行负责）。
+                    Modifier
+                        .size(TrackWidth, TrackHeight)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(trackColor)
                 },
             ),
     ) {

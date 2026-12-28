@@ -10,11 +10,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,8 +43,7 @@ import com.hischedule.app.domain.DEFAULT_PERIOD_TIMES
 import com.hischedule.app.domain.PeriodTime
 import com.hischedule.app.ui.ScheduleViewModel
 import com.hischedule.app.ui.design.AppIcons
-import com.hischedule.app.ui.design.AppRadius
-import com.hischedule.app.ui.design.TabularDigits
+import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.components.AnimatedListRow
 import com.hischedule.app.ui.components.DurationSheet
 import com.hischedule.app.ui.components.GlassSheet
@@ -58,8 +56,10 @@ import com.hischedule.app.ui.components.WheelDash
 import com.hischedule.app.ui.components.WheelFrame
 import com.hischedule.app.ui.components.rememberWheelRangeState
 import com.hischedule.app.ui.components.pressHighlight
+import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
-import com.hischedule.app.ui.theme.AppSurface
+import com.hischedule.app.ui.components.settings.SettingsRow
+import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.theme.RowPressed
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
@@ -69,6 +69,9 @@ import java.time.format.DateTimeFormatter
 private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
 private val CLASS_MINUTES = listOf(30, 40, 45, 50, 55, 60)
 private val BREAK_MINUTES = listOf(0, 5, 10, 15, 20)
+
+/** 起止时刻在 2.0 字号下会超过 SettingsRow 默认的 170dp 值宽上限，单独放宽到能完整显示。 */
+private val TimeValueMaxWidth = 220.dp
 
 /** 节数数字滚动的时长与曲线：比整行展开（220ms）略快，数字先到位、行再长完。 */
 private val COUNT_SPEC = tween<IntOffset>(180, easing = FastOutSlowInEasing)
@@ -143,42 +146,52 @@ fun TimetableSettingsScreen(
             )
         },
         contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp,
+            top = SettingsStyle.FirstCardGap, bottom = AppSpacing.Xxl,
         ),
-        spacing = 12.dp,
+        spacing = SettingsStyle.CardGap,
     ) {
-        EditorCard {
-            EditorValueRow("每节课时长", "$classMinutes 分钟") {
-                focusManager.clearFocus()
-                glassSheet?.show { close ->
-                    DurationSheet(
-                        title = "每节课时长",
-                        options = CLASS_MINUTES,
-                        initialMinutes = classMinutes,
-                        onClose = close,
-                        onConfirm = {
-                            classMinutes = it
-                            close()
-                        },
-                    )
-                }
-            }
-            RowDivider()
-            EditorValueRow("课间休息时长", "$breakMinutes 分钟") {
-                focusManager.clearFocus()
-                glassSheet?.show { close ->
-                    DurationSheet(
-                        title = "课间休息时长",
-                        options = BREAK_MINUTES,
-                        initialMinutes = breakMinutes,
-                        onClose = close,
-                        onConfirm = {
-                            breakMinutes = it
-                            close()
-                        },
-                    )
-                }
-            }
+        SettingsCard(dividerStart = SettingsStyle.DividerStartNoIcon) {
+            SettingsRow(
+                title = "每节课时长",
+                value = "$classMinutes 分钟",
+                showChevron = false,
+                onClick = {
+                    focusManager.clearFocus()
+                    glassSheet?.show { close ->
+                        DurationSheet(
+                            title = "每节课时长",
+                            options = CLASS_MINUTES,
+                            initialMinutes = classMinutes,
+                            onClose = close,
+                            onConfirm = {
+                                classMinutes = it
+                                close()
+                            },
+                        )
+                    }
+                },
+            )
+            SettingsDivider()
+            SettingsRow(
+                title = "课间休息时长",
+                value = "$breakMinutes 分钟",
+                showChevron = false,
+                onClick = {
+                    focusManager.clearFocus()
+                    glassSheet?.show { close ->
+                        DurationSheet(
+                            title = "课间休息时长",
+                            options = BREAK_MINUTES,
+                            initialMinutes = breakMinutes,
+                            onClose = close,
+                            onConfirm = {
+                                breakMinutes = it
+                                close()
+                            },
+                        )
+                    }
+                },
+            )
         }
 
         PERIOD_GROUPS.forEach { group ->
@@ -188,17 +201,28 @@ fun TimetableSettingsScreen(
             var leaving by remember { mutableStateOf(emptyList<LeavingRow>()) }
             var leavingId by remember { mutableStateOf(0L) }
 
-            EditorCard {
+            // 组头带图标，分割线默认从图标右边的标题文字起笔（DividerStart）。
+            SettingsCard {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = SettingsStyle.RowHeight)
+                        .padding(
+                            start = SettingsStyle.RowPaddingStart,
+                            end = SettingsStyle.RowPaddingEnd,
+                            top = 6.dp,
+                            bottom = 6.dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GroupIcon(group.icon)
-                    // 图标底托去掉后从 28dp 缩到 20dp，间距补 8dp 让标题位置不动。
-                    Spacer(Modifier.width(18.dp))
+                    Spacer(Modifier.width(SettingsStyle.IconGap))
                     Text(
                         text = group.label,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.bodyLarge,
+                        // 与设置行标题同一档（2026-12-28 全局设置页标准：17sp Medium）。
+                        fontSize = SettingsStyle.RowTitleSize,
+                        lineHeight = SettingsStyle.RowTitleLineHeight,
                         fontWeight = FontWeight.Medium,
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
@@ -216,7 +240,7 @@ fun TimetableSettingsScreen(
                         periods = result.first
                         groupSizes = result.second
                     }
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(AppSpacing.Md))
                     // 节数跟着加减滚动：加一节数字从下往上顶，减一节从上往下退，
                     // 数字变化和下面那一行的展开/收起是同一个动作。
                     AnimatedContent(
@@ -229,11 +253,14 @@ fun TimetableSettingsScreen(
                     ) { value ->
                         Text(
                             text = "$value",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.bodyMedium,
+                            // 组内数字读数与设置行右侧值同一档（16sp）。
+                            fontSize = SettingsStyle.RowValueSize,
+                            lineHeight = SettingsStyle.RowValueLineHeight,
                             color = TextPrimary,
                         )
                     }
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(AppSpacing.Md))
                     CircleIconButton(AppIcons.Plus, "增加") {
                         val result = addToGroup(periods, groupSizes, group.index, classMinutes, breakMinutes)
                         periods = result.first
@@ -245,36 +272,40 @@ fun TimetableSettingsScreen(
                 }
                 // 组头（图标 / 名称 / 加减）和它下面的节次之间也补一条：
                 // 卡片里原来一条线都没有，整块白面糊成一片，分不清哪几行同属一组。
-                RowDivider()
+                SettingsDivider()
                 groupIndices(groupSizes, group.index).forEachIndexed { i, index ->
                     val slot = periods[index]
                     // 分割线放进同一个动画容器：新行从 0 高度撑开时线跟着一起出来，
                     // 不然会先看到一条悬空的细线，再看到行慢慢长出来。
                     AnimatedListRow(appearing = slot.period in entering) {
-                        if (i > 0) RowDivider()
-                        EditorValueRow(
+                        if (i > 0) SettingsDivider()
+                        SettingsRow(
                             title = "第${slot.period}节",
                             value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
-                        ) {
-                            focusManager.clearFocus()
-                            glassSheet?.show { close ->
-                                TimeWheelSheet(
-                                    title = "第${slot.period}节课",
-                                    initialStart = slot.start,
-                                    initialEnd = slot.end,
-                                    classMinutes = classMinutes,
-                                    onClose = close,
-                                    onConfirm = { start, end ->
-                                        // 面板保证交出来的这一对一定「结束不早于开始」，
-                                        // 这里直接落库，不再二次收敛（收敛会让看到的和存的不一样）。
-                                        periods = periods.toMutableList().also {
-                                            it[index] = slot.copy(start = start, end = end)
-                                        }
-                                        close()
-                                    },
-                                )
-                            }
-                        }
+                            valueMaxWidth = TimeValueMaxWidth,
+                            tabularValue = true,
+                            showChevron = false,
+                            onClick = {
+                                focusManager.clearFocus()
+                                glassSheet?.show { close ->
+                                    TimeWheelSheet(
+                                        title = "第${slot.period}节",
+                                        initialStart = slot.start,
+                                        initialEnd = slot.end,
+                                        classMinutes = classMinutes,
+                                        onClose = close,
+                                        onConfirm = { start, end ->
+                                            // 面板保证交出来的这一对一定「结束不早于开始」，
+                                            // 这里直接落库，不再二次收敛（收敛会让看到的和存的不一样）。
+                                            periods = periods.toMutableList().also {
+                                                it[index] = slot.copy(start = start, end = end)
+                                            }
+                                            close()
+                                        },
+                                    )
+                                }
+                            },
+                        )
                     }
                 }
                 // 正在退场的行排在真实行后面：位置就在它原来的地方（每组只删最后一节）。
@@ -284,7 +315,7 @@ fun TimetableSettingsScreen(
                             disappearing = true,
                             onDisappeared = { leaving = leaving.filterNot { it.id == shadow.id } },
                         ) {
-                            RowDivider()
+                            SettingsDivider()
                             ShadowRow(slot = shadow.slot)
                         }
                     }
@@ -444,95 +475,32 @@ private fun removeFromGroup(
 private data class LeavingRow(val id: Long, val slot: PeriodTime)
 
 /**
- * 影子行：和 [EditorValueRow] 同一套版式与行高，只是不可点——它对应的那一节已经从数据里删了。
- * 行高必须完全一致，收起动画才会从「正好一行」平滑收到 0，不会先跳一下。
+ * 影子行：直接复用 [SettingsRow]，和真实行同一套版式与行高，只是不可点——
+ * 它对应的那一节已经从数据里删了。行高完全一致，收起动画才会从「正好一行」
+ * 平滑收到 0，不会先跳一下。
  */
 @Composable
 private fun ShadowRow(slot: PeriodTime) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "第${slot.period}节",
-            style = MaterialTheme.typography.bodyLarge,
-            color = TextPrimary,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
-            // 起止时刻成列逐行往下排，等宽数字让冒号与短横上下对齐。
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TabularDigits),
-            color = TextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun EditorCard(content: @Composable () -> Unit) {
-    Surface(
-        color = AppSurface,
-        shape = AppRadius.card(),
-        modifier = Modifier.fillMaxWidth(),
-    ) { Column { content() } }
-}
-
-/**
- * 卡片内行间的发丝线：左右各让开 16dp，与这一页行内的 16dp 内边距对齐，
- * 两端都不碰卡片边（与设置页、添加课程页同一条线的画法，粗细也走同一个密度换算）。
- */
-@Composable
-private fun RowDivider() {
-    SettingsDivider(start = 16.dp, end = 16.dp)
-}
-
-/**
- * 卡片里的一行「标题 + 值」：点整行改这个值。
- *
- * 值用 14sp 次级灰，比左侧标题（16sp 正文黑）轻一档——这一列是「已经设好的内容」
- * （45 分钟、08:10 - 08:55），扫视时先看左侧在改什么，右侧是结果。
- * 这是用户定的口径，与添加课程页右侧填入的内容同一套；不要再改回正文黑。
- */
-@Composable
-private fun EditorValueRow(
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            // 按压反馈全 App 统一成「整块浅灰」（pressHighlight），不铺涟漪。
-            .clickable(
-                interactionSource = null,
-                indication = pressHighlight(RowPressed),
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text = title, style = MaterialTheme.typography.bodyLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-        // 这一列是「08:10 - 08:55」这类成列读数：等宽数字让各行冒号、短横上下对齐。
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TabularDigits),
-            color = TextSecondary,
-        )
-    }
+    SettingsRow(
+        title = "第${slot.period}节",
+        value = "${slot.start.format(TIME_FORMAT)} - ${slot.end.format(TIME_FORMAT)}",
+        valueMaxWidth = TimeValueMaxWidth,
+        tabularValue = true,
+        showChevron = false,
+        onClick = null,
+    )
 }
 
 /** 分组图标：日出 / 当顶太阳 / 月亮，直接落在白卡片上，不套底色块。 */
 @Composable
 private fun GroupIcon(icon: ImageVector) {
-    // 去掉 surfaceContainerHighest 的圆角灰块，图标直接贴白卡片，放大到 20dp 补回视觉分量。
+    // 去掉 surfaceContainerHighest 的圆角灰块，图标直接贴白卡片，尺寸走统一设置行图标槽。
     // 图标要当「图标」看，不能像淡淡的水印——直接用正文色。
     Icon(
         imageVector = icon,
         contentDescription = null,
         tint = TextPrimary,
-        modifier = Modifier.size(20.dp),
+        modifier = Modifier.size(SettingsStyle.IconSize),
     )
 }
 

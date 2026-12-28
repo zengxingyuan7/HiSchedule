@@ -618,24 +618,10 @@ fun WeekScreen(
             if (tabVisibleLatest) frozenShowOtherWeeks = value
         }
     }
-    // 前台乐观值：点完菜单里的带勾项当帧就翻转勾与灰块，不等 DataStore 异步写盘回流；
-    // 持久化值回流到新状态后清掉乐观值，两者一致不会跳帧。
+    // 开关已迁回「我的」课表卡末尾；本页在可见时跟随持久化值，切回课表那一帧读到的就是
+    // 最新开关状态；后台则用冻结值不动，避免三页网格全量重算。
     val persistedShowOtherWeeks = vm.settings.value.showOtherWeekCourses
-    var showOtherOptimistic by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(persistedShowOtherWeeks) { showOtherOptimistic = null }
-    // 前台读乐观值（没有则用 StateFlow 当前值），切回课表那一帧画的就是新状态；
-    // 后台则用冻结值不动。
-    val showOtherWeeks = if (tabVisible) {
-        showOtherOptimistic ?: persistedShowOtherWeeks
-    } else {
-        frozenShowOtherWeeks
-    }
-    val toggleShowOtherWeeks = {
-        val next = !showOtherWeeks
-        showOtherOptimistic = next
-        vm.setShowOtherWeekCourses(next)
-        Unit
-    }
+    val showOtherWeeks = if (tabVisible) persistedShowOtherWeeks else frozenShowOtherWeeks
 
     // 「今天」与「第一周周一」原来每页组合时各算一次：翻周时 3 页同时组合，就是 3 次
     // LocalDate.now()（每次都要解析时区）+ 3 次周一对齐。提到顶层后只有本周页整体重组才算。
@@ -1001,11 +987,10 @@ fun WeekScreen(
                             // 2 教务导课 / 3 手动添课：两个「把课弄进来」的入口挨在一起；
                             //   导课是整学期批量（自动的），手动添课是补单节；
                             // 4 课程管理：整页列表改课 / 删课，最重的维护动作压底；
-                            // 5 显示非本周（原「显示非本周课程」，仅缩短该条文案，面板宽度不变）：
-                            //   只作用于本页灰块的带勾开关，从「我的」迁来就地切换。
+                            // 「显示非本周课程」2026-12-28 已迁回「我的」课表卡末尾，本菜单不再出现。
                             // 「立即刷新」入口已删（2026-12-27 用户要求），底层刷新流程保留给
                             // 登录成功后的续刷链路，不从菜单直接触发。
-                            // 五项固定都在，按 HIG menus.md 用「置灰保留」而不是「整项拿掉」：
+                            // 四项固定都在，按 HIG menus.md 用「置灰保留」而不是「整项拿掉」：
                             // 菜单项数量随状态跳动会让界面显得不稳定，也让人学不全 App 有哪些命令。
                             // 唯一恒亮的是「教务导课」——没课表时它正是恢复路径，置灰等于把人锁死。
                             items = buildList {
@@ -1039,16 +1024,6 @@ fun WeekScreen(
                                     "课程管理",
                                     enabled = semester != null,
                                 ) { onOpenCourseManage() })
-                                // 视图局部开关进所在页菜单（2026-12-27 用户拍板）：
-                                // 全 App 只被这一页消费，切完眼前灰块立刻变化，零新组件。
-                                // 带勾语义由 PopupMenuItem 的 checked/showCheck 提供，TalkBack 读「已选中/未选中」。
-                                // 走 onImmediate：按下当帧就翻勾与灰块，不等菜单收起动画和写盘回流。
-                                add(PopupMenuItem(
-                                    "显示非本周",
-                                    checked = showOtherWeeks,
-                                    showCheck = true,
-                                    onImmediate = toggleShowOtherWeeks,
-                                ) {})
                             },
                             onDismiss = { importMenuExpanded = false },
                             // 宽度下限保持 160dp，不因单条文案缩短而收窄整块菜单面板；

@@ -1262,20 +1262,9 @@ fun AppRoot(
                             mine = {
                                 MineScreen(
                                     vm = vm,
-                                    // 未登录点账号卡：去登录页，成功落学生账号页；已登录点卡：直接进学生账号页。
+                                    // 未登录 / 离线点账号卡：去登录页，成功落学生账号页；已登录点卡：直接进学生账号页。
                                     onOpenLogin = { openLogin(LOGIN_ORIGIN_MINE) },
                                     onOpenAccount = { navigateSub(ROUTE_ACCOUNT) },
-                                    // 右上角「更多」→ 登出：MineScreen 内先弹居中二次确认卡片
-                                    // （顶部触发不倒手去屏底），确认后才到这里清本机登录态，
-                                    // 递增信号让账号区当次翻成未登录。已经在「我的」页，不用再导航。
-                                    onLogout = {
-                                        JwAccountLogout.perform(context, schoolForJw())
-                                        // 同步清掉账号卡缓存，刷新完成前不露旧姓名 / 旧账号。
-                                        JwAccountStateCache.clear()
-                                        // 共享账号状态同步落成未登录，所有读它的页面一起翻过去。
-                                        vm.markAccountSignedOut()
-                                        accountRefresh += 1
-                                    },
                                     refreshSignal = accountRefresh,
                                     onOpenSemester = { navigateSub(ROUTE_SEMESTERS) },
                                     // 这两个值以前各占一张二级页，现在是底部玻璃面板：
