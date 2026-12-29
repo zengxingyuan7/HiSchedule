@@ -39,8 +39,9 @@ fun openUrl(context: android.content.Context, url: String) {
  *
  * 与删除确认、撞课提醒等提示共用 [AppConfirmDialog]：玻璃卡片承正文，底部两枚
  * 文字按钮（避免玻璃叠玻璃）。下载由 [UpdateDownloadManager] 接管（进程级，不随卡片销毁）：
- * 点「下载更新」原地显示进度，此时关掉卡片下载继续，完成有轻提示，回关于页
- * 即可安装；卡片内下载完成直接变「立即安装」。没有 APK 资产时退回 Release 网页。
+ * 点「下载更新」原地显示进度，此时关掉卡片（点遮罩 / 返回 / 主按钮「后台下载」）下载继续；
+ * 点「取消下载」丢弃本次下载。下载完成关于页即可安装，卡片内完成直接变「立即安装」。
+ * 没有 APK 资产时退回 Release 网页。
  */
 @Composable
 fun UpdateAvailableDialog(
@@ -83,28 +84,29 @@ fun UpdateAvailableDialog(
                 onDismiss()
             }
         },
+        // 下载中主按钮不再是一颗点不动的「下载中…」：它改成「后台下载」，点了隐藏卡片、
+        // 下载继续，关于页行上照常显示进度条，随时能再点开这张卡看进度 / 取消。
+        // （点遮罩 / 返回键隐藏卡片也是同一结果，只是这颗按钮把「可以收起」说清楚了。）
         primaryLabel = when {
             downloaded -> "立即安装"
-            downloading -> "下载中…"
+            downloading -> "后台下载"
             failed -> "重试"
             else -> "下载更新"
         },
-        // 「下载中…」留在原位但点不动，否则进度期间右侧会突然空一格。
-        primaryEnabled = !downloading,
         onPrimary = {
             val action = when {
                 downloaded -> "立即安装"
-                downloading -> null
+                downloading -> "后台下载"
                 failed -> "重试"
                 else -> "下载更新"
             }
-            if (action != null) {
-                if (onAction != null) {
-                    onAction(action)
-                } else if (downloaded) {
-                    UpdateDownloadManager.install(context)
-                } else {
-                    UpdateDownloadManager.start(context, release, UpdatePrompt.downloadSource)
+            if (onAction != null) {
+                onAction(action)
+            } else {
+                when (action) {
+                    "立即安装" -> UpdateDownloadManager.install(context)
+                    "后台下载" -> onDismiss()
+                    else -> UpdateDownloadManager.start(context, release, UpdatePrompt.downloadSource)
                 }
             }
         },

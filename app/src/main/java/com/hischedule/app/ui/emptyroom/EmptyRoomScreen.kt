@@ -108,7 +108,9 @@ fun EmptyRoomScreen(
 
     // 默认查「现在 / 接下来」：正在上的大节优先，没开始就下一大节，
     // 今天都结束了就切到明天第一大节；周次跟着目标日期算，跨周也是对的。
-    val (defaultDate, defaultBlock) = remember(semester?.id) {
+    // 但目标日期若已越出学期（学期最后一天课后，明天不在教学周内），就把目标收回
+    // 到今天：否则日期仍停在明天、周次却回落成第 1 周或本学期周次，查的是错的一天。
+    val (rawDefaultDate, defaultBlock) = remember(semester?.id) {
         defaultTarget(
             today = today,
             now = LocalTime.now(),
@@ -117,8 +119,11 @@ fun EmptyRoomScreen(
             ends = settings.periodTimes.map { it.end },
         )
     }
+    val defaultDate = remember(rawDefaultDate, semester?.startDate) {
+        clampEmptyRoomDefaultDate(rawDefaultDate, today, semester)
+    }
     val totalWeeks = (semester?.totalWeeks ?: DEFAULT_SEMESTER_WEEKS).coerceAtLeast(1)
-    val defaultWeek = currentTeachingWeek(semester, defaultDate) ?: 1
+    val defaultWeek = currentTeachingWeek(semester, defaultDate) ?: thisWeek ?: 1
     var week by remember(semester?.id) { mutableIntStateOf(defaultWeek) }
     var day by remember(semester?.id) { mutableIntStateOf(defaultDate.dayOfWeek.value) }
     // 当前筛选的周次 + 星期对应的具体年月日：和课表页同一套周一起点换算，
@@ -231,6 +236,7 @@ fun EmptyRoomScreen(
             firstQuery = false
             vm.queryEmptyRooms(
                 context = context,
+                semester = semester,
                 week = week,
                 dayOfWeek = day,
                 sections = sections,
@@ -589,6 +595,20 @@ private fun defaultTarget(
         starts.getOrNull(block.first - 1)?.isAfter(now) == true
     }
     return if (next != null) today to next else today.plusDays(1) to blocks.first()
+}
+
+/**
+ * 默认目标日期越出学期时（如学期最后一天课后默认落到明天），把日期收回 [today]。
+ *
+ * 开学日未知时无法判断学期范围，原样返回（仍按手填周次查，日期留空）。
+ */
+internal fun clampEmptyRoomDefaultDate(
+    rawDate: LocalDate,
+    today: LocalDate,
+    semester: com.hischedule.app.domain.Semester?,
+): LocalDate {
+    if (semester?.startDate == null) return rawDate
+    return if (currentTeachingWeek(semester, rawDate) == null) today else rawDate
 }
 
 /** 结果头的「21:47 更新」。 */

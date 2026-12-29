@@ -1185,13 +1185,15 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      * 一个成绩都没有时退回 [JwTerm.recent] 的默认扫描（最近两年 + 下一学年，与导课面板同一口径）。
      * 当前课表的学期也补进去：刚导完课、成绩还没落库的那一轮，至少把这一学期抓上。
      */
-    private suspend fun examTerms(): List<JwTerm> {
-        val fromGrades = repo.grades.first().mapNotNull { JwTerm.fromKey(it.termKey) }
-        val fallback = if (fromGrades.isEmpty()) JwTerm.recent() else emptyList()
-        val current = selectedSemester.value?.jwTermKey
+    private fun currentExamTerm(): JwTerm? =
+        selectedSemester.value?.jwTermKey
             ?.split('-')
             ?.takeIf { it.size == 2 }
             ?.let { JwTerm(it[0], it[1]) }
+
+    private fun examTermsFrom(grades: List<Grade>, current: JwTerm?): List<JwTerm> {
+        val fromGrades = grades.mapNotNull { JwTerm.fromKey(it.termKey) }
+        val fallback = if (fromGrades.isEmpty()) JwTerm.recent() else emptyList()
         return (fromGrades + fallback + listOfNotNull(current))
             .distinctBy { it.key }
             .sortedByDescending { it.sortKey }
@@ -1212,21 +1214,32 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
         examsSyncJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val terms = examTerms()
-                    JwExamGradeSync.withSession(context) { session ->
+                    val cachedGrades = repo.grades.first()
+                    val current = currentExamTerm()
+                    var fetchedGrades: List<Grade>? = null
+                    val all = JwExamGradeSync.withSession(context) { session ->
+                        // 成绩缓存为空时先抓一次成绩（一次就是全部学期），用它的清单定要扫哪些学期；
+                        // 否则只能退回最近几年的默认扫描，更早的考试会漏掉。
+                        if (cachedGrades.isEmpty()) {
+                            fetchedGrades = runCatching { JwExamGradeSync.fetchGrades(session) }.getOrNull()
+                        }
+                        val terms = examTermsFrom(cachedGrades.ifEmpty { fetchedGrades.orEmpty() }, current)
                         // 任一学期失败就整批失败，不能跳过后继续 replaceExams：
                         // 整表覆盖会把没抓到的那个学期的旧考试一起清掉。
-                        val all = mutableListOf<Exam>()
+                        val list = mutableListOf<Exam>()
                         terms.forEach { term ->
-                            all += JwExamGradeSync.fetchExams(session, term)
+                            list += JwExamGradeSync.fetchExams(session, term)
                         }
-                        all
+                        list
                     }
+                    all to fetchedGrades
                 }
             }
             _examsSyncing.value = false
-            result.onSuccess { list ->
+            result.onSuccess { (list, fetchedGrades) ->
                 if (epoch != sessionEpoch) return@onSuccess
+                // 本次为定学期顺带抓到的成绩也落库（仅成绩缓存为空时发生），成绩页共用同一份缓存。
+                fetchedGrades?.let { grades -> runCatching { repo.replaceGrades(grades) } }
                 repo.replaceExams(list)
                 applyOnlineIfCurrent(epoch)
                 // 成功/空结果都不弹提示：列表本身当场更新（2026-12-19 删轻提示）。
@@ -1270,10 +1283,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
                 val fetched = runCatching {
                     JwExamGradeSync.withSession(context) { session ->
                         val grades = runCatching { JwExamGradeSync.fetchGrades(session) }.getOrNull()
-                        val terms = (grades.orEmpty().mapNotNull { JwTerm.fromKey(it.termKey) }
-                            .ifEmpty { JwTerm.recent() } + listOfNotNull(current))
-                            .distinctBy { it.key }
-                            .sortedByDescending { it.sortKey }
+                        val terms = examTermsFrom(grades.orEmpty(), current)
                         val exams = runCatching {
                             // 同上：自动补抓也按整批成败算；某一学期失败就保留旧缓存，
                             // 不拿一份缺学期的列表去整表覆盖。
@@ -1592,6 +1602,7 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
      */
     fun queryEmptyRooms(
         context: Context,
+        semester: Semester?,
         week: Int,
         dayOfWeek: Int,
         sections: List<Int>,
@@ -1601,9 +1612,11 @@ class ScheduleViewModel(private val repo: ScheduleRepository) : ViewModel() {
     ) {
         val campus = campusId?.trim().orEmpty()
         val building = buildingId?.trim().orEmpty()
-        val semester = selectedSemester.value ?: return
+        // 学期由页面传入：页面按「真实此刻 / 本周」算出周次和日期（activeSemester 优先），
+        // 这里必须查同一个学期；在这里再读 selectedSemester 会在翻看旧课表时配错学期。
+        val activeSemester = semester ?: return
         // 手建的课表没有教务学期码，教务也不知道该查哪个学期，直接给一句能懂的话。
-        val term = semester.jwTermKey
+        val term = activeSemester.jwTermKey
             ?.split('-')
             ?.takeIf { it.size == 2 }
             ?.let { JwTerm(it[0], it[1]) }

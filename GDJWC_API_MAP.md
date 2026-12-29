@@ -232,7 +232,7 @@ WebVPN 包裹规律：页面里的绝对地址被反代为 `https://wfw.gdou.edu
 
 | 方法 | 路径 | 参数 | 响应/说明 |
 |---|---|---|---|
-| GET | `/xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801` | — | **学生基本信息页**（学生档案同步的推荐来源：学号、姓名、学院、专业、班级、年级等表单字段）；✅ |
+| GET | `/xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801` | — | **学生基本信息页（当前登录学生学籍 JSON）**：键同 `ckXsxx.js` 学籍卡的 `col_*` 字段（`xh,xm,jg_id,zyh_id,bh_id,njdm_id,rxrq` 等，`*_id` 实际给名称）；✅ 学生档案同步的推荐来源。⚠️ 页面脚本实为 `POST` 同路径，body `xh_id&xh_id_code&fromXh_id&xnm&xqm`（用于查看他人）；学生本人用 GET 无参亦返回自己的数据，若 GET 失效可改 POST 带学号 |
 | GET | `/xsxxxggl/xsgrxxwh_cxXsgrxx.html?gnmkdm=N100801&layout=default` | — | 学籍信息页（82 KB）；加 `&ckfa=1` 为学籍卡查看；✅ |
 | GET | `/xsxxxggl/xsgrxxwh_cxXsGrxxxgIndex.html?gnmkdm=N100808&layout=default` | — | 学生个人信息维护页（46 KB） |
 | POST | `/xsxxxggl/xsxxwh_cxXsxgsqList.html?pkey=&gnmkdm=N100808` | jqGrid 通用（`pkey` 分页键） | 信息修改申请列表；✅ `items:[]` |
@@ -1413,7 +1413,7 @@ WebVPN 包裹规律：页面里的绝对地址被反代为 `https://wfw.gdou.edu
 | `JwNativeSession.kt` | CAS 登录、`reAuthCheck`/`dynamicCode`、预热 `/kbcx/xskbcxMobile_cxXskbcxIndex.html` | 正确 |
 | `JwNativeSync.kt` | 课表 `POST /kbcx/xskbcxMobile_cxXsKb.html?sf_request_type=ajax`（body `xnm&xqm&kzlx=ck`）；校历 `POST /kbcx/xskbcxMobile_cxZc.html` | 实测另有等价口径：`/kbcx/xskbcxMobile_cxXsKb.html?gnmkdm=N2154`，body `xnm=2026&xqm=3&zs=1&kblx=1&doType=app&xh=`（与移动端页面一致）。两者返回结构相同（`kbList`、`xsxx`、`rqazcList`、`xqjmcMap` 等）。桌面版 `/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151`（body `xnm&xqm&kzlx=ck&xsdm=&kclbdm=&kclxdm=`）也可用，`kbList` 字段与移动端一致、另多 `sjkList`（实践课）、`pkbj/oldjc/oldzc` 等 |
 | `JwExamGradeSync.kt` | 考试 `kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105`（备选 `N358110`、`kscx_cxXsksxx.html`）；成绩 `cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005`（备选 `cjcx_cxDgXscj.html`）；详情 `cjcx_cxCjxqGjh.html?gnmkdm=N305005`、`cjcx_cxXsgrcjDetail.html?gnmkdm=N305005`；探针 `xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801` | 均实测存在且 200。补充：`xnm/xqm`（`xqm=3` 第 1 学期、`xqm=12` 第 2 学期）；成绩可选 `sfzgcj`/`cxbkjgcj`/`kcbj`；考试可选 `ksmcdmb_id`/`kch`/`kc`/`ksrq`/`kkbm_id` |
-| `JwProfileSync.kt` | `GET /xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801` | 正确；页面另有 `xsgrxxwh_cxXsgrxx.html?gnmkdm=N100801&layout=default`（82KB 纯静态学籍页）可作补充 |
+| `JwProfileSync.kt` | `GET /xsxxxggl/xsxxwh_cxCkDgxsxx.html?gnmkdm=N100801` | 正确（GET 无参取本人学籍；页面脚本为 POST 带 `xh_id/xh_id_code/fromXh_id/xnm/xqm`，可作兜底）；白名单只取 `xm/jg_id/zyh_id/bh_id/njdm_id`；页面另有 `xsgrxxwh_cxXsgrxx.html?gnmkdm=N100801&layout=default`（82KB 纯静态学籍页）可作补充 |
 | `JwEmptyRoomSync.kt` | `GET /cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default`；`POST /cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155`；`GET /cdjy/cdjyMobile_cxXqlhList.html`（`xqh_id` → `[{JXLDM,JXLMC}]`） | 正确。**新发现**：桌面端 `GET /cdjy/cdjy_cxXqjc.html?xqh_id=1&xnm=2026&xqm=3&gnmkdm=N2155` 直接返回 `{lhList:[{XQH_ID,JXLDM,JXLMC},...]}`（全校楼栋+节次信息），可替代移动端楼栋接口或做双通道兜底；查询参数口径：`xnm,xqm,xqh_id,lh,cdlb_id,cdejlb_id,qszws,jszws,cdmc,jyfs,cdjylx,zcd(周次位掩码),xqj("1,3,5"),jcd(节次位掩码),sfkjy,sfbhkc` |
 
 ### 6.1 客户端实现建议（低风险）

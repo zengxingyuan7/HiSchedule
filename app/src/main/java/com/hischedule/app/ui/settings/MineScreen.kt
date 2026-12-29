@@ -27,6 +27,7 @@ import com.hischedule.app.domain.displayName
 import com.hischedule.app.scraper.JwAccount
 import com.hischedule.app.scraper.JwAccountStore
 import com.hischedule.app.scraper.JwProfileStore
+import com.hischedule.app.scraper.JwProfileSync
 import com.hischedule.app.scraper.JwSchools
 import com.hischedule.app.scraper.JwTicketStore
 import com.hischedule.app.ui.AccountStatus
@@ -45,7 +46,6 @@ import com.hischedule.app.ui.theme.Accent
 import com.hischedule.app.ui.theme.LocalAppColors
 import com.hischedule.app.ui.theme.TextPrimary
 import com.hischedule.app.ui.theme.TextSecondary
-import com.hischedule.app.ui.theme.WarningInk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -68,9 +68,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MineScreen(
     vm: ScheduleViewModel,
-    /** 打开独立教务登录页（未登录 / 离线时点账号卡）。 */
+    /** 打开独立教务登录页（未登录点账号卡 / 离线点下方告警行）。 */
     onOpenLogin: () -> Unit = {},
-    /** 打开学生账号页（已登录时点账号卡）。 */
+    /** 打开学生账号页（已登录点账号卡，含离线时查看学生信息）。 */
     onOpenAccount: () -> Unit = {},
     /** 账号状态变化信号（登录成功 / 退出登录 / 从二级页返回时递增，触发重读首卡）。 */
     refreshSignal: Int = 0,
@@ -122,6 +122,20 @@ fun MineScreen(
         }
     }
 
+    // 已登录且在线时，学籍资料缺失 / 过期就在后台补拉一次：登录预热失败、或老版本升级
+    // 带着票据上来、还没进过学生账号页的用户，「我的」页也能直接显示姓名而不是学号。
+    val signedInUser = jwState?.account?.user.orEmpty()
+    LaunchedEffect(signedInUser, accountStatus) {
+        if (signedInUser.isBlank() || accountStatus != AccountStatus.Online) return@LaunchedEffect
+        val cached = withContext(Dispatchers.IO) { JwProfileStore.load(context, signedInUser) }
+        if (cached != null && !cached.isStale() && cached.name.isNotBlank()) return@LaunchedEffect
+        val school = JwSchools.all.firstOrNull { it.native != null } ?: JwSchools.all.first()
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching { JwProfileSync.refresh(context, school, signedInUser, force = false) }.getOrNull()
+        }
+        if (fetched != null) jwState = JwAccountStateCache.refresh(context)
+    }
+
     // 2026-12-28 用户定稿：行首图标不再上彩色。课表卡此前统一主题蓝、通用卡中性灰，
     // 但苹果设置根页的彩色是有底框的图标 tile；裸描边图标染色后更像装饰。
     // 现在全部走中性次级灰（浅色 #636366 / 深色 #98989D），只负责指路，不与文字和开关抢色。
@@ -152,9 +166,9 @@ fun MineScreen(
         )
 
         // ------------------------------------------------------------ 卡① 账号卡
-        // 副行状态：在线「教务在线 · 管理教务账号」；离线「离线 · 需重新登录」（WarningInk）；
-        // 未登录「登录教务账号，同步课表与成绩」；缓存未就绪「正在读取…」。
-        // 点击去向：在线 → 学生账号页；离线 / 未登录 → 登录页。
+        // 副行只陈述状态（在线 / 离线 / 未登录 / 正在读取），不再重复「需重新登录」；
+        // 重新登录只由卡内下方的「登录已过期，点此重新登录」告警行承担（2026-12-29 用户定稿）。
+        // 点击去向：已登录（在线 / 离线 / 过期）→ 学生账号页看学生信息；未登录 → 登录页。
         val accountState = jwState
         if (accountState == null) {
             // 还在读账号：不可点、不挂箭头（2026-12-28 HIG 审查：空 onClick 像能点却没反应）。
@@ -179,13 +193,13 @@ fun MineScreen(
                 // 比「同步课表与成绩」少一字：100% 字号下一行放得下，大字号时折行也不会只掉一个「绩」。
                 account == null -> "登录教务账号，同步课表成绩"
                 accountStatus == AccountStatus.Offline ||
-                    accountStatus == AccountStatus.NotSignedIn -> "离线 · 需重新登录"
+                    accountStatus == AccountStatus.NotSignedIn -> "教务离线 · 查看学籍信息"
                 online -> "教务在线 · 管理教务账号"
                 unreachable -> "无法连接教务 · 请检查网络"
                 else -> "正在确认…"
             }
-            // 告警行与橙色副行只属于「明确的离线 / 会话过期」；Unknown 核验态（网络暂不可达）
-            // 不算过期，副行保持次级灰，避免误染成告警（2026-12-28 HIG 审查）。
+            // 告警行只属于「明确的离线 / 会话过期」；Unknown 核验态（网络暂不可达）不算过期。
+            // 副行一律次级灰：状态与动作分开，不把「需重新登录」说两遍（2026-12-29 用户定稿）。
             val expired = signedIn && (
                 accountStatus == AccountStatus.Offline ||
                     accountStatus == AccountStatus.NotSignedIn
@@ -193,19 +207,13 @@ fun MineScreen(
             AccountCard(
                 title = title,
                 subtitle = subtitle,
-                subtitleTone = if (expired) WarningInk else TextSecondary,
+                subtitleTone = TextSecondary,
                 // 未登录用主题蓝：它是「去登录」的入口，不该像禁用态一样整行发灰。
                 titleColor = if (signedIn) TextPrimary else Accent,
                 givenName = if (signedIn) givenNameOf(name) else null,
-                onClick = {
-                    if (signedIn && accountStatus != AccountStatus.Offline &&
-                        accountStatus != AccountStatus.NotSignedIn
-                    ) {
-                        onOpenAccount()
-                    } else {
-                        onOpenLogin()
-                    }
-                },
+                // 头像 / 姓名这一行始终进学生账号页看学籍信息，离线也一样；
+                // 重新登录专属入口是下方告警行（2026-12-29 用户明确要求）。
+                onClick = if (signedIn) onOpenAccount else onOpenLogin,
                 alertText = if (expired) "登录已过期，点此重新登录" else null,
                 onAlertClick = onOpenLogin,
             )

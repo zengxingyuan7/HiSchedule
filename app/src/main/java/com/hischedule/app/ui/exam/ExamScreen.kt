@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hischedule.app.domain.EXAM_LOCATION_TBD
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.ExamPhase
 import com.hischedule.app.domain.countdown
@@ -308,7 +309,15 @@ private fun ExamListRow(exam: Exam, now: LocalDateTime) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val location = exam.location.trim()
+            // 校区与考场一起显示：广海湖光 / 海滨两个校区楼名可能重复，只写楼名会分不清在哪个校区。
+            // 考场待公布时不带校区（「湖光校区 · 考场待公布」没有信息量）。
+            val campus = exam.campus.trim()
+            val rawLocation = exam.location.trim()
+            val location = if (campus.isNotBlank() && rawLocation.isNotBlank() && rawLocation != EXAM_LOCATION_TBD) {
+                "$campus · $rawLocation"
+            } else {
+                rawLocation
+            }
             val seat = exam.seat.trim()
             if (location.isNotBlank() || seat.isNotBlank()) {
                 Spacer(Modifier.height(AppSpacing.Xs))
@@ -390,6 +399,7 @@ private fun examTimeText(exam: Exam): String {
             "${start.format(EXAM_TIME_FORMAT)} – ${end.format(EXAM_TIME_FORMAT)}"
         start != null -> start.format(EXAM_TIME_FORMAT)
         end != null -> end.format(EXAM_TIME_FORMAT)
-        else -> ""
+        // 只有日期、没有起止时间时别把原文（可能带「待定」等说明）一起藏掉。
+        else -> exam.rawTime.trim()
     }
 }

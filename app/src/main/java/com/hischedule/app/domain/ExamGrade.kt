@@ -5,6 +5,9 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
+/** 教务没给考场时的统一占位；解析与界面共用同一个字面量，免得两处各写一份。 */
+const val EXAM_LOCATION_TBD = "考场待公布"
+
 /**
  * 一场考试（教务「考试安排」接口的一条）。
  *
@@ -26,6 +29,7 @@ data class Exam(
     val termOrder: Int,
     val courseName: String,
     val courseCode: String,
+    /** 考核方式原文（接口 `khfs`：考试 / 补考 / 重修…），界面原样显示，不改写。 */
     val examType: String,
     val date: LocalDate?,
     val start: LocalTime?,
@@ -36,6 +40,10 @@ data class Exam(
     val seat: String,
     val campus: String,
     val invigilator: String,
+    /** 考试方式原文（接口 `ksfs`：闭卷 / 开卷…），原样显示。 */
+    val examMode: String = "",
+    /** 考试名称原文（接口 `ksmc`，可能是整串学院安排考试名称），原样显示。 */
+    val examName: String = "",
 )
 
 /** 考试相对「现在」的状态。 */
@@ -109,7 +117,9 @@ fun Exam.countdown(now: LocalDateTime = LocalDateTime.now()): ExamCountdown {
  *
  * [termKey] 是教务的「2024-2025 第1学期」这种展示名，[termOrder] 是它的排序值
  * （学年起始年 × 10 + 第几学期），学期分组和「从新到旧」都按后者排。
- * [score] 是可整理的数值分；等级制（优秀 / 及格）没有数值时为 null，但 [scoreText] 永远有原文。
+ * [score] 只放教务原文给出的数值分（`bfzcj` / `cj` 能解析成数字时）；等级制（优秀 / 及格）、
+ * 缓考等没有数值分时一律为 null，不拿对照表折算成数字——那会把「优秀」算进平均分和分数档。
+ * [scoreText] 永远保留教务原文。
  */
 data class Grade(
     val id: String,
@@ -130,10 +140,20 @@ data class Grade(
      * 汇总卡上的加权绩点因此可能不是教务处那个数——界面必须标出来。
      */
     val gpaEstimated: Boolean = false,
-    /** 数值分是本机按等级制对照表补的（教务没给 `bfzcj`）。 */
+    /**
+     * 历史字段：旧版把等级制按对照表折成数值分时用来标记「分数是估算的」。
+     * 现在 [score] 只取教务原文数值，恒为 false，保留只为旧备份 / 旧库兼容。
+     */
     val scoreEstimated: Boolean = false,
+    /**
+     * 教务还没出分（缓考 / 待定 / 空文案）：既不算通过也不算挂科，
+     * 不计入学分、加权绩点、平均分和分数分布，界面上只看原文。
+     */
+    val pending: Boolean = false,
     /** 教务的教学班 id：查分项明细时要原样回传；老缓存没有，默认空。 */
     val jxbId: String = "",
+    /** 教务的学生 hash id（`xh_id`）：查分项明细时与 `jxb_id` 一起原样回传，老缓存为空。 */
+    val xhId: String = "",
     /** 教务原始学年码（`xnm`）：查明细时按原值回传，不用展示名推。 */
     val rawXnm: String = "",
     /** 教务原始学期码（`xqm`）：同上。 */
@@ -212,6 +232,8 @@ private fun bestAttempts(grades: List<Grade>): List<Grade> {
             return@forEach
         }
         val better = when {
+            // 还没出分（缓考）的记录排在所有已出分记录后面，不能被当成「通过」压过挂科/重修。
+            grade.pending != previous.pending -> !grade.pending
             grade.passed != previous.passed -> grade.passed
             grade.gpa != previous.gpa -> grade.gpa > previous.gpa
             else -> (grade.score ?: -1.0) > (previous.score ?: -1.0)
@@ -288,6 +310,8 @@ fun summarizeGrades(grades: List<Grade>): GradeSummary {
         var passed = 0
         var failed = 0
         termGrades.forEach { grade ->
+            // 缓考 / 未出分：只留在课程列表里展示，不参与任何统计口径。
+            if (grade.pending) return@forEach
             creditsAttempted += grade.credit
             if (grade.passed) {
                 creditsEarned += grade.credit
@@ -326,6 +350,7 @@ fun summarizeGrades(grades: List<Grade>): GradeSummary {
     var passed = 0
     var failed = 0
     effective.forEach { grade ->
+        if (grade.pending) return@forEach
         creditsAttempted += grade.credit
         if (grade.passed) {
             creditsEarned += grade.credit
@@ -347,7 +372,7 @@ fun summarizeGrades(grades: List<Grade>): GradeSummary {
         totalCreditsAttempted = round2(creditsAttempted),
         weightedGpa = if (gpaDenom > 0) round2(gpaSum / gpaDenom) else 0.0,
         weightedAvgScore = if (scoreDenom > 0) round2(scoreSum / scoreDenom) else 0.0,
-        totalCourses = effective.size,
+        totalCourses = effective.count { !it.pending },
         passedCourses = passed,
         failedCourses = failed,
         terms = terms,

@@ -3,6 +3,7 @@ package com.hischedule.app
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import com.hischedule.app.scraper.JwFingerprintStore
 import com.hischedule.app.scraper.JwNativeRouter
 import com.hischedule.app.ui.widget.WidgetRefresh
 import kotlinx.coroutines.CoroutineScope
@@ -13,12 +14,14 @@ import kotlinx.coroutines.launch
 /**
  * 进程级入口：只做「进程一启动就该装好」的事。
  *
- * 目前只有桌面挂件刷新。放在 Application 而不是 MainActivity：
- * 进程一起来就重画挂件、排好下一批边界闹钟，不必等用户打开 App。
+ * 目前有教务设备指纹初始化、网络变化监听与桌面挂件刷新。放在 Application 而不是 MainActivity：
+ * 进程一起来就备好这些进程级状态，不必等用户打开 App。
  */
 class HiScheduleApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // 持久化 CAS 设备指纹：让教务每次都把本 App 认作同一台设备。
+        JwFingerprintStore.initialize(this)
         installJwNetworkInvalidation()
         // 桌面挂件：进程一起来就按当前数据重画、并把下一批边界闹钟排上。
         // 用户打开过 App 之后回到桌面，看到的不再是上一次的旧内容；

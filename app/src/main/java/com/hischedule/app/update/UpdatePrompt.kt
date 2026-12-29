@@ -22,8 +22,18 @@ object UpdatePrompt {
     private const val PREFS = "update_prompt"
     private const val KEY_MANUAL_SEEN_VERSION = "manual_seen_version"
 
-    /** 待提示的新版本；null 表示当前没有更新卡片。 */
+    /** 当前的更新卡片内容；null 表示没有可展示的更新。 */
     var release by mutableStateOf<Updater.ReleaseInfo?>(null)
+        private set
+
+    /**
+     * 卡片此刻是否显示。
+     *
+     * 点「后台下载」/ 点遮罩 / 返回只把它置 false，不清 [release]：
+     * 下载继续在后台跑，关于页「检查更新」行仍能凭 [release] 把同一张进度卡再叫出来，
+     * 不用重新联网检查、也不会因为冷启动自动检查没落过 UpdateCheckState 而找不到版本信息。
+     */
+    var visible by mutableStateOf(false)
         private set
 
     /** 这次提示对应的下载源：跟着「展示卡片」那一刻的设置走，卡片里点下载直接用它。 */
@@ -37,10 +47,12 @@ object UpdatePrompt {
     fun show(release: Updater.ReleaseInfo, downloadSource: DownloadSource = DownloadSource.GITEE) {
         this.release = release
         this.downloadSource = downloadSource
+        visible = true
     }
 
+    /** 隐藏卡片（不丢 [release]：下载中可从关于页重新打开）。 */
     fun dismiss() {
-        release = null
+        visible = false
     }
 
     /** 关于页发起手动检查时调用：手动检查优先于冷启动的自动检查。 */
@@ -64,6 +76,7 @@ object UpdatePrompt {
     fun resetForLaunch() {
         manualChecked = false
         release = null
+        visible = false
         downloadSource = DownloadSource.GITEE
     }
 

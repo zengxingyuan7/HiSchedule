@@ -129,9 +129,11 @@ object UpdateDownloadManager {
             // 中途失败 / 取消时旧记录指向的文件已经不在了，留着只会让下次启动空欢喜。
             clearPersisted(appContext)
             val seq = ++downloadSeq
-            // 不在这里同步切成 Downloading(0)：所有源都探不通时请求会很快失败，
-            // 先亮出进度条再消失看着就是「闪一下」。等探测完、连上源拿到响应后
-            // 由 [ApkDownloader] 回调首次进度（0 或续传进度）再切 Downloading；连不上就直接落到 Failed。
+            // 立即切到 Downloading(0)，进度条 / 关于页行底细条当场出现。
+            // 以前等首次进度回调（连上源、拿到响应）才切状态，用户会对着没反应的卡片干等 DNS 与首包。
+            // 断网与「没有 APK 资产」在上面已同步拦掉，不会出现「进度条亮一下又消失」；
+            // 连不上时落到 Failed 覆盖，卡片直接出失败原因。
+            _state.value = State.Downloading(0)
             job = scope.launch {
                 try {
                     // 直接把用户选定的下载源交给 [ApkDownloader]，下载前不再测速；

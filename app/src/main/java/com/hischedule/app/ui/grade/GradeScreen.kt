@@ -265,13 +265,14 @@ fun GradeScreen(
                                         trailing = {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 // 分数固定成右侧一列：所有行的数字右缘对齐，扫读时只走一条竖线。
-                                                // 没通过的分数用危险色标住，一眼就知道哪门要重修。
+                                                // 没通过的分数用危险色标住，一眼就知道哪门要重修；
+                                                // 缓考 / 未出分（pending）不是挂科，保持普通主色。
                                                 Text(
                                                     text = grade.scoreText,
                                                     style = AppTabular,
                                                     fontSize = AppType.Title,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (grade.passed) TextPrimary else DangerInk,
+                                                    color = if (grade.passed || grade.pending) TextPrimary else DangerInk,
                                                     textAlign = TextAlign.End,
                                                     maxLines = 1,
                                                     softWrap = false,

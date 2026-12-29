@@ -88,6 +88,10 @@ data class ExamEntity(
     val seat: String,
     val campus: String,
     val invigilator: String,
+    /** 考试方式原文（接口 `ksfs`：闭卷 / 开卷…），原样显示。 */
+    val examMode: String = "",
+    /** 考试名称原文（接口 `ksmc`，可能是整串学院安排考试名称），原样显示。 */
+    val examName: String = "",
     /** 教务的学期展示名：「2026-2027 第1学期」。v14 之前的旧缓存按课表 id 归属，迁移时整表清掉。 */
     val termKey: String = "",
     /** 排序值：学年 × 10 + 第几学期，越大越新。 */
@@ -118,10 +122,13 @@ data class GradeEntity(
     val passed: Boolean,
     /** 绩点是本机折算的（教务没给官方 `jd`），界面要标「估算」。 */
     val gpaEstimated: Boolean = false,
-    /** 数值分是本机按等级制对照表补的（教务没给 `bfzcj`）。 */
+    /** 历史字段：旧版等级制折算数值分时的标记，现在恒为 false，保留兼容旧库 / 旧备份。 */
     val scoreEstimated: Boolean = false,
-    /** 教学班 id、教务原始学年 / 学期码：查分项明细时原样回传，展示用不到。 */
+    /** 教务还没出分（缓考 / 待定 / 空文案）：不参与通过、挂科、绩点与分数分布统计。 */
+    val pending: Boolean = false,
+    /** 教学班 id、学生 hash id、教务原始学年 / 学期码：查分项明细时原样回传，展示用不到。 */
     val jxbId: String = "",
+    val xhId: String = "",
     val rawXnm: String = "",
     val rawXqm: String = "",
     /** 分项明细缓存，`GradeSubScore` 列表的 JSON 文本；空串表示还没抓过。 */
@@ -426,7 +433,7 @@ interface ScheduleDao {
         ExamEntity::class,
         GradeEntity::class,
     ],
-    version = 16,
+    version = 18,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -680,6 +687,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v16 → v17：考试表补存接口原文的两列（`ksfs` 考试方式、`ksmc` 考试名称）。
+         *
+         * 只加列、不搬数据：旧行留空，下次刷新考试时重新写入。
+         */
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE exams ADD COLUMN examMode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exams ADD COLUMN examName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+
+        /**
+         * v17 → v18：成绩表补两列——`pending`（缓考 / 未出分，不参与统计）与
+         * `xhId`（查分项明细时与 `jxb_id` 一起回传）。
+         *
+         * 只加列、不搬数据：旧行 `pending=0`、`xhId=''`，下次刷新成绩时重新解析写入。
+         */
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE grades ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE grades ADD COLUMN xhId TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "hischedule.db")
                 .addMigrations(
@@ -698,6 +731,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
+                    MIGRATION_16_17,
+                    MIGRATION_17_18,
                 )
                 .build()
                 .also { instance = it }

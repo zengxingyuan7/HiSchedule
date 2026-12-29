@@ -109,6 +109,8 @@ class BackupJsonTest {
                 seat = "12",
                 campus = "湖光校区",
                 invigilator = "王老师",
+                examMode = "闭卷",
+                examName = "2026-2027-1学院安排考试（湖光、海滨校区）",
             ),
             // 时间待定的考试：日期时间全空，只留原文。
             Exam(
@@ -145,6 +147,8 @@ class BackupJsonTest {
                 passed = true,
                 gpaEstimated = true,
                 scoreEstimated = true,
+                jxbId = "JXB-1",
+                xhId = "XH-1",
             ),
             Grade(
                 id = "grade-2",
@@ -160,6 +164,24 @@ class BackupJsonTest {
                 examNature = "考试",
                 teacher = "陈老师",
                 passed = true,
+            ),
+            Grade(
+                id = "grade-3",
+                courseName = "线性代数",
+                courseCode = "A0301",
+                termKey = "2025-2026 第1学期",
+                termOrder = 20251,
+                credit = 2.0,
+                scoreText = "缓考",
+                score = null,
+                gpa = 0.0,
+                category = "必修",
+                examNature = "正常考试",
+                teacher = "李老师",
+                passed = false,
+                pending = true,
+                jxbId = "JXB-3",
+                xhId = "XH-1",
             ),
         ),
         settings = BackupSettings(
@@ -207,6 +229,9 @@ class BackupJsonTest {
         assertNull(grade.score)
         assertTrue(grade.gpaEstimated)
         assertTrue(grade.scoreEstimated)
+        assertEquals("JXB-1", grade.jxbId)
+        assertEquals("XH-1", grade.xhId)
+        assertTrue(parsed.grades.first { it.id == "grade-3" }.pending)
         assertFalse(parsed.grades.first { it.id == "grade-2" }.gpaEstimated)
     }
 

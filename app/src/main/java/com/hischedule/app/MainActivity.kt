@@ -331,8 +331,9 @@ private fun AutoUpdateCheckEffect(appContext: android.content.Context) {
         }
     }
 
-    UpdatePrompt.release?.let { release ->
-        UpdateAvailableDialog(release = release, onDismiss = { UpdatePrompt.dismiss() })
+    val pendingRelease = UpdatePrompt.release
+    if (pendingRelease != null && UpdatePrompt.visible) {
+        UpdateAvailableDialog(release = pendingRelease, onDismiss = { UpdatePrompt.dismiss() })
     }
 }
 

@@ -128,12 +128,11 @@ class JwNativeSession(private val channel: JwNativeChannel) {
      * 不报这个指纹的话：假账号仍能正常回「密码错误」（401），但**真实账号密码通过后**
      * 服务端进二次认证时拿不到指纹，直接抛 HTTP 500 空响应——2026-12-17 那次
      * 「登录失败（HTTP 500）」就是这么来的。这里按页面脚本的行为补上这一跳。
+     *
+     * 指纹由 [JwFingerprintStore] 持久化复用（模拟浏览器长期保留同一指纹），
+     * 清 Cookie / 重启进程都不换，避免服务端每次都把 App 当陌生设备弹二次认证。
      */
-    private val browserFingerprint: String by lazy {
-        val bytes = ByteArray(16)
-        SecureRandom().nextBytes(bytes)
-        bytes.joinToString("") { "%02x".format(it) }
-    }
+    private val browserFingerprint: String get() = JwFingerprintStore.current()
 
     /** 本轮 Cookie 罐里是否已经绑过指纹。清 Cookie 时要一起复位。 */
     private var fingerprintBound = false

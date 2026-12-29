@@ -1,6 +1,7 @@
 package com.hischedule.app.scraper
 
 import android.content.Context
+import com.hischedule.app.domain.EXAM_LOCATION_TBD
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.Grade
 import com.hischedule.app.domain.GradeSubScore
@@ -42,6 +43,14 @@ class JwNotSignedInException(message: String) : IOException(message)
  * 两条都没有才报「请先去导入课表登录一次」：登录是导课页的活，这两页只做只读查询。
  */
 object JwExamGradeSync {
+
+    /** 单页请求条数与最多翻几页（防御服务端翻页异常导致死循环）。 */
+    private const val EXAM_PAGE_SIZE = 100
+    private const val MAX_EXAM_PAGES = 20
+
+    /** 成绩一次取全部学期，同样按 totalCount 翻页，避免服务端对 showCount 封顶时悄悄漏课。 */
+    private const val GRADE_PAGE_SIZE = 100
+    private const val MAX_GRADE_PAGES = 20
 
     /** 正方不同版本挂在三个路径上（`gnmkdm` 也不一样）：按顺序试，第一个通的就用。 */
     private val EXAM_PATHS = listOf(
@@ -206,28 +215,60 @@ object JwExamGradeSync {
      * 和成绩的 `termKey` / `termOrder` 同一套写法——两页的「学年 / 学期」才能对上同一个值。
      */
     fun fetchExams(session: JwNativeSession, term: JwTerm): List<Exam> {
-        val now = System.currentTimeMillis()
-        val body = form(
-            "xnm" to term.xnm,
-            "xqm" to term.xqm,
-            "ksmcdmb_id" to "",
-            "kch" to "",
-            "kc" to "",
-            "ksrq" to "",
-            "kkbm_id" to "",
-            "_search" to "false",
-            "nd" to now.toString(),
-            "queryModel.showCount" to "100",
-            "queryModel.currentPage" to "1",
-            "queryModel.sortName" to "",
-            "queryModel.sortOrder" to "asc",
-            "time" to "0",
-        )
-        val text = postAny(session, EXAM_PATHS, body, ::looksLikeJson)
-        if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
-            throw JwSessionExpiredException("登录已过期，请重新登录")
+        // 一页一页翻到 totalCount 为止：不同学校/部署对 queryModel.showCount 的上限不一致
+        // （实测广海默认 15 条一页），只取第一页会在考试多的学期悄悄漏场。
+        val seen = LinkedHashSet<String>()
+        val all = mutableListOf<Exam>()
+        var page = 1
+        while (page <= MAX_EXAM_PAGES) {
+            val body = form(
+                "xnm" to term.xnm,
+                "xqm" to term.xqm,
+                "ksmcdmb_id" to "",
+                "kch" to "",
+                "kc" to "",
+                "ksrq" to "",
+                "kkbm_id" to "",
+                "_search" to "false",
+                "nd" to System.currentTimeMillis().toString(),
+                "queryModel.showCount" to EXAM_PAGE_SIZE.toString(),
+                "queryModel.currentPage" to page.toString(),
+                // 与页面实测请求原样对齐：jqGrid 发的是一个空格，URL 编码后就是 `sortName=+`。
+                "queryModel.sortName" to " ",
+                "queryModel.sortOrder" to "asc",
+                "time" to "0",
+            )
+            val text = postAny(session, EXAM_PATHS, body, ::looksLikeJson)
+            if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+                throw JwSessionExpiredException("登录已过期，请重新登录")
+            }
+            val before = all.size
+            parseExams(text, term).forEach { exam ->
+                if (seen.add(exam.id)) all += exam
+            }
+            val total = totalCountOf(text) ?: break
+            if (all.size >= total) break
+            // 这一页没带来任何新考试（服务端忽略翻页 / 已到末页）：停下，免得死循环。
+            if (all.size == before) break
+            page++
         }
-        return parseExams(text, term)
+        return all
+    }
+
+    /** 响应里的总条数（`totalCount`，个别版本叫 `totalResult` / `total`）；读不到返回 null。 */
+    private fun totalCountOf(json: String): Int? {
+        val root = runCatching { JSONTokener(json).nextValue() }.getOrNull() as? JSONObject
+            ?: return null
+        for (key in listOf("totalCount", "totalResult", "total")) {
+            if (!root.has(key)) continue
+            val n = when (val raw = root.opt(key)) {
+                is Number -> raw.toInt()
+                is String -> raw.trim().toIntOrNull()
+                else -> null
+            }
+            if (n != null && n >= 0) return n
+        }
+        return null
     }
 
     /** 解析正方 `/kwgl/kscx_cxXsksxxIndex.html?doType=query` 的 JSON。 */
@@ -256,18 +297,15 @@ object JwExamGradeSync {
                     }
                 }.orEmpty()
             }
-            val location = first(item, "cdmc", "jsmc", "ksdd").ifBlank { "考场待公布" }
-            val seat = first(item, "zwh", "jsz")
-            // 原串可能是「开卷 · 正常考试」，也可能是一整串学院安排考试的元信息。
-            // 落库前压成短标签（口径同参考实现的 getShortExamBadgeLabel），
-            // 免得列表里一枚徽章把课程名整行挤没。
-            val examType = shortExamType(
-                listOf(first(item, "ksfs"), first(item, "ksxzmc"))
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-                    .ifBlank { first(item, "ksmc") }
-                    .ifBlank { "期末考试" }
-            )
+            val location = first(item, "cdmc", "jsmc", "ksdd").ifBlank { EXAM_LOCATION_TBD }
+            // 广海页面配置 xskszh=0，官方列表不显示座位列、接口也不返回 zwh；保留读取是为
+            // 将来学校开启后能直接用。`jsz` 是旧版本猜测的字段，实测不存在，不再读。
+            val seat = first(item, "zwh")
+            // 考试性质优先从考试名称/考核方式里找（补考、重修、期末…），找不到才退回
+            // 答卷形式 ksfs（闭卷/开卷/机考）；只剩 ksmc 长串时交给 shortExamType 压短。
+            val examType = examBadgeOf(item)
+            val examMode = first(item, "ksfs")
+            val examName = first(item, "ksmc")
 
             val dedup = "$courseName|$rawTime|$location|$seat"
             if (!seen.add(dedup)) continue
@@ -281,6 +319,8 @@ object JwExamGradeSync {
                 courseName = courseName,
                 courseCode = first(item, "kch", "kch_id"),
                 examType = examType,
+                examMode = examMode,
+                examName = examName,
                 date = time.date,
                 start = time.start,
                 end = time.end,
@@ -288,13 +328,41 @@ object JwExamGradeSync {
                 location = location,
                 seat = seat,
                 campus = first(item, "cdxqmc", "xqmc"),
-                invigilator = first(item, "jklsmc", "xm"),
+                // 实测响应里没有监考人字段：`xm` 是考生姓名（当前登录学生本人），
+                // `jsxx` 是任课教师，都不能当监考人。没有就留空。
+                invigilator = "",
             )
         }
         return exams
     }
 
     private class ExamTime(val date: LocalDate?, val start: LocalTime?, val end: LocalTime?)
+
+    /** 能从考试名称 / 考核方式里认出考试性质的关键词（与 [shortExamType] 同一套口径）。 */
+    private val EXAM_NATURE_KEYWORDS = listOf(
+        "期末", "期中", "补考", "缓考", "重修", "测验", "小测", "机考", "上机", "答辩",
+    )
+
+    /**
+     * 考试徽章文案：先认性质（考试名称、考核方式 `khfs` 里的补考/重修/期末…），
+     * 认不出再退回答卷形式 `ksfs`（闭卷/开卷/机考），最后才拿 `ksmc` 压短。
+     *
+     * 实测数据：`ksfs="闭卷"`、`khfs="考试"`、`ksmc="2026-2027-1学院安排考试（湖光、海滨校区）"`。
+     * 只拼 `ksfs` 会让补考/重修场次也一律显示成「闭卷」，所以性质优先。
+     */
+    private fun examBadgeOf(item: JSONObject): String {
+        val ksfs = first(item, "ksfs")
+        val khfs = first(item, "khfs")
+        val ksmc = first(item, "ksmc")
+        val nature = listOf(ksmc, khfs).filter { it.isNotBlank() }.joinToString(" ")
+        if (EXAM_NATURE_KEYWORDS.any { nature.contains(it) }) return shortExamType(nature)
+        return when {
+            ksfs.isNotBlank() -> shortExamType(ksfs)
+            khfs.isNotBlank() -> shortExamType(khfs)
+            ksmc.isNotBlank() -> shortExamType(ksmc)
+            else -> "期末考试"
+        }
+    }
 
     /**
      * 从「2026-06-18(09:00-11:00)」「2026年06月18日 14:30~16:30」这类自由文本里抠日期与时段。
@@ -330,24 +398,48 @@ object JwExamGradeSync {
 
     // ---------------------------------------------------------------- 成绩
 
-    /** 一次拿全部学期：`xnm` / `xqm` 留空，正方会把这个学生的成绩都返回。 */
+    /**
+     * 一次拿全部学期：`xnm` / `xqm` 留空，正方会把这个学生的成绩都返回。
+     *
+     * 按响应 `totalCount` 翻页：实测默认一页 15 条，服务端对 `queryModel.showCount`
+     * 可能有上限，只取第一页会悄悄截断，而刷新的结果是整表覆盖本地缓存。
+     * 参数与页面实测请求对齐（`sfzgcj/cxbkjgcj/kcbj/pkey` 留空、`sortName` 为空格）。
+     */
     fun fetchGrades(session: JwNativeSession): List<Grade> {
-        val body = form(
-            "xnm" to "",
-            "xqm" to "",
-            "_search" to "false",
-            "nd" to System.currentTimeMillis().toString(),
-            "queryModel.showCount" to "5000",
-            "queryModel.currentPage" to "1",
-            "queryModel.sortName" to "",
-            "queryModel.sortOrder" to "asc",
-            "time" to "0",
-        )
-        val text = postAny(session, GRADE_PATHS, body, ::looksLikeJson)
-        if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
-            throw JwSessionExpiredException("登录已过期，请重新登录")
+        val all = LinkedHashMap<String, Grade>()
+        var page = 1
+        while (page <= MAX_GRADE_PAGES) {
+            val body = form(
+                "xnm" to "",
+                "xqm" to "",
+                "sfzgcj" to "",
+                "cxbkjgcj" to "",
+                "kcbj" to "",
+                "pkey" to "",
+                "_search" to "false",
+                "nd" to System.currentTimeMillis().toString(),
+                "queryModel.showCount" to GRADE_PAGE_SIZE.toString(),
+                "queryModel.currentPage" to page.toString(),
+                // jqGrid 页面实测发的是一个空格，表单编码后就是 `sortName=+`。
+                "queryModel.sortName" to " ",
+                "queryModel.sortOrder" to "asc",
+                "time" to "0",
+            )
+            val text = postAny(session, GRADE_PATHS, body, ::looksLikeJson)
+            if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
+                throw JwSessionExpiredException("登录已过期，请重新登录")
+            }
+            val before = all.size
+            parseGrades(text).forEach { grade -> all.putIfAbsent(grade.id, grade) }
+            val total = totalCountOf(text) ?: break
+            if (all.size >= total) break
+            // 这一页没带来任何新成绩（服务端忽略翻页 / 已到末页）：停下，免得死循环。
+            if (all.size == before) break
+            page++
         }
-        return parseGrades(text)
+        return all.values.sortedWith(
+            compareByDescending<Grade> { it.termOrder }.thenByDescending { it.credit },
+        )
     }
 
     /** 解析正方 `/cjcx/cjcx_cxXsgrcj.html?doType=query` 的 JSON。 */
@@ -366,19 +458,25 @@ object JwExamGradeSync {
             val scoreText = first(item, "cj", "bfzcj")
             val scoreRaw = first(item, "bfzcj", "cj").toDoubleOrNull()
             val mapped = TEXT_SCORES[scoreText]
-            val score = scoreRaw ?: mapped?.score
+            // 数值分只取教务原文：等级制（优秀 / 及格）保持 null，交给对照表只算 gpa/passed，
+            // 不再折成 95 / 65 这种假数字混进平均分和分数分布。
+            val score = scoreRaw
+            // 缓考 / 待定 / 空文案：教务还没出分，既不算通过也不算挂科（pending）。
+            val pending = scoreRaw == null && mapped == null
 
             // 负数 / 缺失都当「教务没给官方绩点」。
             val officialGpa = first(item, "jd").toDoubleOrNull()?.takeIf { it >= 0 }
             // 教务没给绩点时本机按分数折算（60 分起每 10 分 1 个绩点），等级制用对照表。
             // 这两种都算「估算」，要逐条标出来：汇总卡上的加权绩点会用到它们。
             val gpa = when {
+                pending -> 0.0
                 officialGpa != null -> officialGpa
                 mapped != null -> mapped.gpa
                 score != null -> scoreToGpa(score)
                 else -> 0.0
             }
             val passed = when {
+                pending -> false
                 officialGpa != null -> officialGpa > 0 || (score ?: 0.0) >= 60
                 mapped != null -> mapped.passed
                 else -> (score ?: 0.0) >= 60
@@ -394,8 +492,12 @@ object JwExamGradeSync {
             val dedup = "${courseCode.ifBlank { courseName }}|$termKey|$examNature|$scoreText"
             if (!seen.add(dedup)) continue
 
+            val jxbId = first(item, "jxb_id")
+            // id 不绑行号：同一条成绩在列表里换位置（排序变化）时，已缓存的分项明细仍能按 id 对上；
+            // 缺 jxb_id 的老格式才退回行号。后缀带上性质与分数文字，避免同教学班多行相撞。
+            val idKey = jxbId.ifBlank { "row-$i-${courseCode.ifBlank { courseName }}" }
             grades += Grade(
-                id = "grade-$i-$courseCode-$termKey",
+                id = "grade-$idKey-$termKey-$examNature-$scoreText",
                 courseName = courseName,
                 courseCode = courseCode,
                 termKey = termKey,
@@ -408,9 +510,11 @@ object JwExamGradeSync {
                 examNature = examNature,
                 teacher = first(item, "jsxm"),
                 passed = passed,
-                gpaEstimated = officialGpa == null && (mapped != null || score != null),
-                scoreEstimated = scoreRaw == null && mapped != null,
-                jxbId = first(item, "jxb_id"),
+                gpaEstimated = !pending && officialGpa == null && (mapped != null || score != null),
+                scoreEstimated = false,
+                pending = pending,
+                jxbId = jxbId,
+                xhId = first(item, "xh_id"),
                 rawXnm = first(item, "xnm"),
                 rawXqm = first(item, "xqm"),
             )
@@ -424,30 +528,43 @@ object JwExamGradeSync {
      * 抓一门课的成绩分项（平时 / 期末 …）。
      *
      * [Grade.jxbId] 是正方认课的唯一键，为空就别发请求——拿课名去查同名课或查不到，
-     * 结果不可信。两个明细路径只取第一份能解析出内容的；都拿不到就返回空列表，
-     * 这是点开课程行的附加快照，不该因为一门课没明细就把整页说成失败。
+     * 结果不可信。参数照页面 `ckCjxqLink` 原样带 `jxb_id/xnm/xqm/xh_id/kcmc`。
+     *
+     * 两个明细路径只取第一份能解析出内容的。区分两种「空」：
+     * - 教务真的返回了页面 / JSON 但没有分项行 → 返回空列表（页面显示「教务没有给出分项明细」）；
+     * - 两个路径都抛异常（断网 / 超时 / 5xx）→ 抛出最后一个异常，
+     *   不能让页面把「这次没拿到」说成「教务没给」，并允许用户重试。
      */
     fun fetchGradeSubScores(session: JwNativeSession, grade: Grade): List<GradeSubScore> {
         if (grade.jxbId.isBlank()) return emptyList()
         val body = form(
+            "jxb_id" to grade.jxbId,
             "xnm" to grade.rawXnm,
             "xqm" to grade.rawXqm,
-            "jxb_id" to grade.jxbId,
+            "xh_id" to grade.xhId,
             "kcmc" to grade.courseName,
         )
+        var lastError: Exception? = null
+        var gotResponse = false
         GRADE_DETAIL_PATHS.forEach { path ->
             val text = try {
                 session.postApi(path, body)
             } catch (e: JwSessionExpiredException) {
                 throw e
             } catch (e: Exception) {
+                lastError = e
                 return@forEach
             }
             if (session.isCasLoginPage(text) || text.contains("统一身份认证")) {
                 throw JwSessionExpiredException("登录已过期，请重新登录")
             }
+            gotResponse = true
             val parsed = parseGradeSubScores(text)
             if (parsed.isNotEmpty()) return parsed
+        }
+        val last = lastError
+        if (!gotResponse && last != null) {
+            throw IOException(last.message ?: "获取分项成绩失败", last)
         }
         return emptyList()
     }
@@ -592,25 +709,27 @@ object JwExamGradeSync {
         return Math.round((score - 50) / 10 * 100) / 100.0
     }
 
-    private class TextScore(val score: Double, val gpa: Double, val passed: Boolean)
+    private class TextScore(val gpa: Double, val passed: Boolean)
 
-    /** 等级制成绩的折算表（与参考实现逐项一致）。 */
+    /**
+     * 等级制成绩的折算表：只用来补 `passed` 与估算 `gpa`，**不再折算数值分**。
+     * 「缓考」不在表里——它属于未出分（pending），既不算通过也不算挂科。
+     */
     private val TEXT_SCORES: Map<String, TextScore> = mapOf(
-        "优秀" to TextScore(95.0, 4.5, true),
-        "优" to TextScore(95.0, 4.5, true),
-        "良好" to TextScore(85.0, 3.5, true),
-        "良" to TextScore(85.0, 3.5, true),
-        "中等" to TextScore(75.0, 2.5, true),
-        "中" to TextScore(75.0, 2.5, true),
-        "及格" to TextScore(65.0, 1.5, true),
-        "合格" to TextScore(80.0, 3.0, true),
-        "通过" to TextScore(80.0, 3.0, true),
-        "免修" to TextScore(85.0, 3.5, true),
-        "不及格" to TextScore(50.0, 0.0, false),
-        "不合格" to TextScore(50.0, 0.0, false),
-        "未通过" to TextScore(50.0, 0.0, false),
-        "缺考" to TextScore(0.0, 0.0, false),
-        "缓考" to TextScore(0.0, 0.0, false),
+        "优秀" to TextScore(4.5, true),
+        "优" to TextScore(4.5, true),
+        "良好" to TextScore(3.5, true),
+        "良" to TextScore(3.5, true),
+        "中等" to TextScore(2.5, true),
+        "中" to TextScore(2.5, true),
+        "及格" to TextScore(1.5, true),
+        "合格" to TextScore(3.0, true),
+        "通过" to TextScore(3.0, true),
+        "免修" to TextScore(3.5, true),
+        "不及格" to TextScore(0.0, false),
+        "不合格" to TextScore(0.0, false),
+        "未通过" to TextScore(0.0, false),
+        "缺考" to TextScore(0.0, false),
     )
 
     // ---------------------------------------------------------------- 工具

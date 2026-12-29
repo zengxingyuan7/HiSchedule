@@ -43,8 +43,8 @@ object JwEmptyRoomSync {
     /** 教务单页最多返回的条数（`queryModel.showCount`）。 */
     private const val PAGE_SIZE = 200
 
-    /** 翻页上限：200×10 足够覆盖单个校区一个时段，也防止接口异常时无限翻页。 */
-    private const val MAX_PAGES = 10
+    /** 翻页上限：200×50 足够覆盖单个校区一个时段，也防止接口异常时无限翻页。 */
+    private const val MAX_PAGES = 50
 
     /** 查询页上的校区下拉。 */
     data class Options(
@@ -60,7 +60,7 @@ object JwEmptyRoomSync {
      */
     fun fetchOptions(session: JwNativeSession): Options {
         val html = session.getPage(PAGE_PATH, refererPath = PAGE_PATH)
-        if (session.isCasLoginPage(html)) {
+        if (session.isCasLoginPage(html) || html.contains("统一身份认证")) {
             throw JwSessionExpiredException("登录已过期，请重新登录")
         }
         val doc = Jsoup.parse(html)
@@ -173,15 +173,28 @@ object JwEmptyRoomSync {
                     added++
                 }
             }
-            // 短页 = 最后一页；总数已够 / 这一页全是重复（服务端没认分页参数）也停，
-            // 避免无限翻页。
-            if (parsed.rooms.size < PAGE_SIZE) break
-            if (total != null && all.size >= total) break
-            if (added == 0) break
+            // 优先按教务报的总数判停：服务端可能把单页条数压到比 PAGE_SIZE 小，
+            // 此时「短页 = 最后一页」会把后面的页悄悄丢掉。总数未知时才用短页兜底；
+            // 这一页全是重复（服务端没认分页参数）或没有新增也停，避免无限翻页。
+            if (shouldStopPaging(parsed.rooms.size, total, all.size, added)) break
             pageIndex++
         }
         // 按楼栋、教室号排：同一栋楼挨在一起，页面上正好一组一张卡。
         return all.sortedWith(compareBy({ it.building }, { it.name }))
+    }
+
+    /**
+     * 一页查完后是否停止翻页。
+     *
+     * - 教务报了总数（[total]）：只看累计去重数是否够数，不看本页条数——服务端封顶
+     *   `showCount` 时每页都短，短页不代表最后一页。
+     * - 总数未知：本页条数少于请求的 [PAGE_SIZE] 才是最后一页。
+     * - 本页一条新教室都没有（[added] == 0）：最后一页或服务端没认分页参数，停。
+     */
+    internal fun shouldStopPaging(pageCount: Int, total: Int?, collected: Int, added: Int): Boolean {
+        if (added == 0) return true
+        if (total != null) return collected >= total
+        return pageCount < PAGE_SIZE
     }
 
     private fun queryBody(

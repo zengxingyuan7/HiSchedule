@@ -1,10 +1,13 @@
 package com.hischedule.app
 
 import com.hischedule.app.domain.EmptyRoom
+import com.hischedule.app.domain.Semester
 import com.hischedule.app.domain.emptyRoomBuildingOptions
 import com.hischedule.app.domain.filterEmptyRoomsByCampus
 import com.hischedule.app.scraper.JwEmptyRoomSync
+import com.hischedule.app.ui.emptyroom.clampEmptyRoomDefaultDate
 import java.io.IOException
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -87,6 +90,36 @@ class EmptyRoomTest {
         )
 
         assertEquals(rooms, filterEmptyRoomsByCampus(rooms, "湖光校区"))
+    }
+
+    @Test
+    fun `pagination trusts total instead of short page`() {
+        // 服务端把单页封顶在 15 条时，短页并不代表最后一页：按总数继续翻。
+        assertTrue(!JwEmptyRoomSync.shouldStopPaging(pageCount = 15, total = 41, collected = 15, added = 15))
+        assertTrue(!JwEmptyRoomSync.shouldStopPaging(pageCount = 15, total = 41, collected = 30, added = 15))
+        assertTrue(JwEmptyRoomSync.shouldStopPaging(pageCount = 15, total = 41, collected = 41, added = 11))
+        // 总数未知时才退回「短页 = 末页」。
+        assertTrue(JwEmptyRoomSync.shouldStopPaging(pageCount = 15, total = null, collected = 15, added = 15))
+        assertTrue(!JwEmptyRoomSync.shouldStopPaging(pageCount = 200, total = null, collected = 200, added = 200))
+        // 本页没有新增（服务端不认分页）就停，防止无限翻页。
+        assertTrue(JwEmptyRoomSync.shouldStopPaging(pageCount = 15, total = 41, collected = 15, added = 0))
+    }
+
+    @Test
+    fun `default date after last day of term clamps back to today`() {
+        val semester = Semester(
+            id = "s1",
+            name = "2026-2027 第1学期",
+            startDate = LocalDate.of(2026, 9, 7),
+            totalWeeks = 20,
+        )
+        val lastDay = LocalDate.of(2027, 1, 24)
+        val tomorrow = lastDay.plusDays(1)
+
+        assertEquals(lastDay, clampEmptyRoomDefaultDate(lastDay, lastDay, semester))
+        assertEquals(lastDay, clampEmptyRoomDefaultDate(tomorrow, lastDay, semester))
+        // 开学日未知：不判断范围，原样返回。
+        assertEquals(tomorrow, clampEmptyRoomDefaultDate(tomorrow, lastDay, semester.copy(startDate = null)))
     }
 
     @Test

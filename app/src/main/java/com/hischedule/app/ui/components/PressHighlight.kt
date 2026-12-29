@@ -118,8 +118,16 @@ fun Modifier.heldPressHighlight(active: Boolean, color: Color): Modifier {
  * 以前更新日志页自己写了一份私有的 `Modifier.noRippleClick`，现在只有这一份。
  */
 fun Modifier.noRippleClick(onClick: () -> Unit): Modifier =
+    noRippleClick(onClickLabel = null, onClick = onClick)
+
+/** 需要读屏动作描述时传 [onClickLabel]（如「换一张验证码」「重新发送验证码」）。 */
+fun Modifier.noRippleClick(
+    onClickLabel: String?,
+    onClick: () -> Unit,
+): Modifier =
     this.clickable(
         interactionSource = null,
         indication = null,
+        onClickLabel = onClickLabel,
         onClick = onClick,
     )

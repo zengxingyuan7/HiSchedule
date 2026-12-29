@@ -1,6 +1,7 @@
 package com.hischedule.app.ui
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -90,10 +91,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
 import com.hischedule.app.data.NavStateStore
@@ -181,8 +184,11 @@ private const val ROUTE_EMPTY_ROOMS = "emptyRooms"
 private const val ROUTE_CHANGELOG = "changelog"
 private const val ROUTE_LICENSES = "licenses"
 
-/** 许可证正文页：只带一个许可标识（gpl-3.0 / apache-2.0 / mit），正文从 assets 读。 */
-private const val ROUTE_LICENSE_TEXT = "license/{doc}"
+/**
+ * 许可证正文页：带许可标识（gpl-3.0 / apache-2.0 / mit）与可选的入口标题。
+ * 第三方组件共用一份 Apache 正文，但顶栏要显示所点组件名，所以标题随路由走。
+ */
+private const val ROUTE_LICENSE_TEXT = "license/{doc}?title={title}"
 
 /**
  * 冷启动可以照原样恢复的二级页。
@@ -1544,17 +1550,27 @@ fun AppRoot(
                         subPage(ROUTE_LICENSES) {
                             LicenseScreen(
                                 onBack = popBack,
-                                onOpenText = { doc ->
-                                    navigateSub("license/${doc.key}")
+                                onOpenText = { doc, title ->
+                                    val titleArg = if (title != null) "?title=${Uri.encode(title)}" else ""
+                                    navigateSub("license/${doc.key}$titleArg")
                                 },
                             )
                         }
                         // 正文页带参数，走裸 composable 再自己套 SubPage：
                         // subPage() 只接受无参路由。
-                        composable(ROUTE_LICENSE_TEXT) { entry ->
+                        composable(
+                            ROUTE_LICENSE_TEXT,
+                            arguments = listOf(
+                                navArgument("title") {
+                                    type = NavType.StringType
+                                    nullable = true
+                                },
+                            ),
+                        ) { entry ->
                             SubPage {
                                 LicenseTextScreen(
                                     doc = LicenseDoc.fromKey(entry.arguments?.getString("doc")),
+                                    title = entry.arguments?.getString("title"),
                                     onBack = popBack,
                                 )
                             }

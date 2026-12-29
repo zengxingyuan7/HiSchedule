@@ -162,6 +162,17 @@ object AppType {
 }
 
 /**
+ * 长文正文配套行高。
+ *
+ * 连续阅读的法条 / 许可全文用 [AppType.Title] 17sp 配 26sp 行高（1.53 倍），
+ * 与设置行标题（17sp / 22sp）区分开：设置行要紧凑对齐，法条要留呼吸。
+ * 两边都是 sp，随系统 fontScale 同步放大，不做 2.0 字号下缩行高的事。
+ */
+object AppLineHeight {
+    val Document = 26.sp
+}
+
+/**
  * 等宽数字的 OpenType 特性值（tabular figures）。
  *
  * 默认字形是「比例数字」：`1` 比 `0` 窄，一行数字的总宽跟着内容变。数字**成列**或

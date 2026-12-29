@@ -19,6 +19,9 @@ import org.json.JSONTokener
  * `jg_id`/`zyh_id` 实际给的是学院全称与专业名）。走 [JwNativeSession.getPage]，
  * 会话失效时由它自己用 CAS 票据重握手。
  *
+ * 注：教务页面 `ckXsxx.js` 是 `POST` 同一路径、body 带 `xh_id/xh_id_code/fromXh_id/xnm/xqm`；
+ * 实测 App 的 GET 无参也会返回当前登录学生自己的学籍 JSON，所以保持 GET，不额外传参。
+ *
  * 取舍：
  * - 资料拉不到**不报错、不挡登录 / 导课**，资料页按学号兜底显示，并可手动重试；
  * - 只解析展示白名单字段，其余（身份证、手机号、照片、住址…）一律丢弃，不落盘；
@@ -134,7 +137,7 @@ object JwProfileSync {
     }
 
     /** 只取展示白名单字段；其它字段（哪怕接口给了）一律不读。 */
-    private fun parse(json: JSONObject, account: String): JwStudentProfile? {
+    internal fun parse(json: JSONObject, account: String): JwStudentProfile? {
         fun pick(vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
             json.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
         }.orEmpty()

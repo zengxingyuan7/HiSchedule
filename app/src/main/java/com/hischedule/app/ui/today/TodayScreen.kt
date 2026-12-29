@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hischedule.app.domain.EXAM_LOCATION_TBD
 import com.hischedule.app.domain.Course
 import com.hischedule.app.domain.Exam
 import com.hischedule.app.domain.ExamPhase
@@ -1065,8 +1066,12 @@ private fun examTimeText(exam: Exam): String = when {
     else -> exam.rawTime.trim()
 }
 
-/** 考场 + 座位：地点和座位之间用两格间距，和课程主视觉的 `地点 · 老师` 同一种读法。 */
+/** 考场 + 座位：地点和座位之间用两格间距，和课程主视觉的 `地点 · 老师` 同一种读法。
+ *  校区非空时放在考场前（湖光 / 海滨楼名可能重复）；考场待公布时不带校区。 */
 private fun examPlaceText(exam: Exam): String = listOfNotNull(
+    exam.campus.takeIf {
+        it.isNotBlank() && exam.location.isNotBlank() && exam.location.trim() != EXAM_LOCATION_TBD
+    }?.trim(),
     exam.location.takeIf { it.isNotBlank() },
     exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" },
 ).joinToString(" · ")

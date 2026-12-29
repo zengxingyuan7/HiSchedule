@@ -24,6 +24,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +81,12 @@ import com.hischedule.app.ui.theme.TextSecondary
  * @param trailing 行尾自定部件（开关、渠道胶囊…），与 [showChevron] 互斥使用更清爽。
  * @param pressed 外部让整行保持按压灰底（选择弹窗展开期间用）：true 时一直亮着，
  *   回 false 后按松手同一时长淡出，收起动画播完才松开。
+ * @param titleMaxLines 标题允许的最大行数，默认 1（沿用「我的」页大字号标题优先完整单行）。
+ *   只有像开源许可页的第三方组件名这类「本来就可能超长、且没有右侧灰值」的行才传 2。
+ * @param trailingBelowTitle 尾部件退到副标题行右侧（与 [titleMaxLines] 配合）：
+ *   大字号下标题占满整行不截断，标签让位到说明行。默认 false，不影响其他页面。
+ * @param clickLabel 读屏动作描述（如「查看 GPL-3.0 许可证正文」）：传入后整行合成一个
+ *   Role.Button 节点，TalkBack 直接念出点按会发生什么，而不是只念行内文字。
  * @param onClick 传 null 的行不可点、没有按压反馈，也不显示箭头。
  */
 @Composable
@@ -97,6 +106,9 @@ fun SettingsRow(
     showChevron: Boolean = true,
     enabled: Boolean = true,
     pressed: Boolean = false,
+    titleMaxLines: Int = 1,
+    trailingBelowTitle: Boolean = false,
+    clickLabel: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -136,6 +148,15 @@ fun SettingsRow(
                         indication = if (pressed) null else pressHighlight(RowPressed),
                         enabled = enabled,
                         onClick = onClick,
+                    ).then(
+                        if (clickLabel != null) {
+                            Modifier.semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = clickLabel
+                            }
+                        } else {
+                            Modifier
+                        }
                     )
                 } else {
                     Modifier
@@ -196,9 +217,10 @@ fun SettingsRow(
                     Text(
                         text = title,
                         style = rowTextStyle,
-                        // 标题只占一行、不换行：宽度不够时由右侧值让位，而不是把标题撑成两行。
-                        maxLines = 1,
-                        softWrap = false,
+                        // 默认标题只占一行、不换行：宽度不够时由右侧值让位，而不是把标题撑成两行。
+                        // 仅显式放开行数的行（如第三方组件名）才允许折行，避免大字号下被截断。
+                        maxLines = titleMaxLines,
+                        softWrap = titleMaxLines > 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -296,9 +318,17 @@ fun SettingsRow(
         } else {
             0
         }
+        // 标题放宽到多行且显式要求让位时，标签退到副标题行右侧：
+        // 2.0 字号下组件名占满整行折行，不再被标签挤成省略号（HIG Dynamic Type）。
+        val trailingOnSubtitle = titleMaxLines > 1 && trailingBelowTitle &&
+            trailing != null && subtitle != null && value == null
+        val trailingFixedWidth = if (trailingOnSubtitle) {
+            0
+        } else {
+            trailingPlaceable.width + trailingGapPx + trailingInsetPx
+        }
         val fixedWidth = iconPlaceable.width + iconGapPx + titleValueGapPx +
-            valueGapPx + valueInsetPx + trailingPlaceable.width + trailingGapPx +
-            trailingInsetPx + chevronPlaceable.width
+            valueGapPx + valueInsetPx + trailingFixedWidth + chevronPlaceable.width
         val flexibleWidth = (width - fixedWidth).coerceAtLeast(0)
 
         // 用 intrinsic 预估值的自然宽度（同一个 Measurable 不能 measure 两次，会抛
@@ -311,18 +341,29 @@ fun SettingsRow(
             0
         }
         val valueMinPx = minOf(valueIntrinsicPx, 56.dp.roundToPx())
-        // 标题先量：拿到它单行所需的完整宽度（最多到 flexibleWidth - 值的最小可见宽度）。
-        val titlePlaceable = measurables[1].measure(
-            Constraints(maxWidth = (flexibleWidth - valueMinPx).coerceAtLeast(0)),
-        )
+        // 标题先量：拿到它单行所需的完整宽度（最多到 flexibleWidth - 值的最小可见宽度）；
+        // 标签让位模式下标题独占整行，不预留尾部件宽度。
+        val titleMaxAvailablePx = if (trailingOnSubtitle) {
+            flexibleWidth
+        } else {
+            (flexibleWidth - valueMinPx).coerceAtLeast(0)
+        }
+        val titlePlaceable = measurables[1].measure(Constraints(maxWidth = titleMaxAvailablePx))
         // 值只吃标题剩下的宽度，并且不超过 valueMaxWidth；不够就折行（最多两行）再省略。
         val valueMaxPx = minOf(
             (flexibleWidth - titlePlaceable.width).coerceAtLeast(0),
             valueMaxWidthPx,
         )
         val valuePlaceable = measurables[3].measure(Constraints(maxWidth = valueMaxPx))
-        // 副标题排在标题下方，不越过值占用的区域。
-        val subtitleMaxPx = (flexibleWidth - valuePlaceable.width).coerceAtLeast(0)
+        // 副标题排在标题下方，不越过值占用的区域；标签让位时再让出标签宽度与 8dp 间距。
+        val subtitleTrailingPx = if (trailingOnSubtitle) {
+            trailingPlaceable.width + 8.dp.roundToPx() +
+                SettingsStyle.TrailingEndInset.roundToPx()
+        } else {
+            0
+        }
+        val subtitleMaxPx = (flexibleWidth - valuePlaceable.width - subtitleTrailingPx)
+            .coerceAtLeast(0)
         val subtitlePlaceable = measurables[2].measure(Constraints(maxWidth = subtitleMaxPx))
 
         val subtitleGapPx = if (subtitle != null) 5.dp.roundToPx() else 0
@@ -340,9 +381,22 @@ fun SettingsRow(
         layout(width, height) {
             val titleX = iconPlaceable.width + iconGapPx
             val chevronX = width - chevronPlaceable.width
+            val titleY = (height - titleBlockHeight) / 2
             // 尾部右缘：仅有尾部时补光学留白贴右；值在尾部左侧；无尾部时值自己按光学留白贴右。
-            val trailingX = width - trailingInsetPx - trailingGapPx -
-                (if (showChevron) chevronPlaceable.width else 0) - trailingPlaceable.width
+            // 让位模式下标签与说明同排、按光学留白贴右，不再占据标题行宽度。
+            val trailingX = if (trailingOnSubtitle) {
+                width - SettingsStyle.TrailingEndInset.roundToPx() -
+                    (if (showChevron) chevronPlaceable.width else 0) - trailingPlaceable.width
+            } else {
+                width - trailingInsetPx - trailingGapPx -
+                    (if (showChevron) chevronPlaceable.width else 0) - trailingPlaceable.width
+            }
+            val trailingY = if (trailingOnSubtitle) {
+                titleY + titlePlaceable.height + subtitleGapPx +
+                    (subtitlePlaceable.height - trailingPlaceable.height) / 2
+            } else {
+                (height - trailingPlaceable.height) / 2
+            }
             val valueX = if (trailing != null) {
                 trailingX - valueGapPx - valuePlaceable.width
             } else {
@@ -351,10 +405,9 @@ fun SettingsRow(
 
             iconPlaceable.placeRelative(0, (height - iconPlaceable.height) / 2)
             chevronPlaceable.placeRelative(chevronX, (height - chevronPlaceable.height) / 2)
-            trailingPlaceable.placeRelative(trailingX, (height - trailingPlaceable.height) / 2)
+            trailingPlaceable.placeRelative(trailingX, trailingY)
             valuePlaceable.placeRelative(valueX, (height - valuePlaceable.height) / 2)
 
-            val titleY = (height - titleBlockHeight) / 2
             titlePlaceable.placeRelative(titleX, titleY)
             if (subtitle != null) {
                 subtitlePlaceable.placeRelative(

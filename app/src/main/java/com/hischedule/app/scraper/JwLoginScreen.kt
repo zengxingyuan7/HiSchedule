@@ -1,5 +1,6 @@
 package com.hischedule.app.scraper
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,9 +33,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -43,21 +51,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hischedule.app.data.ScheduleRepository
 import com.hischedule.app.ui.components.AuthField
-import com.hischedule.app.ui.components.DockPillWidth
-import com.hischedule.app.ui.components.GlassDock
-import com.hischedule.app.ui.components.GlassDockSlot
+import com.hischedule.app.ui.components.CredentialCard
+import com.hischedule.app.ui.components.InlineFieldError
 import com.hischedule.app.ui.components.PageTopBar
+import com.hischedule.app.ui.components.PrimaryPillButton
 import com.hischedule.app.ui.components.ScrollPage
 import com.hischedule.app.ui.components.noRippleClick
-import com.hischedule.app.ui.components.settings.SettingsCard
 import com.hischedule.app.ui.components.settings.SettingsDivider
 import com.hischedule.app.ui.components.settings.SettingsStyle
 import com.hischedule.app.ui.design.AppIcons
+import com.hischedule.app.ui.design.AppLayout
 import com.hischedule.app.ui.design.AppRadius
 import com.hischedule.app.ui.design.AppSpacing
 import com.hischedule.app.ui.design.AppType
+import com.hischedule.app.ui.design.scaledByFontScale
 import com.hischedule.app.ui.theme.Accent
-import com.hischedule.app.ui.theme.DangerInk
 import com.hischedule.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -76,16 +84,20 @@ import kotlinx.coroutines.withContext
  * 认证本身和原来的导课页完全同一套（[JwNativeSession]：账密 + 图片验证码 + 企业微信
  * 二次认证 + CAS 换票），协议层一行没改；只是把 UI 与流程编排搬到了这里。
  *
- * 版式（2026-12-17 改版，跟软件现有白卡 + 发丝线风格统一）：
+ * 版式（「校园通行证」改版，依据 Apple HIG）：
  * - 顶栏只留返回圆钮与居中的校名「广东海洋大学」；通道自动探测，页面不再有切换入口；
- * - 一张白卡（[SettingsCard]）：「教务系统」走公共组件 title 画在卡片外上方，卡内三行
- *   （[AuthField]）学号 / 密码 / 验证码，标签常驻左侧，
- *   聚焦时标签与光标转 `Accent`；图片验证码与二次认证验证码共用第三行，原地展开不换页；
- * - 二次认证时账密两行保留并压暗锁定，下方发丝线隔出验证码行；自动发送第一条验证码，
- *   只留一行「已发送至企业微信」提示，不做验证方式切换；顶栏返回先退一步回账密状态；
- * - 主行动是贴底液态玻璃胶囊 [GlassDock]（图标在上文字在下），不是实心大胶囊。
+ * - 一张 [CredentialCard]：身份头常驻「教务系统」与「校外 WEBVPN / 校园网 · 已自动接入」，
+ *   一条常规发丝线隔出凭据输入区；卡内三行（[AuthField]）学号 / 密码 / 验证码，
+ *   标签常驻左侧，聚焦时标签与光标转 `Accent`；图片验证码与二次认证验证码共用第三行，原地展开不换页；
+ * - 学号与已保存密码沿用上次登录直接预填，换学号时清空密码，避免把 A 的密码送给 B 的账号；
+ * - 错误结构化（[LoginError]），字段级错误贴在对应行下并配警告图标；归属不明的网络 / 服务端错误贴卡片下沿；
+ * - 主行动是 56dp `AccentFill` 实心胶囊 [PrimaryPillButton]，跟在卡片与提示之后随内容滚动、
+ *   不贴底悬浮；文案固定「登录教务系统 / 验证并登录」，加载态只在原按钮内加转圈，
+ *   不把主按钮换成「发送 / 验证」；
+ * - 二次认证时账密两行保留并压暗锁定，身份头改为「第 2 步 · 企业微信验证」，自动发第一条验证码，
+ *   重发是验证码行右侧的文字动作；顶栏返回先退一步回账密状态。
  *
- * 账号只记一个（[JwAccountStore]）：进页面学号、密码已填好，换人直接改这两栏，登录成功覆盖。
+ * 账号只记一个（[JwAccountStore]）：进页面学号已填好，换人直接改这两栏，登录成功覆盖。
  */
 @Composable
 fun JwLoginScreen(
@@ -119,7 +131,7 @@ fun JwLoginScreen(
     var password by remember { mutableStateOf(savedAccount?.password.orEmpty()) }
     var passwordVisible by remember { mutableStateOf(false) }
 
-    // 静默续期正在进行：锁住底部胶囊，避免和续期抢同一份 Cookie 罐。
+    // 静默续期正在进行：锁住主按钮，避免和续期抢同一份 Cookie 罐。
     var restoring by remember { mutableStateOf(false) }
 
     /**
@@ -184,13 +196,22 @@ fun JwLoginScreen(
     }
 
     var captchaInput by remember { mutableStateOf("") }
-    var captchaBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var captchaBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val captchaFocus = remember { FocusRequester() }
     LaunchedEffect(captchaBitmap) {
         if (captchaBitmap != null) runCatching { captchaFocus.requestFocus() }
     }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // 结构化错误：明确归属到字段就贴在该行下；归属不明才落卡片下沿。不再按文案关键字猜字段。
+    var loginError by remember { mutableStateOf<LoginError?>(null) }
+
+    fun fail(message: String, field: LoginField? = null) {
+        loginError = LoginError(message, field)
+    }
+
+    fun clearError() {
+        loginError = null
+    }
 
     var reauth by remember { mutableStateOf<JwNativeSession.JwReauthState?>(null) }
     var reauthMethodId by remember { mutableStateOf("") }
@@ -233,7 +254,7 @@ fun JwLoginScreen(
         reauthSending = false
         reauthCooldown = 0
         reauthMessage = null
-        error = null
+        clearError()
         selectReauthMethod(state)
         autoSendPending = true
     }
@@ -284,7 +305,7 @@ fun JwLoginScreen(
         reauthSending = false
         reauthCooldown = 0
         reauthMessage = null
-        error = null
+        clearError()
         autoSendPending = false
     }
 
@@ -294,7 +315,7 @@ fun JwLoginScreen(
         if (reauthSending) return
         reauthSending = true
         reauthMessage = "正在发送…"
-        error = null
+        clearError()
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching { session.sendCode(state, method) }.getOrElse {
@@ -313,7 +334,7 @@ fun JwLoginScreen(
                 }
 
                 is JwNativeSession.CodeOutcome.Failed -> {
-                    error = outcome.message
+                    fail(outcome.message)
                     reauthMessage = null
                     writeJwLog(context, session, "发送验证码", outcome.message)
                 }
@@ -340,7 +361,7 @@ fun JwLoginScreen(
         focus.clearFocus()
         busy = true
         reauthMessage = "正在验证…"
-        error = null
+        clearError()
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching { session.submitCode(state, method, code) }.getOrElse {
@@ -359,16 +380,16 @@ fun JwLoginScreen(
                     reauthSent = false
                     reauthCooldown = 0
                     reauthMessage = null
-                    error = outcome.state.hint ?: "验证码不正确，请重新获取"
+                    fail(outcome.state.hint ?: "验证码不正确，请重新获取", LoginField.Code)
                 }
 
                 is JwNativeSession.LoginOutcome.NeedCaptcha -> {
                     reauthMessage = null
-                    error = "认证后又要求图片验证码，请重新登录"
+                    fail("认证后又要求图片验证码，请重新登录")
                 }
 
                 is JwNativeSession.LoginOutcome.Failed -> {
-                    error = outcome.message
+                    fail(outcome.message)
                     reauthMessage = null
                     writeJwLog(context, session, "提交验证码", outcome.message)
                 }
@@ -381,13 +402,22 @@ fun JwLoginScreen(
         if (busy) return
         val account = user.trim()
         val secret = password
-        if (account.isBlank() || secret.isBlank()) {
-            error = "请输入学号和密码"
+        val missing = buildList {
+            if (account.isBlank()) add(LoginField.User)
+            if (secret.isBlank()) add(LoginField.Password)
+        }
+        if (missing.isNotEmpty()) {
+            val message = when {
+                missing.size == 2 -> "请输入学号和密码"
+                missing.first() == LoginField.User -> "请输入学号"
+                else -> "请输入密码"
+            }
+            loginError = LoginError(message, fields = missing.toSet())
             return
         }
         focus.clearFocus()
         busy = true
-        error = null
+        clearError()
         session.trace.setLength(0)
         // 这个进程里已完整认证过同一人：先拿 CAS 票据换一次教务会话，换到就直接成功返回。
         if (account == JwNativeSessions.authedUser(channel) && session.hasTicket()) {
@@ -464,17 +494,19 @@ fun JwLoginScreen(
                 captchaBitmap = outcome.image?.let {
                     runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull()
                 }
-                error = if (captchaBitmap == null) {
-                    "教务要求图片验证码，但没取到验证码图，请稍后再试"
+                if (captchaBitmap == null) {
+                    fail("教务要求图片验证码，但没取到验证码图，请稍后再试")
                 } else {
-                    "请输入图片验证码"
+                    fail("请输入图片验证码", LoginField.Captcha)
                 }
             }
 
             is JwNativeSession.LoginOutcome.NeedReauth -> beginReauth(outcome.state)
 
             is JwNativeSession.LoginOutcome.Failed -> {
-                error = outcome.message
+                // 服务端对「学号或密码错 / 验证码错」的措辞不承诺固定格式，
+                // 归不到具体字段的错误一律作卡片下方整体提示，不再猜归属。
+                fail(outcome.message)
                 writeJwLog(context, session, "登录", outcome.message)
                 // 失败后旧表单的 execution / 盐可能已作废，下一次重新拉登录页（Cookie 与指纹保留）。
                 session.invalidateLoginForm()
@@ -488,28 +520,35 @@ fun JwLoginScreen(
         }
     }
 
-    val busyNow = probing || restoring || busy || reauthSending
-    val dockText = when {
-        probing || restoring -> "连接中"
-        busy -> if (reauth != null) "验证中" else "登录中"
-        reauthSending -> "发送中"
-        reauth != null -> if (reauthSent) "验证" else "发送"
-        else -> "登录"
-    }
-    val dockIcon = when {
-        busyNow -> AppIcons.Refresh
-        reauth != null -> AppIcons.ShieldCheck
-        else -> AppIcons.Login
-    }
-    val dockEnabled = when {
-        probing || restoring || busy || reauthSending -> false
-        reauth != null -> if (reauthSent) reauthCode.isNotBlank() else true
+    val reauthState = reauth
+    val primaryBusy = probing || restoring || busy || reauthSending
+    // 主按钮文案只有两种语义，加载态只加省略号 + 转圈，不再在「发送 / 验证 / 登录」间来回跳。
+    val primaryBase = if (reauthState != null) "验证并登录" else "登录教务系统"
+    val primaryText = if (primaryBusy) "$primaryBase…" else primaryBase
+    val primaryEnabled = when {
+        primaryBusy -> false
+        reauth != null -> reauthSent && reauthCode.isNotBlank()
         else -> user.isNotBlank() && password.isNotBlank()
     }
     val onPrimary: () -> Unit = {
-        when {
-            reauth != null -> if (reauthSent) submitCode() else sendCode()
-            else -> scope.launch { doLogin() }
+        if (reauth != null) submitCode() else scope.launch { doLogin() }
+    }
+
+    val channelLabel = if (channel.offCampus) "校外 ${channel.label}" else channel.label
+    val statusText = when {
+        probing -> "正在接入…"
+        restoring -> "正在续接教务会话…"
+        reauthState != null -> {
+            val methodName = reauthState.methods.firstOrNull { it.id == reauthMethodId }?.name.orEmpty()
+            "第 2 步 · ${methodName.ifBlank { "企业微信" }}验证"
+        }
+        else -> "$channelLabel · 已自动接入"
+    }
+    val codeHint = reauthMessage?.let { msg ->
+        if (msg.startsWith("已发送") && reauthCooldown > 0) {
+            "$msg · ${reauthCooldown}s 后可重发"
+        } else {
+            msg
         }
     }
 
@@ -530,201 +569,255 @@ fun JwLoginScreen(
                 },
             )
         },
-        bottomBar = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                GlassDockSlot {
-                    GlassDock(
-                        text = dockText,
-                        icon = dockIcon,
-                        enabled = dockEnabled,
-                        onClick = onPrimary,
-                        modifier = Modifier.widthIn(min = DockPillWidth),
-                    )
-                }
-            }
-        },
         contentPadding = PaddingValues(
             top = SettingsStyle.FirstCardGap,
-            bottom = 132.dp,
+            bottom = AppSpacing.Xxl,
         ),
     ) {
-        val state = reauth
-        val captchaError = state == null && captchaBitmap != null && error?.contains("验证码") == true
-        val userError = state == null && captchaBitmap == null && error != null &&
-            (error!!.contains("学号") || error!!.contains("账号"))
-        val passwordError = state == null && captchaBitmap == null && error != null &&
-            (error!!.contains("密码") || error!!.contains("账号"))
-
-        // 白卡表单：和设置页同一种卡片与发丝线，三行标签固定在左，输入无框。
-        // 「教务系统」用公共组件的 title 画在卡片外上方（不是卡内），校名归顶栏。
-        SettingsCard(
-            title = "教务系统",
-            dividerStart = SettingsStyle.DividerStartNoIcon,
-            dividerEnd = SettingsStyle.DividerEnd,
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = AppLayout.SheetMaxWidth),
         ) {
-            AuthField(
-                value = user,
-                onValueChange = { next ->
-                    if (error != null) error = null
-                    // 换学号时清掉旧的已保存密码，避免把 A 的密码送给 B 的账号。
-                    if (next != user && savedAccount != null && next != savedAccount.user) {
-                        password = ""
-                        passwordVisible = false
-                    }
-                    user = next
-                },
-                label = "学号",
-                placeholder = "请输入学号",
-                enabled = state == null,
-                isError = userError,
-                keyboardType = KeyboardType.Number,
-                imeAction = ImeAction.Next,
-                keyboardActions = KeyboardActions(
-                    onNext = { focus.moveFocus(FocusDirection.Down) },
-                ),
-            )
-            SettingsDivider()
-            AuthField(
-                value = password,
-                onValueChange = {
-                    if (error != null) error = null
-                    password = it
-                },
-                label = "密码",
-                placeholder = "请输入密码",
-                enabled = state == null,
-                isError = passwordError,
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done,
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        dismissKeyboard()
-                        scope.launch { doLogin() }
-                    },
-                ),
-                visualTransformation = if (passwordVisible) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailing = {
-                    if (state == null) {
-                        Box(
-                            modifier = Modifier
-                                .size(TouchMin)
-                                .clip(AppRadius.Capsule)
-                                .noRippleClick { passwordVisible = !passwordVisible },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (passwordVisible) AppIcons.Eye else AppIcons.EyeClosed,
-                                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(AppSpacing.Xl),
-                            )
-                        }
-                    }
-                },
-            )
-
-            if (state == null) {
-                if (captchaBitmap != null) {
-                    SettingsDivider()
-                    AuthField(
-                        value = captchaInput,
-                        onValueChange = {
-                            if (error != null) error = null
-                            captchaInput = it
-                        },
-                        label = "验证码",
-                        placeholder = "请输入验证码",
-                        isError = captchaError,
-                        // 验证码可能含字母：用文本键盘，不能用纯数字键盘。
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Done,
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                dismissKeyboard()
-                                scope.launch { doLogin() }
-                            },
-                        ),
-                        letterSpacing = 1.5.sp,
-                        focusRequester = captchaFocus,
-                        trailing = {
-                            Image(
-                                bitmap = captchaBitmap!!.asImageBitmap(),
-                                contentDescription = "换一张验证码",
-                                modifier = Modifier
-                                    .width(CaptchaWidth)
-                                    .height(CaptchaHeight)
-                                    .clip(RoundedCornerShape(AppRadius.Tag))
-                                    .noRippleClick { refreshCaptcha() },
-                            )
-                        },
-                    )
-                }
-            } else {
-                // 二次认证：账密两行留在原位压暗锁定，下方发丝线隔出验证码行（不换页、不换标题）。
-                SettingsDivider()
-                val resendText = when {
-                    reauthSending -> "发送中"
-                    !reauthSent -> "发送"
-                    reauthCooldown > 0 -> "${reauthCooldown}s"
-                    else -> "重新发送"
-                }
-                val resendEnabled = !reauthSending && (!reauthSent || reauthCooldown == 0)
+            CredentialCard(
+                title = "教务系统",
+                status = statusText,
+                statusLoading = probing || restoring || reauthSending,
+            ) {
                 AuthField(
-                    value = reauthCode,
-                    onValueChange = {
-                        if (error != null) error = null
-                        reauthCode = it
+                    value = user,
+                    onValueChange = { next ->
+                        clearError()
+                        // 换学号时清掉已填入的密码，避免把 A 的密码送给 B 的账号。
+                        if (next != user && savedAccount != null && next != savedAccount.user) {
+                            password = ""
+                            passwordVisible = false
+                        }
+                        user = next
                     },
-                    label = "验证码",
-                    placeholder = "请输入验证码",
-                    enabled = reauthSent,
-                    isError = reauthSent && error != null,
+                    label = "学号",
+                    placeholder = "请输入学号",
+                    enabled = reauth == null,
+                    isError = loginError?.involves(LoginField.User) == true,
                     keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(
+                        onNext = { focus.moveFocus(FocusDirection.Down) },
+                    ),
+                )
+                if (loginError?.field == LoginField.User) {
+                    InlineFieldError(loginError!!.message)
+                }
+                SettingsDivider()
+                AuthField(
+                    value = password,
+                    onValueChange = {
+                        clearError()
+                        password = it
+                    },
+                    label = "密码",
+                    placeholder = "请输入密码",
+                    enabled = reauth == null,
+                    isError = loginError?.involves(LoginField.Password) == true,
+                    keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done,
                     keyboardActions = KeyboardActions(
                         onDone = {
                             dismissKeyboard()
-                            submitCode()
+                            scope.launch { doLogin() }
                         },
                     ),
-                    focusRequester = codeFocus,
-                    letterSpacing = 2.sp,
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
                     trailing = {
-                        ResendAction(
-                            text = resendText,
-                            enabled = resendEnabled,
-                            onClick = { sendCode() },
-                        )
+                        if (reauth == null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(TouchMin)
+                                    .clip(AppRadius.Capsule)
+                                    .noRippleClick(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        onClickLabel = if (passwordVisible) "隐藏密码" else "显示密码",
+                                    )
+                                    .semantics(mergeDescendants = true) { role = Role.Button },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (passwordVisible) AppIcons.Eye else AppIcons.EyeClosed,
+                                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(AppSpacing.Xl),
+                                )
+                            }
+                        }
                     },
                 )
+                if (loginError?.field == LoginField.Password) {
+                    InlineFieldError(loginError!!.message)
+                }
+                if (reauth == null) {
+                    if (captchaBitmap != null) {
+                        SettingsDivider()
+                        AuthField(
+                            value = captchaInput,
+                            onValueChange = {
+                                clearError()
+                                captchaInput = it
+                            },
+                            label = "验证码",
+                            placeholder = "请输入验证码",
+                            isError = loginError?.involves(LoginField.Captcha) == true,
+                            // 验证码可能含字母：用文本键盘，不能用纯数字键盘。
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Done,
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    dismissKeyboard()
+                                    scope.launch { doLogin() }
+                                },
+                            ),
+                            letterSpacing = 1.5.sp,
+                            focusRequester = captchaFocus,
+                            trailing = {
+                                val image = captchaBitmap ?: return@AuthField
+                                val captchaW = CaptchaWidth.scaledByFontScale()
+                                    .coerceAtMost(CaptchaMaxWidth)
+                                val captchaH = CaptchaHeight.scaledByFontScale()
+                                    .coerceAtLeast(TouchMin)
+                                Image(
+                                    bitmap = image.asImageBitmap(),
+                                    contentDescription = "图片验证码",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .sizeIn(minWidth = captchaW, maxWidth = captchaW)
+                                        .sizeIn(minHeight = captchaH, maxHeight = captchaH)
+                                        .clip(RoundedCornerShape(AppRadius.Tag))
+                                        .noRippleClick(
+                                            onClick = { refreshCaptcha() },
+                                            onClickLabel = "换一张验证码",
+                                        )
+                                        .semantics(mergeDescendants = true) { role = Role.Button },
+                                )
+                            },
+                        )
+                        if (loginError?.field == LoginField.Captcha) {
+                            InlineFieldError(loginError!!.message)
+                        }
+                    }
+                } else {
+                    // 二次认证：账密两行留在原位压暗锁定，下方发丝线隔出验证码行（不换页、不换标题）。
+                    SettingsDivider()
+                    val resendText = when {
+                        reauthSending -> "发送中"
+                        !reauthSent -> "发送"
+                        reauthCooldown > 0 -> "${reauthCooldown}s"
+                        else -> "重新发送"
+                    }
+                    val resendEnabled = !reauthSending && (!reauthSent || reauthCooldown == 0)
+                    AuthField(
+                        value = reauthCode,
+                        onValueChange = {
+                            clearError()
+                            reauthCode = it
+                        },
+                        label = "验证码",
+                        placeholder = "请输入验证码",
+                        enabled = reauthSent,
+                        isError = loginError?.involves(LoginField.Code) == true,
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                dismissKeyboard()
+                                submitCode()
+                            },
+                        ),
+                        focusRequester = codeFocus,
+                        letterSpacing = 2.sp,
+                        trailing = {
+                            ResendAction(
+                                text = resendText,
+                                enabled = resendEnabled,
+                                onClick = { sendCode() },
+                            )
+                        },
+                    )
+                    if (loginError?.field == LoginField.Code) {
+                        InlineFieldError(loginError!!.message)
+                    }
+                    if (codeHint != null) {
+                        Text(
+                            text = codeHint,
+                            fontSize = AppType.Footnote,
+                            color = TextSecondary,
+                            modifier = Modifier
+                                .padding(
+                                    start = SettingsStyle.RowPaddingStart,
+                                    end = SettingsStyle.RowPaddingEnd,
+                                    bottom = AppSpacing.Sm,
+                                )
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                }
             }
-        }
 
-        val notice = if (state == null) error else (error ?: reauthMessage)
-        if (notice != null) {
-            Spacer(Modifier.height(AppSpacing.Sm))
-            Text(
-                text = notice,
-                fontSize = AppType.Footnote,
-                color = if (error != null) DangerInk else TextSecondary,
-                modifier = Modifier.padding(
-                    start = SettingsStyle.ScreenPadding + AppSpacing.Xs,
-                    end = SettingsStyle.ScreenPadding + AppSpacing.Xs,
-                ),
+            // 归属不明的错误贴在卡片下沿；没有错误时提前告知第 2 步要企业微信验证。
+            val generalError = loginError?.takeIf { it.field == null }?.message
+            if (generalError != null) {
+                Spacer(Modifier.height(AppSpacing.Sm))
+                InlineFieldError(
+                    message = generalError,
+                    startPadding = SettingsStyle.ScreenPadding + AppSpacing.Xs,
+                    endPadding = SettingsStyle.ScreenPadding + AppSpacing.Xs,
+                )
+            } else if (reauth == null) {
+                Text(
+                    text = "首次登录需企业微信二次验证",
+                    fontSize = AppType.Footnote,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(
+                        start = SettingsStyle.ScreenPadding + AppSpacing.Xs,
+                        end = SettingsStyle.ScreenPadding + AppSpacing.Xs,
+                        top = AppSpacing.Sm,
+                    ),
+                )
+            }
+
+            // 主按钮跟着内容一起滚，不贴底悬浮：卡下提示之后紧接一颗全宽实心胶囊。
+            Spacer(Modifier.height(AppSpacing.Lg))
+            PrimaryPillButton(
+                text = primaryText,
+                onClick = onPrimary,
+                enabled = primaryEnabled,
+                loading = primaryBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SettingsStyle.ScreenPadding),
             )
         }
     }
 }
 
-/** 图片验证码显示区域的宽高（点图换一张）。 */
+/** 结构化登录错误：能定位到字段就贴该行下，定位不到就贴卡片下沿。 */
+private enum class LoginField { User, Password, Captcha, Code }
+
+private data class LoginError(
+    val message: String,
+    /** 唯一归属字段：错误文案贴在该行下。 */
+    val field: LoginField? = null,
+    /** 多字段或归属不明时只标红对应输入，文案仍落卡片下沿。 */
+    val fields: Set<LoginField> = emptySet(),
+)
+
+private fun LoginError.involves(field: LoginField) = field == this.field || field in fields
+
+/** 图片验证码的原始尺寸与随字号放大的上限（点图换一张，触控高不低于 44dp）。 */
 private val CaptchaWidth = 84.dp
+private val CaptchaMaxWidth = 128.dp
 private val CaptchaHeight = 30.dp
 
 /** 登录页可点元素的最小触控尺寸。 */
@@ -746,9 +839,17 @@ private fun ResendAction(
 ) {
     Box(
         modifier = modifier
-            .heightIn(min = TouchMin)
+            .heightIn(min = TouchMin.scaledByFontScale())
             .clip(AppRadius.Capsule)
-            .then(if (enabled) Modifier.noRippleClick(onClick) else Modifier)
+            .then(
+                if (enabled) {
+                    Modifier
+                        .noRippleClick(onClickLabel = "重新发送验证码", onClick = onClick)
+                        .semantics(mergeDescendants = true) { role = Role.Button }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = AppSpacing.Xs),
         contentAlignment = Alignment.Center,
     ) {

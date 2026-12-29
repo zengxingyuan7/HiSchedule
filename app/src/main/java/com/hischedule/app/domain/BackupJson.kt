@@ -141,6 +141,8 @@ fun backupToJson(data: BackupData): String {
             .put("seat", e.seat)
             .put("campus", e.campus)
             .put("invigilator", e.invigilator)
+            .put("examMode", e.examMode)
+            .put("examName", e.examName)
         e.date?.let { o.put("date", it.toString()) }
         e.start?.let { o.put("start", it.toString()) }
         e.end?.let { o.put("end", it.toString()) }
@@ -164,7 +166,9 @@ fun backupToJson(data: BackupData): String {
             .put("passed", g.passed)
             .put("gpaEstimated", g.gpaEstimated)
             .put("scoreEstimated", g.scoreEstimated)
+            .put("pending", g.pending)
             .put("jxbId", g.jxbId)
+            .put("xhId", g.xhId)
             .put("rawXnm", g.rawXnm)
             .put("rawXqm", g.rawXqm)
         // 等级制（优秀 / 及格）没有数值分：不写这个键，恢复出来仍是 null。
@@ -355,6 +359,8 @@ fun parseBackup(text: String): BackupData {
                 seat = o.optString("seat"),
                 campus = o.optString("campus"),
                 invigilator = o.optString("invigilator"),
+                examMode = o.optString("examMode"),
+                examName = o.optString("examName"),
             )
         }
     }
@@ -392,7 +398,9 @@ fun parseBackup(text: String): BackupData {
                 passed = o.optBoolean("passed", false),
                 gpaEstimated = o.optBoolean("gpaEstimated", false),
                 scoreEstimated = o.optBoolean("scoreEstimated", false),
+                pending = o.optBoolean("pending", false),
                 jxbId = o.optString("jxbId"),
+                xhId = o.optString("xhId"),
                 rawXnm = o.optString("rawXnm"),
                 rawXqm = o.optString("rawXqm"),
                 subScores = parseSubScores(o.optJSONArray("subScores")),

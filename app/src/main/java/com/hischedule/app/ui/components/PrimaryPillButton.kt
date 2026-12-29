@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +47,8 @@ private val PrimaryPillHeight = 56.dp
  * 宽度保持不动，文案切换不会让布局跳。
  *
  * @param icon 文案右侧的可选图标（如欢迎页的右箭头）；正常登录按钮不需要图标，传 null。
+ * @param loading 进行中：文案前加转圈、关掉点击，但**保留主色不降到禁用透明度**，
+ *   避免加载时整颗按钮发灰；文案本身不换语义动词（「登录中…」仍属「登录」）。
  */
 @Composable
 fun PrimaryPillButton(
@@ -53,12 +56,13 @@ fun PrimaryPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    loading: Boolean = false,
     icon: ImageVector? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.97f else 1f,
+        targetValue = if (pressed && enabled && !loading) 0.97f else 1f,
         animationSpec = tween(AppMotion.Press),
         label = "primaryPillPress",
     )
@@ -69,14 +73,14 @@ fun PrimaryPillButton(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = if (enabled) 1f else 0.4f
+                alpha = if (enabled || loading) 1f else 0.4f
             }
             .clip(AppRadius.Capsule)
             .background(AccentFill)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                enabled = enabled,
+                enabled = enabled && !loading,
                 role = Role.Button,
                 onClick = onClick,
             )
@@ -84,6 +88,14 @@ fun PrimaryPillButton(
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(AppSpacing.Lg),
+                    strokeWidth = 2.dp,
+                    color = OnAccent,
+                )
+                Spacer(Modifier.width(AppSpacing.Xs))
+            }
             Text(
                 text = text,
                 fontSize = AppType.Title,
